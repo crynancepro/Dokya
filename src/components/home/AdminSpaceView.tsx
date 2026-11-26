@@ -48,6 +48,7 @@ import {
   subscribeToPlatformRevenues
 } from '../../lib/homeServicesDb';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { isPhoneAuthEmail } from '../../lib/secretPin';
 
 interface AdminSpaceViewProps {
   account: HomeUserAccount;
@@ -706,7 +707,9 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           )}
                         </div>
                         <p className="text-xs text-slate-500">
-                          {provider.email} · {provider.phone || 'Téléphone non renseigné'}
+                          {isPhoneAuthEmail(provider.email)
+                            ? provider.phone || 'Téléphone non renseigné'
+                            : `${provider.email} · ${provider.phone || 'Téléphone non renseigné'}`}
                         </p>
                         <p className="text-xs font-medium">
                           <span className={provider.isApproved ? 'text-emerald-700' : 'text-amber-700'}>

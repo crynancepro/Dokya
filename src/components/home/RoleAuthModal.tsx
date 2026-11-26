@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Car,
@@ -10,18 +10,33 @@ import {
   Loader2,
   AlertCircle,
   ShieldCheck,
-  MessageSquareCode,
-  RotateCcw
+  Lock,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import {
-  ConfirmationResult,
-  RecaptchaVerifier,
-  signInWithPhoneNumber,
-  signInWithPopup
+  User as FirebaseUser,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile
 } from 'firebase/auth';
 import { auth, googleProvider } from '../../lib/firebase';
-import { ensureHomeUserAccount } from '../../lib/homeServicesDb';
+import { isAdminEmail } from '../../lib/adminAuth';
+import {
+  checkUserRegistrationPinStatus,
+  ensureHomeUserAccount
+} from '../../lib/homeServicesDb';
+import {
+  PIN_REGEX,
+  derivePhoneAuthPassword,
+  formatPhoneToE164,
+  isValidE164Phone,
+  phoneToSyntheticEmail
+} from '../../lib/secretPin';
 import { HomeServiceRole } from '../../types/homeServices';
+import { SecretPinSetupForm } from './SecretPinSetupForm';
 
 interface RoleAuthModalProps {
   isOpen: boolean;
@@ -68,16 +83,6 @@ const COUNTRY_CODES = [
   { code: '+33', label: 'France (+33)' }
 ];
 
-function formatPhoneToE164(prefix: string, rawInput: string): string {
-  const cleaned = rawInput.trim().replace(/[\s\-().]/g, '');
-  if (!cleaned) return '';
-  if (cleaned.startsWith('+')) {
-    return `+${cleaned.slice(1).replace(/\D/g, '')}`;
-  }
-  const digits = cleaned.replace(/\D/g, '').replace(/^0+/, '');
-  return `${prefix}${digits}`;
-}
-
 export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
   isOpen,
   onClose,
@@ -90,45 +95,121 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
   const [fullName, setFullName] = useState('');
   const [countryCode, setCountryCode] = useState('+221');
   const [phoneInput, setPhoneInput] = useState('');
-  const [smsCode, setSmsCode] = useState('');
-  const [step, setStep] = useState<'phone' | 'otp'>('phone');
-  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
-  const [sentPhoneDisplay, setSentPhoneDisplay] = useState('');
+  const [pinCode, setPinCode] = useState('');
+  const [confirmPinCode, setConfirmPinCode] = useState('');
+  const [showPin, setShowPin] = useState(false);
+  const [showConfirmPin, setShowConfirmPin] = useState(false);
+
+  // Only used when a brand-new non-admin Google sign-in user needs to set their 4-digit PIN
+  const [step, setStep] = useState<'form' | 'pin'>('form');
+  const [pendingUser, setPendingUser] = useState<FirebaseUser | null>(null);
+  const [pendingPhone, setPendingPhone] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
-  const recaptchaContainerRef = useRef<HTMLDivElement | null>(null);
-
-  const cleanupRecaptcha = () => {
-    if (recaptchaRef.current) {
-      try {
-        recaptchaRef.current.clear();
-      } catch {
-        // Ignore clear errors on unmounted widgets
-      }
-      recaptchaRef.current = null;
-    }
-  };
 
   useEffect(() => {
     if (isOpen) {
       setMode(defaultMode);
       setSelectedRole(defaultRole);
-      setStep('phone');
-      setSmsCode('');
-      setConfirmationResult(null);
+      setStep('form');
+      setPinCode('');
+      setConfirmPinCode('');
+      setShowPin(false);
+      setShowConfirmPin(false);
+      setPendingUser(null);
+      setPendingPhone('');
       setError(null);
-    } else {
-      cleanupRecaptcha();
     }
-    return () => {
-      cleanupRecaptcha();
-    };
   }, [isOpen, defaultMode, defaultRole]);
 
   if (!isOpen) return null;
+
+  const handleCloseModal = async () => {
+    if (step === 'pin' && pendingUser) {
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore signOut error
+      }
+      setPendingUser(null);
+    }
+    onClose();
+  };
+
+  const handlePhonePinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (mode === 'signup' && fullName.trim().length < 2) {
+      setError('Veuillez renseigner votre nom complet.');
+      return;
+    }
+
+    const e164Phone = formatPhoneToE164(countryCode, phoneInput);
+    if (!isValidE164Phone(e164Phone)) {
+      setError('Numéro de téléphone invalide. Exemple : 77 123 45 67 (ou format international +221...).');
+      return;
+    }
+
+    if (!PIN_REGEX.test(pinCode)) {
+      setError('Votre code secret doit contenir exactement 4 chiffres numériques.');
+      return;
+    }
+
+    if (mode === 'signup' && pinCode !== confirmPinCode) {
+      setError('Les deux codes secrets à 4 chiffres ne correspondent pas.');
+      return;
+    }
+
+    const syntheticEmail = phoneToSyntheticEmail(e164Phone);
+    const derivedPassword = derivePhoneAuthPassword(e164Phone, pinCode);
+
+    setLoading(true);
+    try {
+      if (mode === 'signup') {
+        const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, derivedPassword);
+        await updateProfile(cred.user, { displayName: fullName.trim() }).catch(() => {});
+        const account = await ensureHomeUserAccount(cred.user, {
+          preferredRole: selectedRole,
+          displayName: fullName.trim(),
+          phone: e164Phone,
+          secretPin: pinCode
+        });
+        onAuthenticated(account.role);
+        onClose();
+      } else {
+        const cred = await signInWithEmailAndPassword(auth, syntheticEmail, derivedPassword);
+        const account = await ensureHomeUserAccount(cred.user, {
+          phone: e164Phone,
+          secretPin: pinCode
+        });
+        onAuthenticated(account.role);
+        onClose();
+      }
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        setError('Ce numéro de téléphone possède déjà un compte. Passez à l’onglet « Connexion ».');
+      } else if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
+        setError('Numéro de téléphone ou code secret à 4 chiffres incorrect.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setError(
+          'La méthode Email/Mot de passe doit être activée dans Firebase Console (Authentication > Sign-in method > Email/Password) pour permettre la connexion directe par numéro et code secret.'
+        );
+      } else if (code === 'auth/too-many-requests') {
+        setError('Trop de tentatives. Patientez quelques minutes avant de réessayer.');
+      } else {
+        setError(err?.message || 'Impossible de finaliser l’authentification.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleGoogle = async () => {
     setLoading(true);
@@ -136,10 +217,17 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       const formattedPhone = formatPhoneToE164(countryCode, phoneInput);
+      const pinStatus = await checkUserRegistrationPinStatus(cred.user.uid);
+      if ((!pinStatus.exists || !pinStatus.hasSecretPin) && !isAdminEmail(cred.user.email)) {
+        setPendingUser(cred.user);
+        setPendingPhone(formattedPhone || cred.user.phoneNumber || '');
+        setStep('pin');
+        return;
+      }
       const account = await ensureHomeUserAccount(cred.user, {
         preferredRole: selectedRole,
-        displayName: fullName,
-        phone: formattedPhone
+        displayName: fullName.trim() || undefined,
+        phone: formattedPhone || undefined
       });
       onAuthenticated(account.role);
       onClose();
@@ -154,99 +242,19 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
     }
   };
 
-  const handleSendSmsCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-
-    if (mode === 'signup' && fullName.trim().length < 2) {
-      setError('Veuillez indiquer votre nom complet.');
-      return;
+  const handleSavePinAndFinish = async (newPin: string) => {
+    if (!pendingUser) {
+      throw new Error('Session expirée. Veuillez vous reconnecter.');
     }
-
-    const e164Phone = formatPhoneToE164(countryCode, phoneInput);
-    if (!/^\+[1-9]\d{7,14}$/.test(e164Phone)) {
-      setError('Numéro de téléphone invalide. Exemple : 77 123 45 67 (ou format international +221...).');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      auth.languageCode = 'fr';
-      cleanupRecaptcha();
-      if (!recaptchaContainerRef.current) {
-        throw new Error('Conteneur reCAPTCHA indisponible.');
-      }
-
-      const verifier = new RecaptchaVerifier(auth, recaptchaContainerRef.current, {
-        size: 'invisible'
-      });
-      recaptchaRef.current = verifier;
-
-      const result = await signInWithPhoneNumber(auth, e164Phone, verifier);
-      setConfirmationResult(result);
-      setSentPhoneDisplay(e164Phone);
-      setSmsCode('');
-      setStep('otp');
-    } catch (err: any) {
-      cleanupRecaptcha();
-      const code = err?.code || '';
-      if (code === 'auth/invalid-phone-number') {
-        setError('Format de numéro de téléphone incorrect. Vérifiez l’indicatif et les chiffres.');
-      } else if (code === 'auth/operation-not-allowed') {
-        setError(
-          'L’authentification par téléphone SMS n’est pas encore activée dans Firebase Console (Authentication > Sign-in method > Phone).'
-        );
-      } else if (code === 'auth/too-many-requests') {
-        setError('Trop de tentatives SMS. Patientez quelques minutes avant de réessayer.');
-      } else if (code === 'auth/captcha-check-failed' || code === 'auth/unauthorized-domain') {
-        setError(
-          'Vérification de sécurité SMS refusée sur ce domaine. Vérifiez les domaines autorisés dans Firebase Authentication.'
-        );
-      } else {
-        setError(err?.message || 'Impossible d’envoyer le code SMS de vérification.');
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifySmsCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!confirmationResult) {
-      setError('Session SMS expirée. Demandez un nouveau code.');
-      setStep('phone');
-      return;
-    }
-    const cleanCode = smsCode.replace(/\D/g, '');
-    if (cleanCode.length !== 6) {
-      setError('Veuillez saisir le code SMS à 6 chiffres reçu sur votre téléphone.');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    try {
-      const cred = await confirmationResult.confirm(cleanCode);
-      const account = await ensureHomeUserAccount(cred.user, {
-        preferredRole: selectedRole,
-        displayName: fullName.trim() || undefined,
-        phone: sentPhoneDisplay || cred.user.phoneNumber || ''
-      });
-      cleanupRecaptcha();
-      onAuthenticated(account.role);
-      onClose();
-    } catch (err: any) {
-      const code = err?.code || '';
-      if (code === 'auth/invalid-verification-code') {
-        setError('Code SMS incorrect. Vérifiez les 6 chiffres reçus.');
-      } else if (code === 'auth/code-expired') {
-        setError('Ce code SMS a expiré. Demandez un nouvel envoi.');
-      } else {
-        setError(err?.message || 'Impossible de vérifier le code SMS.');
-      }
-    } finally {
-      setLoading(false);
-    }
+    const account = await ensureHomeUserAccount(pendingUser, {
+      preferredRole: selectedRole,
+      displayName: fullName.trim() || pendingUser.displayName || undefined,
+      phone: pendingPhone || pendingUser.phoneNumber || '',
+      secretPin: newPin
+    });
+    setPendingUser(null);
+    onAuthenticated(account.role);
+    onClose();
   };
 
   return (
@@ -254,7 +262,7 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
       <div className="relative w-full max-w-lg rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 sm:p-8 max-h-[92vh] overflow-y-auto">
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleCloseModal}
           aria-label="Fermer"
           className="absolute top-4 right-4 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
         >
@@ -266,22 +274,22 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
             Dokya Services à Domicile
           </p>
           <h2 className="mt-1 text-2xl font-extrabold text-slate-900 tracking-tight">
-            {step === 'otp'
-              ? 'Vérification par SMS'
+            {step === 'pin'
+              ? 'Créez votre code secret de sécurité'
               : mode === 'login'
-                ? 'Connexion par téléphone'
+                ? 'Connexion rapide'
                 : 'Créer votre compte'}
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            {step === 'otp'
-              ? `Saisissez le code à 6 chiffres envoyé au ${sentPhoneDisplay}.`
+            {step === 'pin'
+              ? 'Ce code à 4 chiffres vous sera demandé pour valider vos missions et vos retraits d’argent.'
               : mode === 'login'
-                ? 'Entrez votre numéro de téléphone pour recevoir votre code SMS.'
-                : 'Choisissez votre profil et vérifiez votre numéro de téléphone par SMS.'}
+                ? 'Entrez votre numéro de téléphone et votre code secret à 4 chiffres.'
+                : 'Renseignez votre nom, votre numéro et choisissez votre code secret à 4 chiffres.'}
           </p>
         </div>
 
-        {step === 'phone' && (
+        {step === 'form' && (
           <>
             {/* Mode Switch */}
             <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 mb-5">
@@ -289,6 +297,8 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('signup');
+                  setPinCode('');
+                  setConfirmPinCode('');
                   setError(null);
                 }}
                 className={`min-h-[44px] rounded-xl text-sm font-semibold transition-all cursor-pointer ${
@@ -301,6 +311,8 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('login');
+                  setPinCode('');
+                  setConfirmPinCode('');
                   setError(null);
                 }}
                 className={`min-h-[44px] rounded-xl text-sm font-semibold transition-all cursor-pointer ${
@@ -359,15 +371,18 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
           </div>
         )}
 
-        {step === 'phone' ? (
+        {step === 'form' ? (
           <>
-            <form onSubmit={handleSendSmsCode} className="space-y-3.5">
+            <form onSubmit={handlePhonePinSubmit} className="space-y-3.5">
               {mode === 'signup' && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nom complet</label>
+                  <label htmlFor="auth-fullname" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nom complet
+                  </label>
                   <div className="relative">
                     <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
+                      id="auth-fullname"
                       type="text"
                       required
                       value={fullName}
@@ -380,8 +395,8 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Numéro de téléphone (SMS)
+                <label htmlFor="auth-phone" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Numéro de téléphone
                 </label>
                 <div className="flex gap-2">
                   <select
@@ -399,6 +414,7 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                   <div className="relative flex-1">
                     <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
+                      id="auth-phone"
                       type="tel"
                       required
                       inputMode="tel"
@@ -411,6 +427,70 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                 </div>
               </div>
 
+              <div>
+                <label htmlFor="auth-pin" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {mode === 'signup'
+                    ? 'Créez votre code secret (4 chiffres)'
+                    : 'Votre code secret (4 chiffres)'}
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="auth-pin"
+                    type={showPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    pattern="\d{4}"
+                    maxLength={4}
+                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                    required
+                    value={pinCode}
+                    onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="••••"
+                    className="w-full min-h-[48px] pl-10 pr-12 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono text-xl font-extrabold tracking-[0.4em] text-center focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPin((v) => !v)}
+                    aria-label={showPin ? 'Masquer le code secret' : 'Afficher le code secret'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {mode === 'signup' && (
+                <div>
+                  <label htmlFor="auth-confirm-pin" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Confirmez votre code secret (4 chiffres)
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="auth-confirm-pin"
+                      type={showConfirmPin ? 'text' : 'password'}
+                      inputMode="numeric"
+                      pattern="\d{4}"
+                      maxLength={4}
+                      autoComplete="new-password"
+                      required
+                      value={confirmPinCode}
+                      onChange={(e) => setConfirmPinCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="••••"
+                      className="w-full min-h-[48px] pl-10 pr-12 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono text-xl font-extrabold tracking-[0.4em] text-center focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPin((v) => !v)}
+                      aria-label={showConfirmPin ? 'Masquer la confirmation' : 'Afficher la confirmation'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      {showConfirmPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={loading}
@@ -420,7 +500,7 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <>
-                    <span>Recevoir le code SMS</span>
+                    <span>{mode === 'signup' ? 'Créer mon compte' : 'Se connecter'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
@@ -444,60 +524,31 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
             </button>
           </>
         ) : (
-          <form onSubmit={handleVerifySmsCode} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Code de vérification SMS (6 chiffres)
-              </label>
-              <div className="relative">
-                <MessageSquareCode className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  required
-                  value={smsCode}
-                  onChange={(e) => setSmsCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="123456"
-                  className="w-full min-h-[52px] pl-10 pr-4 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono text-2xl font-extrabold tracking-[0.35em] text-center focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/20"
-                />
+          <div className="space-y-4">
+            {!fullName.trim() && !pendingUser?.displayName && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Votre nom complet
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Moussa Diallo"
+                    className="w-full min-h-[46px] pl-10 pr-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/20"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
-            <button
-              type="submit"
-              disabled={loading || smsCode.length !== 6}
-              className="w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {loading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <>
-                  <span>Valider le code SMS</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setStep('phone');
-                setSmsCode('');
-                setError(null);
-                cleanupRecaptcha();
-              }}
-              className="w-full min-h-[42px] rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Modifier le numéro ou renvoyer le SMS</span>
-            </button>
-          </form>
+            <SecretPinSetupForm
+              onSubmitPin={handleSavePinAndFinish}
+              submitLabel="Valider mon code secret et accéder à Dokya"
+            />
+          </div>
         )}
-
-        {/* Invisible reCAPTCHA mount node */}
-        <div ref={recaptchaContainerRef} id="dokya-recaptcha-container" />
       </div>
     </div>
   );

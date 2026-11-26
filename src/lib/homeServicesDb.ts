@@ -12,9 +12,21 @@ import {
   orderBy,
   limit
 } from 'firebase/firestore';
-import { User as FirebaseUser } from 'firebase/auth';
+import {
+  EmailAuthProvider,
+  User as FirebaseUser,
+  reauthenticateWithCredential,
+  updatePassword
+} from 'firebase/auth';
 import { auth, db } from './firebase';
 import { isAdminEmail } from './adminAuth';
+import {
+  derivePhoneAuthPassword,
+  extractPhoneFromSyntheticEmail,
+  hashSecretPin,
+  isPhoneAuthEmail,
+  isValidSecretPin
+} from './secretPin';
 import {
   HomeServiceRole,
   HomeServiceType,
@@ -103,32 +115,71 @@ export function getDashboardPathForRole(role: HomeServiceRole): string {
   return '/app/client';
 }
 
+function toIsoDate(value: any, fallback: string): string {
+  if (!value) return fallback;
+  if (typeof value === 'string') return value;
+  if (typeof value?.toDate === 'function') return value.toDate().toISOString();
+  return fallback;
+}
+
+export async function checkUserRegistrationPinStatus(uid: string): Promise<{
+  exists: boolean;
+  hasSecretPin: boolean;
+  role?: HomeServiceRole;
+}> {
+  const snap = await getDoc(doc(db, 'users', uid));
+  if (!snap.exists()) {
+    return { exists: false, hasSecretPin: false };
+  }
+  const data = snap.data() as Record<string, any>;
+  return {
+    exists: true,
+    hasSecretPin: Boolean(data.secretPin || data.hasSecretPin),
+    role: isValidHomeRole(data.role) ? data.role : undefined
+  };
+}
+
 export async function ensureHomeUserAccount(
   firebaseUser: FirebaseUser,
   options?: {
     preferredRole?: Exclude<HomeServiceRole, 'admin'>;
     displayName?: string;
     phone?: string;
+    secretPin?: string;
   }
 ): Promise<HomeUserAccount> {
   const userRef = doc(db, 'users', firebaseUser.uid);
   const nowIso = new Date().toISOString();
   const isAdmin = isAdminEmail(firebaseUser.email);
 
+  let hashedSecretPin: string | undefined;
+  if (options?.secretPin) {
+    const trimmed = options.secretPin.trim();
+    hashedSecretPin = trimmed.startsWith('sha256$') && trimmed.length === 71
+      ? trimmed
+      : await hashSecretPin(firebaseUser.uid, trimmed);
+  }
+
   try {
     const snap = await getDoc(userRef);
     if (!snap.exists()) {
       const assignedRole: HomeServiceRole = isAdmin ? 'admin' : options?.preferredRole || 'client';
-      const newUser: HomeUserAccount = {
+      const resolvedName =
+        options?.displayName?.trim() ||
+        firebaseUser.displayName ||
+        firebaseUser.email?.split('@')[0] ||
+        'Utilisateur Dokya';
+      const resolvedPhone = options?.phone?.trim() || firebaseUser.phoneNumber || '';
+
+      const newUser: HomeUserAccount & { secretPin?: string } = {
         uid: firebaseUser.uid,
         email: firebaseUser.email || '',
-        displayName:
-          options?.displayName?.trim() ||
-          firebaseUser.displayName ||
-          firebaseUser.email?.split('@')[0] ||
-          'Utilisateur Dokya',
-        phone: options?.phone?.trim() || firebaseUser.phoneNumber || '',
+        fullName: resolvedName,
+        displayName: resolvedName,
+        phoneNumber: resolvedPhone,
+        phone: resolvedPhone,
         role: assignedRole,
+        ...(hashedSecretPin ? { secretPin: hashedSecretPin, hasSecretPin: true } : { hasSecretPin: false }),
         isOnline: false,
         isApproved: isAdmin,
         isSuspended: false,
@@ -139,36 +190,62 @@ export async function ensureHomeUserAccount(
         updatedAt: nowIso
       };
       await setDoc(userRef, newUser);
-      return newUser;
+      return {
+        ...newUser,
+        hasSecretPin: Boolean(hashedSecretPin)
+      };
     }
 
-    const data = snap.data() as Partial<HomeUserAccount> & { role?: string };
+    const data = snap.data() as Partial<HomeUserAccount> & { role?: string; secretPin?: string };
     const resolvedRole: HomeServiceRole = isAdmin
       ? 'admin'
       : isValidHomeRole(data.role)
         ? data.role
         : options?.preferredRole || 'client';
 
-    // Migrate legacy user role to Home Services role if needed
+    const resolvedName =
+      options?.displayName?.trim() ||
+      data.fullName ||
+      data.displayName ||
+      firebaseUser.displayName ||
+      firebaseUser.email?.split('@')[0] ||
+      'Utilisateur Dokya';
+    const resolvedPhone = options?.phone?.trim() || data.phoneNumber || data.phone || firebaseUser.phoneNumber || '';
+
+    // Migrate legacy user role or missing secretPin if provided
     if (!isValidHomeRole(data.role) && options?.preferredRole && !isAdmin) {
       try {
         await updateDoc(userRef, {
           role: options.preferredRole,
-          displayName: options.displayName?.trim() || data.displayName || firebaseUser.displayName || 'Utilisateur Dokya',
-          phone: options.phone?.trim() || data.phone || '',
+          fullName: resolvedName,
+          displayName: resolvedName,
+          phoneNumber: resolvedPhone,
+          phone: resolvedPhone,
+          ...(hashedSecretPin && !data.secretPin ? { secretPin: hashedSecretPin, hasSecretPin: true } : {}),
           updatedAt: nowIso
         });
       } catch (_migrationErr) {
         // Ignore if walletBalance != 0 legacy guard blocks self-role switch
       }
+    } else if (hashedSecretPin && !data.secretPin) {
+      await updateDoc(userRef, {
+        secretPin: hashedSecretPin,
+        hasSecretPin: true,
+        ...(resolvedName ? { fullName: resolvedName, displayName: resolvedName } : {}),
+        ...(resolvedPhone ? { phoneNumber: resolvedPhone, phone: resolvedPhone } : {}),
+        updatedAt: nowIso
+      });
     }
 
     return {
       uid: firebaseUser.uid,
       email: data.email || firebaseUser.email || '',
-      displayName: data.displayName || firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Utilisateur Dokya',
-      phone: data.phone || '',
+      fullName: resolvedName,
+      displayName: resolvedName,
+      phoneNumber: resolvedPhone,
+      phone: resolvedPhone,
       role: resolvedRole,
+      hasSecretPin: Boolean(data.secretPin || hashedSecretPin || data.hasSecretPin),
       isOnline: Boolean(data.isOnline),
       isApproved: Boolean(data.isApproved),
       isSuspended: Boolean(data.isSuspended),
@@ -177,8 +254,8 @@ export async function ensureHomeUserAccount(
       referralCode: data.referralCode || `DOK-${firebaseUser.uid.slice(0, 6).toUpperCase()}`,
       lastCreditedOrderId: data.lastCreditedOrderId,
       lastWithdrawalId: data.lastWithdrawalId,
-      createdAt: data.createdAt || nowIso,
-      updatedAt: data.updatedAt || nowIso
+      createdAt: toIsoDate(data.createdAt, nowIso),
+      updatedAt: toIsoDate(data.updatedAt, nowIso)
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}`);
@@ -199,19 +276,26 @@ export function subscribeToCurrentUserAccount(
         onData(null);
         return;
       }
-      const data = snap.data() as Partial<HomeUserAccount> & { role?: string };
+      const nowIso = new Date().toISOString();
+      const data = snap.data() as Partial<HomeUserAccount> & { role?: string; secretPin?: string };
       const email = data.email || auth.currentUser?.email || '';
       const role: HomeServiceRole = isAdminEmail(email)
         ? 'admin'
         : isValidHomeRole(data.role)
           ? data.role
           : 'client';
+      const resolvedName =
+        data.fullName || data.displayName || auth.currentUser?.displayName || email.split('@')[0] || 'Utilisateur';
+      const resolvedPhone = data.phoneNumber || data.phone || '';
       onData({
         uid: snap.id,
         email,
-        displayName: data.displayName || auth.currentUser?.displayName || email.split('@')[0] || 'Utilisateur',
-        phone: data.phone || '',
+        fullName: resolvedName,
+        displayName: resolvedName,
+        phoneNumber: resolvedPhone,
+        phone: resolvedPhone,
         role,
+        hasSecretPin: Boolean(data.secretPin || data.hasSecretPin),
         isOnline: Boolean(data.isOnline),
         isApproved: Boolean(data.isApproved),
         isSuspended: Boolean(data.isSuspended),
@@ -220,14 +304,76 @@ export function subscribeToCurrentUserAccount(
         referralCode: data.referralCode || `DOK-${snap.id.slice(0, 6).toUpperCase()}`,
         lastCreditedOrderId: data.lastCreditedOrderId,
         lastWithdrawalId: data.lastWithdrawalId,
-        createdAt: data.createdAt || new Date().toISOString(),
-        updatedAt: data.updatedAt || new Date().toISOString()
+        createdAt: toIsoDate(data.createdAt, nowIso),
+        updatedAt: toIsoDate(data.updatedAt, nowIso)
       });
     },
     (err) => {
       if (onError) onError(err);
     }
   );
+}
+
+export async function saveUserSecretPin(
+  uid: string,
+  rawPin: string,
+  extra?: { fullName?: string; phoneNumber?: string; currentPin?: string }
+): Promise<void> {
+  if (!isValidSecretPin(rawPin)) {
+    throw new Error('Le code secret doit contenir exactement 4 chiffres numériques.');
+  }
+
+  const currentUser = auth.currentUser;
+  if (currentUser && currentUser.uid === uid && isPhoneAuthEmail(currentUser.email)) {
+    const resolvedPhone =
+      extractPhoneFromSyntheticEmail(currentUser.email) ||
+      extra?.phoneNumber?.trim() ||
+      currentUser.phoneNumber ||
+      '';
+    if (resolvedPhone) {
+      const nextPassword = derivePhoneAuthPassword(resolvedPhone, rawPin);
+      try {
+        if (extra?.currentPin) {
+          if (!isValidSecretPin(extra.currentPin)) {
+            throw new Error('Votre code secret actuel doit contenir exactement 4 chiffres.');
+          }
+          const currentPassword = derivePhoneAuthPassword(resolvedPhone, extra.currentPin);
+          const cred = EmailAuthProvider.credential(currentUser.email!, currentPassword);
+          await reauthenticateWithCredential(currentUser, cred);
+        }
+        await updatePassword(currentUser, nextPassword);
+      } catch (authErr: any) {
+        const code = authErr?.code || '';
+        if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+          throw new Error('Votre code secret actuel à 4 chiffres est incorrect.');
+        }
+        if (code === 'auth/requires-recent-login') {
+          throw new Error(
+            'Pour votre sécurité, veuillez saisir votre code secret actuel ou vous reconnecter avant de le modifier.'
+          );
+        }
+        throw new Error(authErr?.message || 'Impossible de mettre à jour votre code secret.');
+      }
+    }
+  }
+
+  const hashedPin = await hashSecretPin(uid, rawPin);
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      secretPin: hashedPin,
+      hasSecretPin: true,
+      ...(extra?.fullName?.trim()
+        ? { fullName: extra.fullName.trim(), displayName: extra.fullName.trim() }
+        : {}),
+      ...(extra?.phoneNumber?.trim()
+        ? { phoneNumber: extra.phoneNumber.trim(), phone: extra.phoneNumber.trim() }
+        : {}),
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
 }
 
 export async function toggleProviderOnlineStatus(uid: string, isOnline: boolean): Promise<void> {
@@ -246,7 +392,9 @@ export async function updateUserPhoneAndName(uid: string, displayName: string, p
   const path = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
+      fullName: displayName.trim(),
       displayName: displayName.trim(),
+      phoneNumber: phone.trim(),
       phone: phone.trim(),
       updatedAt: new Date().toISOString()
     });
@@ -488,11 +636,17 @@ export async function saveProviderCompletionVideo(
   }
 }
 
-export async function completeMissionAfterVideos(
+export async function completeMissionWithClientSecretPin(
   orderId: string,
   providerId: string,
+  clientSecretPin: string,
   completionVideoUrl?: string
 ): Promise<{ creditedAmount: number }> {
+  const cleanPin = clientSecretPin.trim();
+  if (!isValidSecretPin(cleanPin)) {
+    throw new Error('Le code secret du client doit contenir exactement 4 chiffres.');
+  }
+
   const orderRef = doc(db, 'service_orders', orderId);
   const providerRef = doc(db, 'users', providerId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
@@ -527,10 +681,13 @@ export async function completeMissionAfterVideos(
       const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
       const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
 
+      const submittedPinHash = await hashSecretPin(order.clientId, cleanPin);
+
       tx.update(orderRef, {
         status: 'completed',
         completionVideoUrl: finalVideoUrl,
         completionRecordedAt: order.completionRecordedAt || nowIso,
+        submittedPinHash,
         completedAt: nowIso,
         updatedAt: nowIso
       });
@@ -557,7 +714,9 @@ export async function completeMissionAfterVideos(
   } catch (err: any) {
     const msg = String(err?.message || '');
     if (msg.includes('permission-denied') || err?.code === 'permission-denied') {
-      throw new Error('Clôture bloquée : vérifiez que le paiement en ligne client et les 2 vidéos (10s) sont validés.');
+      throw new Error(
+        'Code secret client incorrect. Demandez au client de saisir son code secret exact à 4 chiffres (créé lors de son inscription).'
+      );
     }
     throw err;
   }
@@ -655,6 +814,7 @@ export async function submitWithdrawalRequest(params: {
   amount: number;
   paymentMethod: WithdrawalMethod;
   destination: string;
+  secretPin: string;
 }): Promise<string> {
   const numericAmount = Math.round(Number(params.amount) || 0);
   if (numericAmount < 1000) {
@@ -664,7 +824,11 @@ export async function submitWithdrawalRequest(params: {
   if (cleanDest.length < 4) {
     throw new Error('Veuillez saisir un numéro ou une adresse de réception valide.');
   }
+  if (!isValidSecretPin(params.secretPin)) {
+    throw new Error('Veuillez saisir votre code secret de sécurité à 4 chiffres.');
+  }
 
+  const submittedPinHash = await hashSecretPin(params.providerId, params.secretPin);
   const withdrawalId = `RET-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
   const nowIso = new Date().toISOString();
   const userRef = doc(db, 'users', params.providerId);
@@ -674,9 +838,12 @@ export async function submitWithdrawalRequest(params: {
     await runTransaction(db, async (tx) => {
       const userSnap = await tx.get(userRef);
       if (!userSnap.exists()) throw new Error('Compte introuvable.');
-      const uData = userSnap.data() as Partial<HomeUserAccount>;
+      const uData = userSnap.data() as Partial<HomeUserAccount> & { secretPin?: string };
       if (uData.isSuspended) {
         throw new Error('Votre compte est suspendu. Retrait impossible.');
+      }
+      if (uData.secretPin && uData.secretPin !== submittedPinHash) {
+        throw new Error('Code secret à 4 chiffres incorrect.');
       }
       const prevBal = typeof uData.walletBalance === 'number' ? uData.walletBalance : 0;
       if (prevBal < 1000 || numericAmount > prevBal) {
@@ -697,6 +864,7 @@ export async function submitWithdrawalRequest(params: {
         amount: numericAmount,
         paymentMethod: params.paymentMethod,
         destination: cleanDest,
+        submittedPinHash,
         status: 'pending',
         createdAt: nowIso,
         updatedAt: nowIso
@@ -705,7 +873,17 @@ export async function submitWithdrawalRequest(params: {
     });
     return withdrawalId;
   } catch (err: any) {
-    if (err?.message?.includes('Solde insuffisant') || err?.message?.includes('suspendu')) throw err;
+    const msg = String(err?.message || '');
+    if (
+      msg.includes('Solde insuffisant') ||
+      msg.includes('suspendu') ||
+      msg.includes('Code secret')
+    ) {
+      throw err;
+    }
+    if (msg.includes('permission-denied') || err?.code === 'permission-denied') {
+      throw new Error('Code secret à 4 chiffres incorrect. Retrait refusé.');
+    }
     handleFirestoreError(err, OperationType.WRITE, `withdrawal_requests/${withdrawalId}`);
   }
 }
@@ -742,9 +920,12 @@ export function subscribeToAllProviders(onData: (providers: HomeUserAccount[]) =
         list.push({
           uid: d.id,
           email: data.email || '',
-          displayName: data.displayName || 'Prestataire',
-          phone: data.phone || '',
+          fullName: data.fullName || data.displayName || 'Prestataire',
+          displayName: data.fullName || data.displayName || 'Prestataire',
+          phoneNumber: data.phoneNumber || data.phone || '',
+          phone: data.phoneNumber || data.phone || '',
           role: (data.role as HomeServiceRole) || 'operator',
+          hasSecretPin: Boolean((data as any).secretPin || data.hasSecretPin),
           isOnline: Boolean(data.isOnline),
           isApproved: Boolean(data.isApproved),
           isSuspended: Boolean(data.isSuspended),

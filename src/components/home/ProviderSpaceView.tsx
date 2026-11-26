@@ -31,7 +31,10 @@ import {
   X,
   Navigation,
   Video,
-  AlertTriangle
+  AlertTriangle,
+  Lock,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import {
   HomeUserAccount,
@@ -43,14 +46,17 @@ import {
 } from '../../types/homeServices';
 import {
   acceptServiceOrder,
+  saveUserSecretPin,
   submitWithdrawalRequest,
   subscribeToAvailableProviderOrders,
   subscribeToProviderAssignedOrders,
   subscribeToProviderWithdrawals,
   toggleProviderOnlineStatus
 } from '../../lib/homeServicesDb';
+import { PIN_REGEX, isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { ProviderNavigationView } from './ProviderNavigationView';
+import { SecretPinSetupForm } from './SecretPinSetupForm';
 
 interface ProviderSpaceViewProps {
   account: HomeUserAccount;
@@ -62,7 +68,7 @@ interface ProviderSpaceViewProps {
 type ProviderTab = 'home' | 'missions' | 'settings';
 type MissionsSubTab = 'pending' | 'history';
 type HistoryFilter = 'all' | 'accepted' | 'completed' | 'cancelled';
-type ActiveModal = null | 'withdraw' | 'earnings' | 'reviews' | 'referral' | 'support' | 'notifications';
+type ActiveModal = null | 'withdraw' | 'earnings' | 'reviews' | 'referral' | 'support' | 'notifications' | 'change_pin';
 
 export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   account,
@@ -110,6 +116,8 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   const [withdrawAmount, setWithdrawAmount] = useState<string>('1000');
   const [withdrawMethod, setWithdrawMethod] = useState<WithdrawalMethod>('Wave');
   const [withdrawDestination, setWithdrawDestination] = useState<string>(account.phone || '');
+  const [withdrawPin, setWithdrawPin] = useState<string>('');
+  const [showWithdrawPin, setShowWithdrawPin] = useState(false);
   const [submittingWithdraw, setSubmittingWithdraw] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -218,6 +226,8 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
     }
     setWithdrawAmount(String(Math.max(1000, account.walletBalance)));
     setWithdrawDestination(account.phone || '');
+    setWithdrawPin('');
+    setShowWithdrawPin(false);
     setErrorMsg(null);
     setActiveModal('withdraw');
   };
@@ -235,6 +245,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       setErrorMsg(`Solde disponible insuffisant (${formatFCFA(account.walletBalance)}).`);
       return;
     }
+    if (!PIN_REGEX.test(withdrawPin)) {
+      setErrorMsg('Veuillez saisir votre code secret de sécurité à 4 chiffres.');
+      return;
+    }
 
     setSubmittingWithdraw(true);
     try {
@@ -244,8 +258,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
         providerRole,
         amount: numAmount,
         paymentMethod: withdrawMethod,
-        destination: withdrawDestination
+        destination: withdrawDestination,
+        secretPin: withdrawPin
       });
+      setWithdrawPin('');
       setActiveModal(null);
       setSuccessMsg(
         `Retrait ${withdrawalId} de ${formatFCFA(numAmount)} envoyé (${withdrawMethod}). Statut : en attente.`
@@ -969,7 +985,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md">
                 <h1 className="text-lg sm:text-xl font-extrabold">Paramètres & Performances</h1>
                 <p className="text-xs text-blue-100 mt-0.5">
-                  {account.displayName} · {account.email}
+                  {account.displayName} ·{' '}
+                  {isPhoneAuthEmail(account.email)
+                    ? account.phoneNumber || account.phone || 'Téléphone vérifié'
+                    : account.email}
                 </p>
               </div>
 
@@ -1101,6 +1120,12 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                     sub: `Solde disponible : ${formatFCFA(account.walletBalance)}`,
                     icon: ArrowDownToLine,
                     onClick: handleOpenWithdraw
+                  },
+                  {
+                    label: 'Code secret de sécurité (4 chiffres)',
+                    sub: account.hasSecretPin ? 'Configuré (••••) · Modifier' : 'Configurer mon code secret',
+                    icon: KeyRound,
+                    onClick: () => setActiveModal('change_pin')
                   },
                   {
                     label: 'Programme de parrainage',
@@ -1274,9 +1299,37 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Votre code secret de sécurité (4 chiffres)
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showWithdrawPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    pattern="\d{4}"
+                    maxLength={4}
+                    required
+                    value={withdrawPin}
+                    onChange={(e) => setWithdrawPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="••••"
+                    className="w-full min-h-[46px] pl-10 pr-12 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono text-lg font-extrabold tracking-[0.35em] text-center focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowWithdrawPin((v) => !v)}
+                    aria-label={showWithdrawPin ? 'Masquer le code' : 'Afficher le code'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showWithdrawPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
               <button
                 type="submit"
-                disabled={submittingWithdraw}
+                disabled={submittingWithdraw || !PIN_REGEX.test(withdrawPin)}
                 className="w-full min-h-[48px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
               >
                 {submittingWithdraw ? (
@@ -1286,6 +1339,42 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 )}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'change_pin' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5">
+            <button
+              type="button"
+              onClick={() => setActiveModal(null)}
+              aria-label="Fermer"
+              className="absolute top-4 right-4 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div>
+              <p className="text-xs font-bold text-[#0052D4]">Sécurité du portefeuille</p>
+              <h3 className="mt-1 text-xl font-extrabold text-slate-900">
+                Modifier votre code secret
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Ce code à 4 chiffres vous est demandé lors de chaque retrait d’argent.
+              </p>
+            </div>
+            <SecretPinSetupForm
+              requireCurrentPin={account.hasSecretPin && isPhoneAuthEmail(account.email)}
+              submitLabel="Mettre à jour mon code secret"
+              onSubmitPin={async (pinCode, currentPin) => {
+                await saveUserSecretPin(account.uid, pinCode, {
+                  phoneNumber: account.phoneNumber || account.phone,
+                  currentPin
+                });
+                setActiveModal(null);
+                setSuccessMsg('Votre code secret à 4 chiffres a été mis à jour.');
+              }}
+            />
           </div>
         </div>
       )}
@@ -1441,10 +1530,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
             </div>
             <div className="space-y-3 text-sm text-slate-600">
               <p>
-                <strong>Comment être crédité ?</strong> À la fin de l’intervention, demandez au client son code PIN secret à 4 chiffres et validez-le dans « {roleLabels.missionsTab} ».
+                <strong>Comment être crédité ?</strong> À la fin de l’intervention, cliquez sur « Terminer le travail » et demandez au client de saisir son code secret personnel à 4 chiffres pour transférer instantanément les fonds sur votre Wallet.
               </p>
               <p>
-                <strong>Retrait minimum :</strong> 1 000 FCFA vers Wave, Orange Money ou Crypto.
+                <strong>Retrait minimum :</strong> 1 000 FCFA vers Wave, Orange Money ou Crypto (validé par votre code secret à 4 chiffres).
               </p>
               <p>
                 <strong>Email support :</strong>{' '}

@@ -75,23 +75,28 @@ service cloud.firestore {
         request.resource.data.role in ['client', 'operator', 'cleaner'] &&
         request.resource.data.get('walletBalance', 0) == 0 &&
         request.resource.data.get('totalEarned', 0) == 0 &&
-        request.resource.data.get('isSuspended', false) == false
+        request.resource.data.get('isSuspended', false) == false &&
+        (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71))
       );
 
       allow update: if isAdmin() || (
-        // Case A: Owner updates safe profile fields or online toggle (if not suspended)
+        // Case A: Owner updates safe profile fields, secretPin, or online toggle (if not suspended)
         isOwner(userId) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'walletBalance', 'totalEarned', 'role', 'isApproved', 'isSuspended',
           'lastCreditedOrderId', 'lastWithdrawalId', 'uid'
         ]) &&
+        (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71)) &&
         !(resource.data.get('isSuspended', false) == true && request.resource.data.get('isOnline', false) == true)
       ) || (
         // Case B: Assign initial Home Services role from legacy/onboarding only if not yet assigned
         isOwner(userId) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'displayName', 'phone', 'updatedAt']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'role', 'displayName', 'fullName', 'phone', 'phoneNumber', 'secretPin', 'hasSecretPin', 'updatedAt'
+        ]) &&
         request.resource.data.role in ['client', 'operator', 'cleaner'] &&
         !(resource.data.get('role', '') in ['client', 'operator', 'cleaner', 'admin']) &&
+        (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71)) &&
         resource.data.get('isSuspended', false) != true &&
         resource.data.get('walletBalance', 0) == 0
       ) || (
@@ -215,9 +220,8 @@ service cloud.firestore {
         request.resource.data.completionVideoUrl is string &&
         request.resource.data.completionVideoUrl.size() >= 10
       ) || (
-        // Step 3: Assigned provider closes mission after Before/After 10s videos + verified online payment (or valid PIN)
+        // Step 3: Assigned provider closes mission after Before/After 10s videos, verified online payment, and client 4-digit secretPin
         isSignedIn() &&
-        isNotSuspended() &&
         resource.data.status == 'in_progress' &&
         resource.data.providerId == request.auth.uid &&
         resource.data.get('hasPaidOnline', true) == true &&
@@ -228,13 +232,14 @@ service cloud.firestore {
           (request.resource.data.get('completionVideoUrl', '') is string && request.resource.data.get('completionVideoUrl', '').size() >= 10)
         ) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'completionVideoUrl', 'completionRecordedAt', 'submittedPin', 'completedAt', 'updatedAt'
+          'status', 'completionVideoUrl', 'completionRecordedAt', 'submittedPinHash', 'completedAt', 'updatedAt'
         ]) &&
         request.resource.data.status == 'completed' &&
-        (
-          !('submittedPin' in request.resource.data) ||
-          request.resource.data.submittedPin == get(/databases/$(database)/documents/service_orders/$(orderId)/secrets/pin).data.validationPin
-        ) &&
+        request.resource.data.submittedPinHash is string &&
+        request.resource.data.submittedPinHash.size() == 71 &&
+        isNotSuspended() &&
+        exists(/databases/$(database)/documents/users/$(resource.data.clientId)) &&
+        get(/databases/$(database)/documents/users/$(resource.data.clientId)).data.get('secretPin', '') == request.resource.data.submittedPinHash &&
         existsAfter(/databases/$(database)/documents/platform_revenues/$(orderId)) &&
         getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastCreditedOrderId == orderId
       );
@@ -268,17 +273,21 @@ service cloud.firestore {
       allow list: if isAdmin() || (isSignedIn() && resource.data.providerId == request.auth.uid);
 
       allow create: if isSignedIn() &&
-        isNotSuspended() &&
-        (isRole('operator') || isRole('cleaner')) &&
         request.resource.data.id == withdrawalId &&
         request.resource.data.providerId == request.auth.uid &&
-        request.resource.data.providerRole == currentUserData().get('role', '') &&
         request.resource.data.status == 'pending' &&
         request.resource.data.amount is number &&
         request.resource.data.amount >= 1000 &&
         request.resource.data.paymentMethod in ['Wave', 'Orange Money', 'Crypto'] &&
         request.resource.data.destination is string &&
         request.resource.data.destination.size() >= 4 &&
+        request.resource.data.destination.size() <= 160 &&
+        request.resource.data.submittedPinHash is string &&
+        request.resource.data.submittedPinHash.size() == 71 &&
+        isNotSuspended() &&
+        (isRole('operator') || isRole('cleaner')) &&
+        request.resource.data.providerRole == currentUserData().get('role', '') &&
+        request.resource.data.submittedPinHash == currentUserData().get('secretPin', '') &&
         getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastWithdrawalId == withdrawalId;
 
       allow update, delete: if isAdmin();

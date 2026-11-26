@@ -6,11 +6,13 @@ import { isAdminEmail } from './lib/adminAuth';
 import {
   ensureHomeUserAccount,
   getDashboardPathForRole,
+  saveUserSecretPin,
   subscribeToCurrentUserAccount
 } from './lib/homeServicesDb';
 import { HomeServiceRole, HomeUserAccount } from './types/homeServices';
 import { LandingHomeView } from './components/home/LandingHomeView';
 import { RoleAuthModal } from './components/home/RoleAuthModal';
+import { SecretPinSetupForm } from './components/home/SecretPinSetupForm';
 import { ClientSpaceView } from './components/home/ClientSpaceView';
 import { ProviderSpaceView } from './components/home/ProviderSpaceView';
 import { AdminSpaceView } from './components/home/AdminSpaceView';
@@ -116,7 +118,7 @@ export const RootApp: React.FC = () => {
         if (docAccount) {
           setAccount(docAccount);
           setLoadingAccount(false);
-        } else {
+        } else if (!authModalOpen) {
           try {
             const ensured = await ensureHomeUserAccount(user);
             if (mounted) {
@@ -126,6 +128,8 @@ export const RootApp: React.FC = () => {
           } catch {
             if (mounted) setLoadingAccount(false);
           }
+        } else {
+          setLoadingAccount(false);
         }
       },
       () => {
@@ -137,7 +141,7 @@ export const RootApp: React.FC = () => {
       mounted = false;
       unsubDoc();
     };
-  }, [user]);
+  }, [user, authModalOpen]);
 
   const handleOpenAuth = (role: Exclude<HomeServiceRole, 'admin'>, mode: 'login' | 'signup') => {
     setAuthDefaultRole(role);
@@ -194,8 +198,8 @@ export const RootApp: React.FC = () => {
       );
     }
 
-    // Unauthenticated -> Landing + Role Auth Modal
-    if (!user || !account) {
+    // Unauthenticated OR mid-registration inside RoleAuthModal (e.g. completing PIN step)
+    if (!user || !account || authModalOpen) {
       return (
         <>
           <LandingHomeView onOpenAuth={handleOpenAuth} />
@@ -217,6 +221,39 @@ export const RootApp: React.FC = () => {
     }
 
     const isAdmin = account.role === 'admin' || isAdminEmail(user.email);
+
+    // Enforce 4-digit secret PIN setup for existing non-admin users who haven't created one yet
+    if (!isAdmin && !account.hasSecretPin) {
+      return (
+        <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 sm:p-8 space-y-5">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                Sécurité du compte Dokya
+              </p>
+              <h1 className="mt-1 text-2xl font-extrabold text-slate-900 tracking-tight">
+                Créez votre code secret de sécurité
+              </h1>
+              <p className="mt-1.5 text-sm text-slate-600">
+                Ce code à 4 chiffres vous sera demandé pour valider vos missions et vos retraits d’argent.
+              </p>
+            </div>
+            <SecretPinSetupForm
+              onSubmitPin={async (pinCode) => {
+                await saveUserSecretPin(account.uid, pinCode);
+              }}
+            />
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="w-full min-h-[42px] rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-600 cursor-pointer"
+            >
+              Déconnexion
+            </button>
+          </div>
+        </div>
+      );
+    }
 
     // Admin Account (/admin) with optional space preview switcher
     if (isAdmin) {

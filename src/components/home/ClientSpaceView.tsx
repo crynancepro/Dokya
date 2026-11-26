@@ -43,10 +43,13 @@ import {
   confirmPendingOrderOnlinePayment,
   createPaidServiceOrder,
   getOrderSecretPin,
+  saveUserSecretPin,
   subscribeToClientOrders,
   updateUserPhoneAndName
 } from '../../lib/homeServicesDb';
+import { isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { SecretPinSetupForm } from './SecretPinSetupForm';
 
 interface ClientSpaceViewProps {
   account: HomeUserAccount;
@@ -1152,16 +1155,16 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                           </div>
                         )}
 
-                        {/* Highly Visible 4-Digit Private PIN Card */}
+                        {/* Active Mission Secret PIN Reminder + Order Tracking Code */}
                         {isActiveEscrow && (
                           <div className="rounded-2xl bg-gradient-to-r from-[#0F2758] to-[#1E3A8A] text-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                             <div>
                               <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-bold">
                                 <KeyRound className="w-4 h-4" />
-                                <span>Code PIN privé de suivi</span>
+                                <span>Validation par votre code secret (4 chiffres)</span>
                               </div>
-                              <p className="mt-1 text-xs text-blue-100">
-                                Conservez ce code de sécurité de votre mission.
+                              <p className="mt-1 text-xs text-blue-100 leading-relaxed">
+                                À la fin de la prestation, saisissez <strong className="text-white">votre code secret personnel à 4 chiffres</strong> sur l’écran du prestataire pour libérer le paiement.
                               </p>
                             </div>
 
@@ -1269,7 +1272,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   </div>
                 </div>
 
-                {account.email && (
+                {account.email && !isPhoneAuthEmail(account.email) && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">Email</label>
                     <input
@@ -1290,6 +1293,41 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   <span>Enregistrer</span>
                 </button>
               </form>
+
+              {/* Personal 4-Digit Secret Security PIN Card */}
+              <div className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 space-y-4 shadow-xs">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#0052D4]">
+                      <KeyRound className="w-4 h-4" />
+                      <span>Code secret de sécurité (4 chiffres)</span>
+                    </div>
+                    <h2 className="mt-1 text-base font-extrabold text-slate-900">
+                      {account.hasSecretPin ? 'Modifier mon code secret' : 'Créer mon code secret'}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Ce code à 4 chiffres est exigé lorsque le prestataire clique sur « Terminer le travail » pour confirmer que le service est bien fait.
+                    </p>
+                  </div>
+                  {account.hasSecretPin && (
+                    <span className="font-mono text-xs font-extrabold text-emerald-600 shrink-0">
+                      Configuré (••••)
+                    </span>
+                  )}
+                </div>
+
+                <SecretPinSetupForm
+                  requireCurrentPin={account.hasSecretPin && isPhoneAuthEmail(account.email)}
+                  submitLabel={account.hasSecretPin ? 'Mettre à jour mon code secret' : 'Enregistrer mon code secret'}
+                  onSubmitPin={async (pinCode, currentPin) => {
+                    await saveUserSecretPin(account.uid, pinCode, {
+                      phoneNumber: account.phoneNumber || account.phone,
+                      currentPin
+                    });
+                    setSuccessMsg('Votre code secret à 4 chiffres a bien été enregistré.');
+                  }}
+                />
+              </div>
 
               {/* Green Referral Card */}
               <div className="rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">

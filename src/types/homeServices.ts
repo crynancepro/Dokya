@@ -69,8 +69,11 @@ export interface HomeUserAccount {
   uid: string;
   email: string;
   displayName: string;
+  fullName?: string;
   phone: string;
+  phoneNumber?: string;
   role: HomeServiceRole;
+  hasSecretPin?: boolean;
   isOnline: boolean;
   isApproved: boolean;
   isSuspended: boolean;
@@ -112,6 +115,7 @@ export interface ServiceOrder {
   completionVideoUrl?: string;
   completionRecordedAt?: string;
   submittedPin?: string;
+  submittedPinHash?: string;
   forceValidatedByAdmin?: boolean;
   refundReason?: string;
   createdAt: string;
@@ -130,6 +134,7 @@ export interface WithdrawalRequest {
   amount: number;
   paymentMethod: WithdrawalMethod;
   destination: string;
+  submittedPinHash?: string;
   status: WithdrawalStatus;
   adminNote?: string;
   processedBy?: string;
