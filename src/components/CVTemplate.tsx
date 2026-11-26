@@ -248,17 +248,22 @@ export const CVTemplate: React.FC<CVTemplateProps> = ({
     >
       {/* Subtle Watermark Overlay when in unpaid preview mode */}
       {!unlocked && (
-        <div className="absolute inset-0 z-30 pointer-events-none flex flex-col items-center justify-around overflow-hidden opacity-[0.12] select-none">
-          <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
-            DOKYA • APERÇU GRATUIT
+        <>
+          <div className="absolute inset-0 z-30 pointer-events-none flex flex-col items-center justify-around overflow-hidden opacity-[0.09] select-none">
+            <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
+              Généré sur Dokya.site
+            </div>
+            <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
+              Généré sur Dokya.site
+            </div>
+            <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
+              Généré sur Dokya.site
+            </div>
           </div>
-          <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
-            DOKYA • APERÇU GRATUIT
+          <div className="absolute bottom-2 left-0 right-0 z-30 pointer-events-none text-center text-[9px] text-slate-400 font-medium select-none">
+            Document généré sur Dokya.site · Export gratuit
           </div>
-          <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
-            DOKYA • APERÇU GRATUIT
-          </div>
-        </div>
+        </>
       )}
 
       {/* Main CV Content Wrapper */}

@@ -312,8 +312,8 @@ export const AdminTeleSellersView: React.FC<AdminTeleSellersViewProps> = ({
         type: walletOpType === 'credit' ? 'admin_credit' : 'admin_debit',
         amount: diff,
         expectedAmount: amountNum,
-        currency: 'FCFA',
-        description: `Ajustement Admin (${walletOpType === 'credit' ? '+' : '-'}${amountNum.toLocaleString('fr-FR')} FCFA) : ${walletReason.trim()} (par ${adminEmail})`,
+        currency: 'XOF',
+        description: `Ajustement Admin (${walletOpType === 'credit' ? '+' : '-'}${amountNum.toLocaleString('fr-FR')} XOF) : ${walletReason.trim()} (par ${adminEmail})`,
         status: 'SUCCESS',
         aiStatus: 'COMPLETED',
         paymentMethod: 'admin_adjustment',
@@ -324,12 +324,12 @@ export const AdminTeleSellersView: React.FC<AdminTeleSellersViewProps> = ({
       // 4. Send notification
       await createNotification(targetUserId, {
         title: walletOpType === 'credit' ? 'Solde Crédité par l\'Administration' : 'Solde Débité par l\'Administration',
-        message: `${walletOpType === 'credit' ? 'Votre solde a été crédité de +' : 'Votre solde a été ajusté de -'}${amountNum.toLocaleString('fr-FR')} FCFA. Motif : ${walletReason.trim()}`,
+        message: `${walletOpType === 'credit' ? 'Votre solde a été crédité de +' : 'Votre solde a été ajusté de -'}${amountNum.toLocaleString('fr-FR')} XOF. Motif : ${walletReason.trim()}`,
         type: walletOpType === 'credit' ? 'success' : 'warning',
         tabTarget: 'wallet'
       });
 
-      showSuccess(`Solde de ${walletTargetUser.firstName || walletTargetUser.email} ajusté à ${newBalance.toLocaleString('fr-FR')} FCFA !`);
+      showSuccess(`Solde de ${walletTargetUser.firstName || walletTargetUser.email} ajusté à ${newBalance.toLocaleString('fr-FR')} XOF !`);
       setWalletTargetUser(null);
       setWalletAmount('');
       setWalletReason('');
@@ -667,8 +667,16 @@ export const AdminTeleSellersView: React.FC<AdminTeleSellersViewProps> = ({
                         <div className="font-mono font-black text-white text-xs">
                           {formatPrice(curBal)}
                         </div>
-                        <div className="text-[10px] text-slate-400 font-mono">
-                          ≈ ${(curBal / 600).toFixed(2)} USD
+                        <div className="mt-0.5">
+                          {curBal >= 1000 ? (
+                            <span className="text-[9px] text-emerald-400 font-bold inline-flex items-center gap-0.5">
+                              <span>✓ Solde OK (≥ 1 000 F)</span>
+                            </span>
+                          ) : (
+                            <span className="text-[9px] text-rose-400 font-bold bg-rose-950/60 px-1.5 py-0.5 rounded border border-rose-800/60 inline-flex items-center gap-0.5">
+                              <span>⚠️ &lt; 1 000 F (Bloqué)</span>
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -864,7 +872,7 @@ export const AdminTeleSellersView: React.FC<AdminTeleSellersViewProps> = ({
 
               {/* Montant */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-300">Montant en FCFA</label>
+                <label className="text-xs font-bold text-slate-300">Montant en XOF</label>
                 <div className="relative">
                   <input
                     type="number"
@@ -877,7 +885,7 @@ export const AdminTeleSellersView: React.FC<AdminTeleSellersViewProps> = ({
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white placeholder-slate-600 focus:outline-none focus:border-sky-500"
                   />
                   <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
-                    FCFA
+                    XOF
                   </span>
                 </div>
               </div>

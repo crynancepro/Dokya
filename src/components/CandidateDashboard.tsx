@@ -11,8 +11,8 @@ import { useLocale, SupportedCurrency } from '../contexts/LocaleContext';
 import { 
   CandidateProfile, SavedUserDocument, CVFormData, Experience, Education, 
   SkillCategory, Language, PersonalInfo, TransactionRecord, UserSubscription,
-  InterviewPrepData, isUserVipActive, getTimestampMillis, BusinessDocData, Customer, UserBusiness,
-  StoreOrder, SellerStoreProfile
+  InterviewPrepData, isUserVipActive, isUserVip, getTimestampMillis, BusinessDocData, Customer, UserBusiness,
+  StoreOrder, SellerStoreProfile, getDocumentDownloadPermission
 } from '../types';
 import { 
   fetchUserProfile, saveCandidateProfile, fetchUserDocuments, 
@@ -20,7 +20,8 @@ import {
   saveTransactionRecord, fetchUserTransactions, subscribeToUserProfile,
   subscribeToUserTransactions, updateInvoicePaymentStatus, updateQuoteStatus,
   convertQuoteToInvoice, saveOrUpdateBusinessDocument, createNotification,
-  subscribeToUserDocuments, getLocalDocumentsKey, getLocalProfileKey, getLocalTransactionsKey
+  subscribeToUserDocuments, getLocalDocumentsKey, getLocalProfileKey, getLocalTransactionsKey,
+  decrementUserCredit
 } from '../lib/firebase';
 import { auth } from '../lib/firebase';
 import { onAuthStateChanged, User as FirebaseUser, signOut } from 'firebase/auth';
@@ -33,6 +34,7 @@ import { SubscriptionModal } from './SubscriptionModal';
 import { RechargeWalletModal } from './RechargeWalletModal';
 import { PaymentModal } from './PaymentModal';
 import { PaywallModal } from './PaywallModal';
+import { WatermarkPaywallModal } from './WatermarkPaywallModal';
 import { VictoryModal } from './VictoryModal';
 import { openDocumentWhatsAppShare } from '../utils/whatsappUtils';
 import { downloadElementAsPDF } from '../lib/pdfUtils';
@@ -48,6 +50,11 @@ import { DokyaSupportChat } from './DokyaSupportChat';
 import { NotificationBell } from './NotificationBell';
 import { DokyaSellerStoreView } from './store/DokyaSellerStoreView';
 import { SettingsView } from './SettingsView';
+import { InvoiceHistoryView } from './InvoiceHistoryView';
+import { DokyaHubView } from './DokyaHubView';
+import { DokyaTelemarketerMarketplaceView } from './DokyaTelemarketerMarketplaceView';
+import { DokyaSpace } from '../types';
+import { Compass, Headphones, Store } from 'lucide-react';
 
 interface CandidateDashboardProps {
   onLoadDocumentToEditor: (formData: CVFormData, aiData: any) => void;
@@ -57,6 +64,9 @@ interface CandidateDashboardProps {
   onOpenAdmin?: () => void;
   onSignOut?: () => void;
   initialTab?: SidebarTab | string;
+  initialSpace?: DokyaSpace;
+  activeSpace?: DokyaSpace;
+  onReturnToHub?: () => void;
   userRole?: 'seller' | 'telemarketer';
   onSwitchRole?: (role: 'seller' | 'telemarketer') => void;
   onSwitchToTelemarketer?: () => void;
@@ -76,7 +86,10 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
   onClose,
   onOpenAdmin,
   onSignOut,
-  initialTab = 'dashboard_home',
+  initialTab,
+  initialSpace,
+  activeSpace: propActiveSpace,
+  onReturnToHub,
   userRole,
   onSwitchRole,
   onSwitchToTelemarketer,
@@ -89,10 +102,63 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
   onGenerateInvoiceForOrder
 }) => {
   const [user, setUser] = useState<FirebaseUser | null>(auth.currentUser);
-  const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab | string>(initialTab);
+
+  // Active Multi-Space Architecture: 'career' | 'vendor' | 'teleseller'
+  const [internalSpace, setInternalSpace] = useState<DokyaSpace>(() => {
+    if (propActiveSpace && propActiveSpace !== 'hub') return propActiveSpace;
+    if (initialSpace && initialSpace !== 'hub') return initialSpace;
+    if (typeof window !== 'undefined') {
+      const pathname = window.location.pathname.toLowerCase();
+      if (pathname.includes('/vendor')) return 'vendor';
+      if (pathname.includes('/teleseller') || pathname.includes('/televendeur')) return 'teleseller';
+      if (pathname.includes('/career')) return 'career';
+      const saved = localStorage.getItem('dokya_active_space') as DokyaSpace;
+      if (saved && ['career', 'vendor', 'teleseller'].includes(saved)) {
+        return saved;
+      }
+    }
+    return 'career';
+  });
+
+  const effectiveSpace: DokyaSpace = (propActiveSpace && propActiveSpace !== 'hub') ? propActiveSpace : internalSpace;
+
+  const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab | string>(() => {
+    if (initialTab && initialTab !== 'dashboard_home' && initialTab !== 'hub') return initialTab;
+    if (effectiveSpace === 'vendor') return 'business';
+    if (effectiveSpace === 'teleseller') return 'teleseller_dashboard';
+    return 'dashboard_home';
+  });
+
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const { formatPrice, userCurrency, setUserCurrency } = useLocale();
   const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false);
+  
+  // Switch workspace universe or return to standalone Hub
+  const handleSwitchSpace = (space: DokyaSpace) => {
+    if (space === 'hub') {
+      if (onReturnToHub) {
+        onReturnToHub();
+        return;
+      }
+      if (typeof window !== 'undefined') {
+        window.history.pushState(null, '', '/hub');
+      }
+      return;
+    }
+    setInternalSpace(space);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('dokya_active_space', space);
+      window.history.pushState(null, '', `/app/${space}`);
+    }
+    if (space === 'career') {
+      setActiveSidebarTab('dashboard_home');
+    } else if (space === 'vendor') {
+      setActiveSidebarTab('business');
+    } else if (space === 'teleseller') {
+      setActiveSidebarTab('teleseller_dashboard');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   
   // Recharge, Payment & Subscription Modals
   const [isRechargeModalOpen, setIsRechargeModalOpen] = useState(false);
@@ -106,7 +172,7 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
     isOpen: false,
     planId: 'monthly',
     planTitle: 'Pass VIP Mensuel',
-    price: 5000
+    price: 3600
   });
 
   // Filter & Search state for Documents tab
@@ -114,6 +180,8 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
   const [docSearchQuery, setDocSearchQuery] = useState<string>('');
   const [isVictoryModalOpen, setIsVictoryModalOpen] = useState(false);
   const [victoryDocTitle, setVictoryDocTitle] = useState('');
+  const [isWatermarkModalOpen, setIsWatermarkModalOpen] = useState(false);
+  const [watermarkDocTitle, setWatermarkDocTitle] = useState('Document Dokya');
 
   // Initializer helper for a clean, user-scoped profile
   const createCleanInitialProfile = (u?: FirebaseUser | null): CandidateProfile => ({
@@ -358,6 +426,25 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
 
   // Handle Tab Selection from Sidebar
   const handleSelectTab = (tab: SidebarTab | string) => {
+    if (tab === 'hub') {
+      handleSwitchSpace('hub');
+      return;
+    }
+    if (tab === 'career_dashboard') {
+      handleSwitchSpace('career');
+      setActiveSidebarTab('dashboard_home');
+      return;
+    }
+    if (tab === 'vendor_dashboard') {
+      handleSwitchSpace('vendor');
+      setActiveSidebarTab('business');
+      return;
+    }
+    if (tab === 'teleseller_dashboard') {
+      handleSwitchSpace('teleseller');
+      setActiveSidebarTab('teleseller_dashboard');
+      return;
+    }
     if (tab === 'gen_cv') {
       if (onSelectService) onSelectService('cv');
       else onApplyProfileToEditor(profile);
@@ -606,12 +693,30 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
     if (!previewDoc) return;
     setIsExportingPDF(true);
     try {
+      const perm = getDocumentDownloadPermission(profile);
       const elementId = previewDoc.generationMode === 'devis' || previewDoc.generationMode === 'facture' || previewDoc.generationMode === 'pack_business'
         ? 'modal-business-preview'
         : previewTab === 'cv' ? 'modal-cv-preview' : 'modal-letter-preview';
       
       const fileName = `${previewDoc.title || 'document-dokya'}.pdf`.replace(/\s+/g, '_');
-      await downloadElementAsPDF(elementId, fileName);
+      if (perm.canExportClean) {
+        await downloadElementAsPDF(elementId, fileName, { watermark: false });
+        if (perm.shouldDecrementCredit && user?.uid && user.uid !== 'guest') {
+          await decrementUserCredit(user.uid);
+          setProfile(prev => ({
+            ...prev,
+            credits: Math.max(0, (prev.credits || 1) - 1),
+            plan: Math.max(0, (prev.credits || 1) - 1) === 0 ? 'free' : prev.plan
+          }));
+        }
+      } else {
+        await downloadElementAsPDF(elementId, fileName, {
+          watermark: true,
+          watermarkText: 'Généré sur Dokya.site'
+        });
+        setWatermarkDocTitle(previewDoc.title || 'Document Professionnel');
+        setIsWatermarkModalOpen(true);
+      }
     } catch (e) {
       console.error('PDF export error:', e);
       window.print();
@@ -625,12 +730,33 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
     if (!previewDoc) return;
     setIsExportingDocx(true);
     try {
-      if (previewDoc.generationMode === 'letter_only') {
-        await exportLetterToDocx(previewDoc.formData, previewDoc.aiData);
-      } else if (previewDoc.generationMode === 'devis' || previewDoc.generationMode === 'facture' || previewDoc.generationMode === 'pack_business') {
-        await exportBusinessDocToDocx(previewDoc.businessDocData || (previewDoc.formData as any));
+      const perm = getDocumentDownloadPermission(profile);
+      if (perm.canExportClean) {
+        if (previewDoc.generationMode === 'letter_only') {
+          await exportLetterToDocx(previewDoc.formData, previewDoc.aiData, { watermark: false });
+        } else if (previewDoc.generationMode === 'devis' || previewDoc.generationMode === 'facture' || previewDoc.generationMode === 'pack_business') {
+          await exportBusinessDocToDocx(previewDoc.businessDocData || (previewDoc.formData as any), { watermark: false });
+        } else {
+          await exportCVToDocx(previewDoc.formData, previewDoc.aiData, { watermark: false });
+        }
+        if (perm.shouldDecrementCredit && user?.uid && user.uid !== 'guest') {
+          await decrementUserCredit(user.uid);
+          setProfile(prev => ({
+            ...prev,
+            credits: Math.max(0, (prev.credits || 1) - 1),
+            plan: Math.max(0, (prev.credits || 1) - 1) === 0 ? 'free' : prev.plan
+          }));
+        }
       } else {
-        await exportCVToDocx(previewDoc.formData, previewDoc.aiData);
+        if (previewDoc.generationMode === 'letter_only') {
+          await exportLetterToDocx(previewDoc.formData, previewDoc.aiData, { watermark: true });
+        } else if (previewDoc.generationMode === 'devis' || previewDoc.generationMode === 'facture' || previewDoc.generationMode === 'pack_business') {
+          await exportBusinessDocToDocx(previewDoc.businessDocData || (previewDoc.formData as any), { watermark: true });
+        } else {
+          await exportCVToDocx(previewDoc.formData, previewDoc.aiData, { watermark: true });
+        }
+        setWatermarkDocTitle(previewDoc.title || 'Document Professionnel');
+        setIsWatermarkModalOpen(true);
       }
     } catch (e) {
       console.error('DOCX export error:', e);
@@ -899,7 +1025,8 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
     .join(' ')
     .trim() || (profile as any)?.fullName || profile?.displayName || user?.displayName || user?.email?.split('@')[0] || 'Peter Ngouala';
 
-  const isSubscriptionActive = isUserVipActive(profile?.subscription) || 
+  const isSubscriptionActive = isUserVip(profile) ||
+    isUserVipActive(profile?.subscription) || 
     profile.subscriptionStatus === 'unlimited' ||
     (profile?.subscription?.status?.toUpperCase() === 'ACTIVE' && (
       !profile.subscription.expiresAt || (getTimestampMillis(profile.subscription.expiresAt) || 0) > Date.now()
@@ -915,6 +1042,9 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
         profile={profile}
         documentsCount={documents.length}
         userBalance={profile.balance ?? 0}
+        activeSpace={effectiveSpace}
+        onSelectSpace={handleSwitchSpace}
+        onReturnToHub={() => handleSwitchSpace('hub')}
         userRole={userRole || (profile.userRole as 'seller' | 'telemarketer')}
         onSwitchRole={onSwitchRole}
         onSwitchToTelemarketer={onSwitchToTelemarketer}
@@ -941,11 +1071,23 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
             >
               <Menu className="w-4.5 h-4.5" />
             </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchSpace('hub')}
+              className="md:hidden px-2 py-1 rounded-lg bg-slate-900 border border-slate-850 text-indigo-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+              title="Quitter cet espace"
+            >
+              <span>← Hub</span>
+            </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="text-xs sm:text-base font-black text-white capitalize truncate max-w-[115px] xs:max-w-[160px] sm:max-w-none">
                   {/* Compact labels on mobile to avoid 5-8 line wrapping, full labels on desktop */}
-                  {activeSidebarTab === 'dashboard_home' || activeSidebarTab === 'dashboard' ? 'Tableau de bord'
+                  {activeSidebarTab === 'dashboard_home' || activeSidebarTab === 'dashboard' ? 'Tableau de bord Carrière'
+                    : activeSidebarTab === 'teleseller_dashboard' ? 'Tableau de bord Télévendeur'
+                    : activeSidebarTab === 'teleseller_offers' ? 'Catalogue d\'offres produits'
+                    : activeSidebarTab === 'teleseller_order' ? 'Prise de commande client'
+                    : activeSidebarTab === 'teleseller_badge' ? 'Mon Badge Télévendeur'
                     : activeSidebarTab === 'documents' ? (
                       <>
                         <span className="sm:hidden">Mes Documents</span>
@@ -970,6 +1112,12 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                         <span className="hidden sm:inline">Ma Boutique & Liens de Vente</span>
                       </>
                     )
+                    : activeSidebarTab === 'inventory' ? (
+                      <>
+                        <span className="sm:hidden">Stock</span>
+                        <span className="hidden sm:inline">Stock & Inventaire</span>
+                      </>
+                    )
                     : activeSidebarTab === 'settings' || activeSidebarTab === 'parametres' ? (
                       <>
                         <span className="sm:hidden">Paramètres</span>
@@ -989,6 +1137,12 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                         <span className="hidden sm:inline">Mon Abonnement & Privilèges VIP</span>
                       </>
                     )
+                    : activeSidebarTab === 'invoices' || activeSidebarTab === 'factures' || activeSidebarTab === 'invoices_history' ? (
+                      <>
+                        <span className="sm:hidden">Factures</span>
+                        <span className="hidden sm:inline">Historique des factures</span>
+                      </>
+                    )
                     : activeSidebarTab === 'profile' ? (
                       <>
                         <span className="sm:hidden">Mon Profil</span>
@@ -1006,11 +1160,13 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                 </h2>
                 <span className="hidden lg:inline-flex items-center gap-1 text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
                   <Sparkles className="w-3 h-3 text-amber-300" />
-                  <span>SaaS Pro</span>
+                  <span>
+                    {effectiveSpace === 'career' ? 'Carrière' : effectiveSpace === 'vendor' ? 'Vendeur' : 'Télévendeur'}
+                  </span>
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 hidden sm:block">
-                Dokya AI • Suite Bureautique & Recrutement UEMOA
+                Dokya AI • Plateforme Multi-Espaces Recrutement & Business
               </p>
             </div>
           </div>
@@ -1030,99 +1186,33 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
               </button>
             )}
 
-            {/* RÔLE UTILISATEUR : [Vendeur] vs [Télévendeur] */}
-            <div className="inline-flex items-center rounded-xl bg-slate-900 border border-slate-800 p-0.5 text-xs font-bold">
+            {/* SÉLECTEUR RAPIDE D'UNIVERS (DISPATCHER DOKYA) */}
+            <div className="inline-flex items-center rounded-xl bg-slate-900 border border-slate-800 p-1 text-xs">
               <button
                 type="button"
-                onClick={async () => {
-                  setProfile(prev => ({ ...prev, userRole: 'seller' }));
-                  try {
-                    if (user?.uid) await saveCandidateProfile({ ...profile, userRole: 'seller' });
-                  } catch (_e) {}
-                  if (typeof window !== 'undefined') {
-                    localStorage.setItem('dokya_user_role', 'seller');
-                  }
-                  setActiveSidebarTab('store');
+                onClick={() => {
+                  if (onReturnToHub) onReturnToHub();
+                  else handleSwitchSpace('hub');
                 }}
-                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                  profile.userRole !== 'telemarketer'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-                title="Mode Vendeur / Commerçant"
+                className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                title="Changer d'univers (Retour aux 3 espaces)"
               >
-                <ShoppingBag className="w-3.5 h-3.5" />
-                <span>Vendeur</span>
+                <Compass className="w-3.5 h-3.5 text-indigo-400" />
+                <span>← Changer d'univers</span>
               </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setProfile(prev => ({ ...prev, userRole: 'telemarketer' }));
-                  try {
-                    if (user?.uid) await saveCandidateProfile({ ...profile, userRole: 'telemarketer' });
-                  } catch (_e) {}
-                  if (typeof window !== 'undefined') {
-                    localStorage.setItem('dokya_user_role', 'telemarketer');
-                  }
-                  if (onSwitchToTelemarketer) {
-                    onSwitchToTelemarketer();
-                  }
-                }}
-                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                  profile.userRole === 'telemarketer'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-                title="Accéder à l'Espace Dédié Télévendeur"
-              >
-                <Briefcase className="w-3.5 h-3.5" />
-                <span>Télévendeur</span>
-              </button>
+              <span className="mx-1.5 text-slate-700">|</span>
+              <span className="px-2 py-0.5 text-[11px] font-bold text-indigo-300">
+                {effectiveSpace === 'career' ? 'Espace Carrière' : effectiveSpace === 'vendor' ? 'Espace Vendeur' : 'Espace Télévendeur'}
+              </span>
             </div>
 
             {/* SÉLECTEUR GLOBAL DE DEVISE */}
             <div className="relative">
-              <button
-                type="button"
-                onClick={() => setIsCurrencyDropdownOpen(!isCurrencyDropdownOpen)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl bg-slate-900 text-slate-300 hover:text-white border border-slate-700/80 transition-all cursor-pointer"
-                title="Changer la devise globale (USD, FCFA XOF/XAF, EUR)"
-              >
+              {/* Devise unique XOF */}
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-xl bg-slate-900 text-slate-300 border border-slate-700/80" title="Devise officielle : Franc CFA (XOF)">
                 <Globe className="w-3.5 h-3.5 text-indigo-400" />
-                <span className="font-mono">{userCurrency}</span>
-                <ChevronDown className="w-3 h-3 text-slate-400" />
-              </button>
-
-              {isCurrencyDropdownOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-36 rounded-2xl bg-slate-900 border border-slate-800 p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150">
-                  {[
-                    { code: 'XOF' as SupportedCurrency, label: 'FCFA XOF', flag: '🇸🇳' },
-                    { code: 'XAF' as SupportedCurrency, label: 'FCFA XAF', flag: '🇨🇲' },
-                    { code: 'EUR' as SupportedCurrency, label: 'Euro (€)', flag: '🇪🇺' },
-                    { code: 'USD' as SupportedCurrency, label: 'Dollar ($)', flag: '🇺🇸' }
-                  ].map((curr) => (
-                    <button
-                      key={curr.code}
-                      type="button"
-                      onClick={() => {
-                        setUserCurrency(curr.code);
-                        setIsCurrencyDropdownOpen(false);
-                      }}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs flex items-center justify-between transition-colors cursor-pointer ${
-                        userCurrency === curr.code
-                          ? 'bg-indigo-600 text-white font-bold'
-                          : 'text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <span>{curr.flag}</span>
-                        <span>{curr.label}</span>
-                      </span>
-                      {userCurrency === curr.code && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  ))}
-                </div>
-              )}
+                <span className="font-mono">XOF</span>
+              </div>
             </div>
 
             {/* Quick Balance indicator */}
@@ -1216,55 +1306,24 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
           </div>
         </header>
 
-        {/* MOBILE SUB-BAR (< 640px): Role Switcher & Currency & VIP */}
+        {/* MOBILE SUB-BAR (< 640px): Quick Return to Hub & Active Space Name */}
         <div className="sm:hidden bg-[#0A0D14] border-b border-slate-800/80 px-3 py-1.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar shadow-xs">
-          {/* RÔLE UTILISATEUR : [Vendeur] vs [Télévendeur] */}
-          <div className="inline-flex items-center rounded-xl bg-slate-900 border border-slate-800 p-0.5 text-[10px] font-bold shrink-0">
-            <button
-              type="button"
-              onClick={async () => {
-                setProfile(prev => ({ ...prev, userRole: 'seller' }));
-                try {
-                  if (user?.uid) await saveCandidateProfile({ ...profile, userRole: 'seller' });
-                } catch (_e) {}
-                if (typeof window !== 'undefined') {
-                  localStorage.setItem('dokya_user_role', 'seller');
-                }
-                setActiveSidebarTab('store');
-              }}
-              className={`px-2 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
-                profile.userRole !== 'telemarketer'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <ShoppingBag className="w-3 h-3" />
-              <span>Vendeur</span>
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                setProfile(prev => ({ ...prev, userRole: 'telemarketer' }));
-                try {
-                  if (user?.uid) await saveCandidateProfile({ ...profile, userRole: 'telemarketer' });
-                } catch (_e) {}
-                if (typeof window !== 'undefined') {
-                  localStorage.setItem('dokya_user_role', 'telemarketer');
-                }
-                if (onSwitchToTelemarketer) {
-                  onSwitchToTelemarketer();
-                }
-              }}
-              className={`px-2 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
-                profile.userRole === 'telemarketer'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Briefcase className="w-3 h-3" />
-              <span>Télévendeur</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (onReturnToHub) onReturnToHub();
+              else handleSwitchSpace('hub');
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-indigo-300 border border-slate-800 text-[11px] font-bold shrink-0 cursor-pointer"
+            title="Retour au sélecteur d'univers"
+          >
+            <Compass className="w-3 h-3 text-indigo-400" />
+            <span>← Changer d'univers</span>
+          </button>
+
+          <span className="text-[11px] font-bold text-slate-300 truncate">
+            {effectiveSpace === 'career' ? 'Carrière & Documents' : effectiveSpace === 'vendor' ? 'Boutique & Vendeur' : 'Télévendeur & Commissions'}
+          </span>
 
           <div className="flex items-center gap-1.5 shrink-0">
             {/* VIP Status Badge on Mobile */}
@@ -1279,48 +1338,10 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
               </button>
             )}
 
-            {/* Currency Selector on Mobile */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setIsCurrencyDropdownOpen(!isCurrencyDropdownOpen)}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-xl bg-slate-900 text-slate-300 border border-slate-800 cursor-pointer"
-              >
-                <Globe className="w-3 h-3 text-indigo-400" />
-                <span className="font-mono">{userCurrency}</span>
-                <ChevronDown className="w-2.5 h-2.5 text-slate-400" />
-              </button>
-
-              {isCurrencyDropdownOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-36 rounded-2xl bg-slate-900 border border-slate-800 p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150">
-                  {[
-                    { code: 'XOF' as SupportedCurrency, label: 'FCFA XOF', flag: '🇸🇳' },
-                    { code: 'XAF' as SupportedCurrency, label: 'FCFA XAF', flag: '🇨🇲' },
-                    { code: 'EUR' as SupportedCurrency, label: 'Euro (€)', flag: '🇪🇺' },
-                    { code: 'USD' as SupportedCurrency, label: 'Dollar ($)', flag: '🇺🇸' }
-                  ].map((curr) => (
-                    <button
-                      key={curr.code}
-                      type="button"
-                      onClick={() => {
-                        setUserCurrency(curr.code);
-                        setIsCurrencyDropdownOpen(false);
-                      }}
-                      className={`w-full text-left px-2 py-1 rounded-lg text-xs flex items-center justify-between transition-colors cursor-pointer ${
-                        userCurrency === curr.code
-                          ? 'bg-indigo-600 text-white font-bold'
-                          : 'text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1 text-[11px]">
-                        <span>{curr.flag}</span>
-                        <span>{curr.label}</span>
-                      </span>
-                      {userCurrency === curr.code && <Check className="w-3 h-3" />}
-                    </button>
-                  ))}
-                </div>
-              )}
+            {/* Currency on Mobile */}
+            <div className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-xl bg-slate-900 text-slate-300 border border-slate-800" title="Devise : XOF">
+              <Globe className="w-3 h-3 text-indigo-400" />
+              <span className="font-mono">XOF</span>
             </div>
           </div>
         </div>
@@ -1329,9 +1350,9 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
         <main className="flex-1 p-3.5 sm:p-8 max-w-6xl w-full mx-auto space-y-5 sm:space-y-8 min-w-0">
           
           {/* ========================================================================= */}
-          {/* TAB 1: TABLEAU DE BORD (DASHBOARD HOME)                                   */}
+          {/* TAB 1: TABLEAU DE BORD CARRIÈRE (DASHBOARD HOME)                          */}
           {/* ========================================================================= */}
-          {(activeSidebarTab === 'dashboard_home' || activeSidebarTab === 'dashboard') && (
+          {(activeSidebarTab === 'dashboard_home' || activeSidebarTab === 'dashboard' || activeSidebarTab === 'career_dashboard') && (
             <div className="space-y-5 sm:space-y-8 animate-in fade-in">
               
               {/* Welcome Hero Banner */}
@@ -1444,7 +1465,7 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                     userName={userFullName}
                     userEmail={user?.email || profile?.email}
                     balance={profile.balance ?? 0}
-                    currency="FCFA"
+                    currency="XOF"
                     onRecharge={() => setIsRechargeModalOpen(true)}
                     variant="dashboard"
                     isVip={isSubscriptionActive}
@@ -1484,7 +1505,7 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                         {profile?.subscription?.status === 'active' || isSubscriptionActive ? '👑 Pass VIP Actif' : 'Paiement à l\'acte'}
                       </p>
                       <p className="text-[10px] text-slate-500">
-                        {isSubscriptionActive ? 'Génération & téléchargements illimités' : 'Recharge mobile money par acte'}
+                        {isSubscriptionActive ? 'Génération & téléchargements illimités' : '300 XOF par document débloqué'}
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-1.5 sm:gap-2">
@@ -1543,8 +1564,8 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                         <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
                           <FileText className="w-4 h-4 sm:w-5 sm:h-5" />
                         </div>
-                        <span className="text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300">
-                          1.99 $
+                        <span className={`text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${isSubscriptionActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-indigo-500/20 text-indigo-300'}`}>
+                          {isSubscriptionActive ? 'VIP Inclus' : '300 XOF'}
                         </span>
                       </div>
                       <div>
@@ -1572,8 +1593,8 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                         <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center">
                           <Mail className="w-4 h-4 sm:w-5 sm:h-5" />
                         </div>
-                        <span className="text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300">
-                          1.99 $
+                        <span className={`text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${isSubscriptionActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-blue-500/20 text-blue-300'}`}>
+                          {isSubscriptionActive ? 'VIP Inclus' : '300 XOF'}
                         </span>
                       </div>
                       <div>
@@ -1604,8 +1625,8 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                         <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
                           <Receipt className="w-4 h-4 sm:w-5 sm:h-5" />
                         </div>
-                        <span className="text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
-                          1.99 $
+                        <span className={`text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${isSubscriptionActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                          {isSubscriptionActive ? 'VIP Inclus' : '300 XOF'}
                         </span>
                       </div>
                       <div>
@@ -1636,8 +1657,8 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                         <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-teal-500/20 text-teal-400 flex items-center justify-center">
                           <FileCheck className="w-4 h-4 sm:w-5 sm:h-5" />
                         </div>
-                        <span className="text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300">
-                          1.99 $
+                        <span className={`text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${isSubscriptionActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-teal-500/20 text-teal-300'}`}>
+                          {isSubscriptionActive ? 'VIP Inclus' : '300 XOF'}
                         </span>
                       </div>
                       <div>
@@ -1651,6 +1672,35 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                     </div>
                     <div className="pt-2 border-t border-slate-800/80 flex items-center text-[11px] sm:text-xs font-bold text-teal-400 gap-1">
                       <span>Éditer devis</span>
+                      <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 group-hover:translate-x-1 transition-transform" />
+                    </div>
+                  </div>
+
+                  {/* Card 5: Entretien RH & Coaching IA */}
+                  <div 
+                    onClick={() => handleSelectTab('entretiens')}
+                    className="p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl bg-slate-900/90 border border-slate-800 hover:border-amber-500/60 space-y-2.5 sm:space-y-3 transition-all cursor-pointer hover:-translate-y-0.5 shadow-md group flex flex-col justify-between"
+                  >
+                    <div className="space-y-2 sm:space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                          <Sparkles className="w-4 h-4 sm:w-5 sm:h-5" />
+                        </div>
+                        <span className={`text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${isSubscriptionActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                          {isSubscriptionActive ? 'VIP Inclus' : 'Inclus'}
+                        </span>
+                      </div>
+                      <div>
+                        <h4 className="text-xs sm:text-sm font-black text-white group-hover:text-amber-400 transition-colors">
+                          Préparation Entretien RH
+                        </h4>
+                        <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 sm:mt-1 line-clamp-2">
+                          Questions ciblées, réponses clés & simulateur de pitch d'embauche.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="pt-2 border-t border-slate-800/80 flex items-center text-[11px] sm:text-xs font-bold text-amber-400 gap-1">
+                      <span>Simuler entretien</span>
                       <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 group-hover:translate-x-1 transition-transform" />
                     </div>
                   </div>
@@ -2092,7 +2142,7 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
           {/* ========================================================================= */}
           {/* TAB: DOKYA BUSINESS (GESTION CLIENTS, STOCKS & SUIVI FINANCIER)          */}
           {/* ========================================================================= */}
-          {(activeSidebarTab === 'business' || activeSidebarTab === 'clients' || activeSidebarTab === 'inventory') && (
+          {(activeSidebarTab === 'business' || activeSidebarTab === 'clients' || activeSidebarTab === 'inventory' || activeSidebarTab === 'vendor_dashboard') && (
             <div className="space-y-6 animate-in fade-in">
               <DokyaBusinessView
                 initialActiveTab={activeSidebarTab === 'inventory' ? 'inventory' : 'clients'}
@@ -2126,6 +2176,86 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                 onOpenPublicProduct={onOpenPublicProduct}
                 onOpenPublicStore={onOpenPublicStore}
                 onGenerateInvoiceForOrder={onGenerateInvoiceForOrder}
+              />
+            </div>
+          )}
+
+          {/* ========================================================================= */}
+          {/* TAB: ESPACE TÉLÉVENDEUR (DASHBOARD, OFFRES, COMMANDES & BADGE VIP)        */}
+          {/* ========================================================================= */}
+          {(activeSidebarTab === 'teleseller_dashboard' || activeSidebarTab === 'teleseller_offers' || activeSidebarTab === 'teleseller_order' || activeSidebarTab === 'teleseller_badge' || activeSidebarTab === 'marketplace') && (
+            <div className="space-y-6 animate-in fade-in">
+              {/* If on teleseller_dashboard, display an attractive KPI & quick access banner */}
+              {activeSidebarTab === 'teleseller_dashboard' && (
+                <div className="space-y-6">
+                  {/* Hero banner for Teleseller */}
+                  <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-r from-amber-950 via-slate-900 to-slate-950 border border-slate-800 p-5 sm:p-7 shadow-xl">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1.5">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                          <Headphones className="w-3 h-3 text-amber-300" />
+                          <span>Espace Télévendeur & Commissions</span>
+                        </div>
+                        <h1 className="text-xl sm:text-2xl font-black text-white">
+                          Générez des commissions en vendant sans stock
+                        </h1>
+                        <p className="text-xs sm:text-sm text-slate-400 max-w-xl">
+                          Sélectionnez des produits réels dans le catalogue Dokya, enregistrez les coordonnées de vos acheteurs et encaissez vos commissions directement sur votre Dokya Wallet.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTab('teleseller_offers')}
+                          className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black shadow-md cursor-pointer transition-all active:scale-95"
+                        >
+                          Catalogue d'offres →
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Quick 4-Action Grid */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-5 border-t border-slate-800/80">
+                      <div 
+                        onClick={() => handleSelectTab('teleseller_offers')}
+                        className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-amber-500/50 cursor-pointer transition-all group"
+                      >
+                        <div className="text-[10px] font-bold text-slate-400 uppercase">Catalogue</div>
+                        <div className="text-xs font-black text-white group-hover:text-amber-300 transition-colors mt-0.5">Offres Produits</div>
+                      </div>
+                      <div 
+                        onClick={() => handleSelectTab('teleseller_order')}
+                        className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-amber-500/50 cursor-pointer transition-all group"
+                      >
+                        <div className="text-[10px] font-bold text-slate-400 uppercase">Clients</div>
+                        <div className="text-xs font-black text-white group-hover:text-amber-300 transition-colors mt-0.5">Prise de commande</div>
+                      </div>
+                      <div 
+                        onClick={() => handleSelectTab('teleseller_badge')}
+                        className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-amber-500/50 cursor-pointer transition-all group"
+                      >
+                        <div className="text-[10px] font-bold text-slate-400 uppercase">Badge Certifié</div>
+                        <div className="text-xs font-black text-white group-hover:text-amber-300 transition-colors mt-0.5">Pass VIP & Badges</div>
+                      </div>
+                      <div 
+                        onClick={() => handleSelectTab('affiliation')}
+                        className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-amber-500/50 cursor-pointer transition-all group"
+                      >
+                        <div className="text-[10px] font-bold text-slate-400 uppercase">Affiliation</div>
+                        <div className="text-xs font-black text-white group-hover:text-amber-300 transition-colors mt-0.5">Parrainage (20%)</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Render DokyaTelemarketerMarketplaceView */}
+              <DokyaTelemarketerMarketplaceView
+                profile={profile}
+                onUpdateProfile={(updated) => setProfile(prev => ({ ...prev, ...updated }))}
+                onOpenRecharge={() => setIsRechargeModalOpen(true)}
+                userBalance={profile.balance ?? 0}
               />
             </div>
           )}
@@ -2356,6 +2486,7 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
               profile={profile}
               documents={documents}
               onGoToPricing={() => handleSelectTab('tarifs')}
+              onGoToInvoices={() => handleSelectTab('invoices')}
               onSubscribePlan={(plan, price, title) => {
                 setSubscriptionModalConfig({
                   isOpen: true,
@@ -2364,6 +2495,20 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                   price: price
                 });
               }}
+              onOpenRecharge={() => setIsRechargeModalOpen(true)}
+            />
+          )}
+
+          {/* ========================================================================= */}
+          {/* TAB 4.5: HISTORIQUE DES FACTURES (DOKYA INVOICES & PURCHASES)             */}
+          {/* ========================================================================= */}
+          {(activeSidebarTab === 'invoices' || activeSidebarTab === 'factures' || activeSidebarTab === 'invoices_history') && (
+            <InvoiceHistoryView
+              profile={profile}
+              transactions={transactions}
+              onRefresh={handleRefreshAll}
+              isLoading={isLoading}
+              onGoToPricing={() => handleSelectTab('tarifs')}
               onOpenRecharge={() => setIsRechargeModalOpen(true)}
             />
           )}
@@ -2600,6 +2745,7 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
               }}
               onDirectExportPDF={handleDirectCardPDF}
               onDirectExportDocx={handleDirectCardDocx}
+              onGoToInvoices={() => handleSelectTab('invoices')}
             />
           )}
 
@@ -2787,7 +2933,7 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                 <A4PreviewContainer>
                   {previewDoc.generationMode === 'devis' || previewDoc.generationMode === 'facture' || previewDoc.generationMode === 'pack_business' ? (
                     <div id="modal-business-preview" className="w-[210mm] min-w-[210mm] max-w-[210mm]">
-                      <DevisFactureTemplate data={previewDoc.businessDocData || (previewDoc.formData as any)} />
+                      <DevisFactureTemplate data={previewDoc.businessDocData || (previewDoc.formData as any)} unlocked={isAuthorizedForExport(previewDoc)} />
                     </div>
                   ) : previewTab === 'cv' ? (
                     <div id="modal-cv-preview">
@@ -2795,7 +2941,7 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
                     </div>
                   ) : (
                     <div id="modal-letter-preview">
-                      <CoverLetterTemplate formData={previewDoc.formData} aiData={previewDoc.aiData} />
+                      <CoverLetterTemplate formData={previewDoc.formData} aiData={previewDoc.aiData} unlocked={isAuthorizedForExport(previewDoc)} />
                     </div>
                   )}
                 </A4PreviewContainer>
@@ -2833,6 +2979,59 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
         onOpenRecharge={() => {
           setSubscriptionModalConfig(prev => ({ ...prev, isOpen: false }));
           setIsRechargeModalOpen(true);
+        }}
+      />
+
+      {/* 3.5. WATERMARK PAYWALL MODAL (300 XOF OU 4 300 XOF VIP) */}
+      <WatermarkPaywallModal
+        isOpen={isWatermarkModalOpen}
+        onClose={() => setIsWatermarkModalOpen(false)}
+        documentTitle={watermarkDocTitle}
+        userBalance={profile.balance ?? 0}
+        userCredits={profile.credits ?? 0}
+        onSelectPayPerUse={async () => {
+          setIsWatermarkModalOpen(false);
+          const currentBal = profile.balance ?? 0;
+          if (currentBal >= 300 && user?.uid && user.uid !== 'guest') {
+            try {
+              const res = await fetch('/api/payment', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'wallet_pay',
+                  userId: user.uid,
+                  itemType: 'pay_per_use',
+                  price: 300,
+                  amount: 300,
+                  userEmail: user.email || 'candidat@dokya.site',
+                  userName: `${profile.personalInfo?.firstName || ''} ${profile.personalInfo?.lastName || ''}`.trim() || 'Client Dokya'
+                })
+              });
+              const data = await res.json().catch(() => ({}));
+              if (res.ok && data.success) {
+                const newBal = data.newBalance ?? Math.max(0, currentBal - 300);
+                setProfile(prev => ({
+                  ...prev,
+                  balance: newBal,
+                  plan: prev?.plan === 'vip' ? 'vip' : 'pay_per_use',
+                  credits: (prev?.credits || 0) + 1
+                }));
+                return;
+              }
+            } catch (e) {
+              console.warn('Erreur wallet pay:', e);
+            }
+          }
+          setIsPaywallOpen(true);
+        }}
+        onSelectVip={() => {
+          setIsWatermarkModalOpen(false);
+          setSubscriptionModalConfig({
+            isOpen: true,
+            planId: 'monthly',
+            planTitle: 'Pass VIP Illimité',
+            price: 4300
+          });
         }}
       />
 

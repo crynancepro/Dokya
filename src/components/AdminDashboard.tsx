@@ -1080,7 +1080,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     if (!selectedUserForAdjust) return;
     if (adjustAmount <= 0) {
-      setErrorMsg('Veuillez entrer un montant supérieur à 0 FCFA.');
+      setErrorMsg('Veuillez entrer un montant supérieur à 0 XOF.');
       return;
     }
     if (!adjustReason.trim()) {
@@ -1111,7 +1111,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         walletBalance: newBalance
       } : null);
     }
-    setSuccessMsg(`Solde de ${targetUserEmail} ajusté à ${newBalance.toLocaleString('fr-FR')} FCFA (${adjustType === 'credit' ? '+' : '-'}${adjustAmount.toLocaleString('fr-FR')} FCFA)`);
+    setSuccessMsg(`Solde de ${targetUserEmail} ajusté à ${newBalance.toLocaleString('fr-FR')} XOF (${adjustType === 'credit' ? '+' : '-'}${adjustAmount.toLocaleString('fr-FR')} XOF)`);
     setSelectedUserForAdjust(null);
     setTimeout(() => setSuccessMsg(null), 5000);
 
@@ -1166,7 +1166,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Quick Bonus Button
   const handleQuickBonus = async (user: AdminUserRecord, bonusAmount: number = 1000) => {
-    if (!window.confirm(`Attribuer un bonus instantané de +${bonusAmount.toLocaleString('fr-FR')} FCFA à ${user.firstName} (${user.email}) ?`)) {
+    if (!window.confirm(`Attribuer un bonus instantané de +${bonusAmount.toLocaleString('fr-FR')} XOF à ${user.firstName} (${user.email}) ?`)) {
       return;
     }
     try {
@@ -1190,7 +1190,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       const data = await res.json();
       if (data.success) {
-        setSuccessMsg(`Bonus de +${bonusAmount} FCFA accordé à ${user.firstName} !`);
+        setSuccessMsg(`Bonus de +${bonusAmount} XOF accordé à ${user.firstName} !`);
         setUsersList(prev => prev.map(u => u.uid === user.uid ? { ...u, balance: data.newBalance, walletBalance: data.newBalance } : u));
         if (data.transaction) {
           setTransactionsList(prev => [data.transaction, ...prev]);
@@ -1369,7 +1369,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         unlimitedPassMonthlyPrice: Number(editingPricing.unlimitedPassPrice) || 0,
         unlimitedPassAnnualPrice: Number(editingPricing.unlimitedPassAnnualPrice || 39999) || 0,
         recruiterSearchPrice: Number(editingPricing.recruiterSearchPrice) || 0,
-        currency: 'FCFA',
+        currency: 'XOF',
         updatedAt: new Date().toISOString(),
         updatedBy: adminEmail
       };
@@ -1625,8 +1625,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         (t as any).userEmail || t.userId,
         (t as any).userName || '',
         t.paymentMethod || 'wave',
-        t.expectedAmount ? `${t.expectedAmount} FCFA` : `${Math.abs(t.amount)} FCFA`,
-        t.extractedAmount ? `${t.extractedAmount} FCFA` : `${Math.abs(t.amount)} FCFA`,
+        t.expectedAmount ? `${t.expectedAmount} XOF` : `${Math.abs(t.amount)} XOF`,
+        t.extractedAmount ? `${t.extractedAmount} XOF` : `${Math.abs(t.amount)} XOF`,
         (t as any).receiptTimestamp || '',
         t.status,
         `"${(t.rejectionReason || t.description || '').replace(/"/g, '""')}"`
@@ -2139,7 +2139,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   ) : (
                     <>
                       <div className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                        {(financialStats.totalRevenue || 0).toLocaleString('fr-FR')} <span className="text-sm font-semibold text-emerald-400">FCFA</span>
+                        {(financialStats.totalRevenue || 0).toLocaleString('fr-FR')} <span className="text-sm font-semibold text-emerald-400">XOF</span>
                       </div>
                       <div className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
                         <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -2223,7 +2223,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   ) : (
                     <>
                       <div className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                        {(realTotalUserBalance || effectiveKPIs?.totalCirculatingBalance || 0).toLocaleString('fr-FR')} <span className="text-sm font-semibold text-amber-400">FCFA</span>
+                        {(realTotalUserBalance || effectiveKPIs?.totalCirculatingBalance || 0).toLocaleString('fr-FR')} <span className="text-sm font-semibold text-amber-400">XOF</span>
                       </div>
                       <p className="text-xs text-slate-400 mt-1">Total des soldes réels dans Firestore</p>
                     </>
@@ -2335,7 +2335,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                   <div className="text-2xl sm:text-4xl font-black text-white mt-1 tracking-tight flex items-baseline gap-2">
                     <span>{dynamicCAStats.filteredRevenue.toLocaleString('fr-FR')}</span>
-                    <span className="text-sm sm:text-base font-bold text-emerald-400">FCFA</span>
+                    <span className="text-sm sm:text-base font-bold text-emerald-400">XOF</span>
                   </div>
                   <div className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-3">
                     <span className="flex items-center gap-1 text-slate-300 font-semibold">
@@ -2343,7 +2343,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {dynamicCAStats.filteredCount} entrée(s) réelle(s)
                     </span>
                     <span>•</span>
-                    <span>Panier moyen : <strong className="text-slate-200">{dynamicCAStats.averageBasket.toLocaleString('fr-FR')} FCFA</strong></span>
+                    <span>Panier moyen : <strong className="text-slate-200">{dynamicCAStats.averageBasket.toLocaleString('fr-FR')} XOF</strong></span>
                   </div>
                 </div>
 
@@ -2352,21 +2352,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/20">
                     <div className="text-[10px] uppercase font-bold text-purple-400">Recharges Portefeuille (CA)</div>
                     <div className="text-sm font-black text-purple-200 mt-0.5">
-                      {dynamicCAStats.filteredWalletRecharges.toLocaleString('fr-FR')} <span className="text-[10px]">FCFA</span>
+                      {dynamicCAStats.filteredWalletRecharges.toLocaleString('fr-FR')} <span className="text-[10px]">XOF</span>
                     </div>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/20">
                     <div className="text-[10px] uppercase font-bold text-teal-400">Achats Directs Hors-Solde (CA)</div>
                     <div className="text-sm font-black text-teal-200 mt-0.5">
-                      {dynamicCAStats.filteredDirectSales.toLocaleString('fr-FR')} <span className="text-[10px]">FCFA</span>
+                      {dynamicCAStats.filteredDirectSales.toLocaleString('fr-FR')} <span className="text-[10px]">XOF</span>
                     </div>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800" title="Consommation interne : ces montants ne réaugmentent pas le CA car déjà comptés à la recharge">
                     <div className="text-[10px] uppercase font-bold text-slate-400">Achats via Solde Interne</div>
                     <div className="text-sm font-black text-slate-300 mt-0.5">
-                      {dynamicCAStats.internalWalletSpentRevenue.toLocaleString('fr-FR')} <span className="text-[10px] text-slate-500">FCFA</span>
+                      {dynamicCAStats.internalWalletSpentRevenue.toLocaleString('fr-FR')} <span className="text-[10px] text-slate-500">XOF</span>
                     </div>
                     <div className="text-[9px] text-amber-400/80">Non compté en double 🛡️</div>
                   </div>
@@ -2381,7 +2381,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="h-7 w-24 bg-slate-800 animate-pulse rounded-lg my-1"></div>
                   ) : (
                     <div className="text-lg sm:text-xl font-black text-emerald-400 mt-1">
-                      {dynamicCAStats.todayRevenue.toLocaleString('fr-FR')} <span className="text-xs font-semibold">FCFA</span>
+                      {dynamicCAStats.todayRevenue.toLocaleString('fr-FR')} <span className="text-xs font-semibold">XOF</span>
                     </div>
                   )}
                   <div className="text-[10px] text-slate-500 mt-0.5">Minuit à maintenant ({dynamicCAStats.todayCount} flux)</div>
@@ -2393,11 +2393,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="h-7 w-24 bg-slate-800 animate-pulse rounded-lg my-1"></div>
                   ) : (
                     <div className="text-lg sm:text-xl font-black text-white mt-1">
-                      {dynamicCAStats.thisWeekRevenue.toLocaleString('fr-FR')} <span className="text-xs font-semibold text-emerald-400">FCFA</span>
+                      {dynamicCAStats.thisWeekRevenue.toLocaleString('fr-FR')} <span className="text-xs font-semibold text-emerald-400">XOF</span>
                     </div>
                   )}
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    Précédente : <strong className="text-slate-400">{dynamicCAStats.lastWeekRevenue.toLocaleString('fr-FR')} FCFA</strong>
+                    Précédente : <strong className="text-slate-400">{dynamicCAStats.lastWeekRevenue.toLocaleString('fr-FR')} XOF</strong>
                   </div>
                 </div>
 
@@ -2407,11 +2407,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="h-7 w-24 bg-slate-800 animate-pulse rounded-lg my-1"></div>
                   ) : (
                     <div className="text-lg sm:text-xl font-black text-white mt-1">
-                      {dynamicCAStats.thisMonthRevenue.toLocaleString('fr-FR')} <span className="text-xs font-semibold text-emerald-400">FCFA</span>
+                      {dynamicCAStats.thisMonthRevenue.toLocaleString('fr-FR')} <span className="text-xs font-semibold text-emerald-400">XOF</span>
                     </div>
                   )}
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    Mois préc. : <strong className="text-slate-400">{dynamicCAStats.lastMonthRevenue.toLocaleString('fr-FR')} FCFA</strong>
+                    Mois préc. : <strong className="text-slate-400">{dynamicCAStats.lastMonthRevenue.toLocaleString('fr-FR')} XOF</strong>
                   </div>
                 </div>
 
@@ -2477,7 +2477,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                           <div className="flex items-center gap-2 shrink-0 font-mono">
                             <span className={`font-bold ${item.revenue > 0 ? 'text-white' : 'text-slate-500'}`}>
-                              {item.revenue.toLocaleString('fr-FR')} FCFA
+                              {item.revenue.toLocaleString('fr-FR')} XOF
                             </span>
                             <span className="text-[10px] font-semibold text-slate-400 w-7 text-right">
                               {item.percentage}%
@@ -2528,7 +2528,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <DollarSign className="w-4 h-4" />
                       </div>
                       <h3 className="text-sm font-bold text-white group-hover:text-amber-300">Modifier les Prix</h3>
-                      <p className="text-xs text-slate-400 mt-1">Ajuster les tarifs en FCFA (500F, 1 500F, 3 000F...).</p>
+                      <p className="text-xs text-slate-400 mt-1">Ajuster les tarifs en XOF (500F, 1 500F, 3 000F...).</p>
                     </button>
 
                     <button
@@ -2542,7 +2542,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <Tag className="w-4 h-4" />
                       </div>
                       <h3 className="text-sm font-bold text-white group-hover:text-cyan-300">Créer Code Promo</h3>
-                      <p className="text-xs text-slate-400 mt-1">Générer des remises en % ou FCFA pour vos campagnes.</p>
+                      <p className="text-xs text-slate-400 mt-1">Générer des remises en % ou XOF pour vos campagnes.</p>
                     </button>
 
                   </div>
@@ -2601,8 +2601,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs !text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
                 >
                   <option value="all" className="bg-slate-900 text-white">Tous les Soldes</option>
-                  <option value="positive" className="bg-slate-900 text-white">Solde &gt; 0 FCFA</option>
-                  <option value="zero" className="bg-slate-900 text-white">Solde = 0 FCFA</option>
+                  <option value="positive" className="bg-slate-900 text-white">Solde &gt; 0 XOF</option>
+                  <option value="zero" className="bg-slate-900 text-white">Solde = 0 XOF</option>
                 </select>
               </div>
 
@@ -2821,7 +2821,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <td className="py-3.5 px-3">
                               <div className="flex items-center gap-1.5 font-bold text-emerald-400">
                                 <Wallet className="w-3.5 h-3.5 text-emerald-400" />
-                                <span>{(user.balance || 0).toLocaleString('fr-FR')} FCFA</span>
+                                <span>{(user.balance || 0).toLocaleString('fr-FR')} XOF</span>
                               </div>
                             </td>
 
@@ -3089,7 +3089,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {vipStats.inactive}
                 </div>
                 <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-400 font-medium">
-                  <span>Paiement à l'acte (1 000 FCFA)</span>
+                  <span>Paiement à l'acte (1 000 XOF)</span>
                 </div>
               </div>
 
@@ -3462,7 +3462,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span>Grille Tarifaire Dynamique de la Plateforme</span>
                 </h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  Modifiez les tarifs en FCFA. Toute modification est immédiatement synchronisée sur la page d'accueil, le configurateur et le checkout.
+                  Modifiez les tarifs en XOF. Toute modification est immédiatement synchronisée sur la page d'accueil, le configurateur et le checkout.
                 </p>
               </div>
 
@@ -3499,7 +3499,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="1000"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400 pointer-events-none">
-                      FCFA
+                      XOF
                     </span>
                   </div>
                 </div>
@@ -3525,7 +3525,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="1000"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400 pointer-events-none">
-                      FCFA
+                      XOF
                     </span>
                   </div>
                 </div>
@@ -3553,7 +3553,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="1399"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-400 pointer-events-none">
-                      FCFA
+                      XOF
                     </span>
                   </div>
                 </div>
@@ -3579,7 +3579,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="1000"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400 pointer-events-none">
-                      FCFA
+                      XOF
                     </span>
                   </div>
                 </div>
@@ -3592,7 +3592,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span className="text-xs text-slate-500 font-mono">ID: facture</span>
                 </div>
                 <h3 className="text-base font-bold text-white">Facture Commerciale UEMOA</h3>
-                <p className="text-xs text-slate-400">Facturation d'entreprise en FCFA (XOF) avec calcul automatique.</p>
+                <p className="text-xs text-slate-400">Facturation d'entreprise en XOF (XOF) avec calcul automatique.</p>
                 <div className="pt-2">
                   <label className="text-xs font-bold text-slate-300 block mb-1">Prix de vente :</label>
                   <div className="relative">
@@ -3605,7 +3605,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="1000"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400 pointer-events-none">
-                      FCFA
+                      XOF
                     </span>
                   </div>
                 </div>
@@ -3631,7 +3631,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="1499"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400 pointer-events-none">
-                      FCFA
+                      XOF
                     </span>
                   </div>
                 </div>
@@ -3657,7 +3657,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="3499"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400 pointer-events-none">
-                      FCFA
+                      XOF
                     </span>
                   </div>
                 </div>
@@ -3683,7 +3683,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="39999"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-amber-400 pointer-events-none">
-                      FCFA
+                      XOF
                     </span>
                   </div>
                 </div>
@@ -3709,7 +3709,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="10000"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400 pointer-events-none">
-                      FCFA
+                      XOF
                     </span>
                   </div>
                 </div>
@@ -4145,7 +4145,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ⚡ Répartition des Dépôts & Recharges
                     </span>
                     <span className="text-xs text-slate-400">
-                      Chiffre d'Affaires Flux Entrants : <strong className="text-white font-mono">{moneyFusionMetrics.walletRevenue.toLocaleString('fr-FR')} FCFA</strong>
+                      Chiffre d'Affaires Flux Entrants : <strong className="text-white font-mono">{moneyFusionMetrics.walletRevenue.toLocaleString('fr-FR')} XOF</strong>
                     </span>
                   </div>
                   <p className="text-xs text-slate-400">
@@ -4161,7 +4161,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <span>Mobile Money</span>
                     </div>
                     <div className="text-base sm:text-lg font-black text-white font-mono">
-                      {moneyFusionMetrics.mobileMoneyDepositRevenue.toLocaleString('fr-FR')} <span className="text-xs font-normal text-blue-300">FCFA</span>
+                      {moneyFusionMetrics.mobileMoneyDepositRevenue.toLocaleString('fr-FR')} <span className="text-xs font-normal text-blue-300">XOF</span>
                     </div>
                     <div className="text-[10px] text-slate-400">
                       {moneyFusionMetrics.mobileMoneyDepositCount} dépôt(s) validé(s)
@@ -4175,7 +4175,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <span>Cryptomonnaie</span>
                     </div>
                     <div className="text-base sm:text-lg font-black text-amber-300 font-mono">
-                      {moneyFusionMetrics.cryptoDepositRevenue.toLocaleString('fr-FR')} <span className="text-xs font-normal text-amber-400">FCFA</span>
+                      {moneyFusionMetrics.cryptoDepositRevenue.toLocaleString('fr-FR')} <span className="text-xs font-normal text-amber-400">XOF</span>
                     </div>
                     <div className="text-[10px] text-slate-400">
                       {moneyFusionMetrics.cryptoDepositCount} dépôt(s) crypto
@@ -4978,7 +4978,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
               Candidat : <strong className="text-white">{selectedUserForAdjust.firstName} {selectedUserForAdjust.lastName}</strong> ({selectedUserForAdjust.email})
               <div className="mt-1 font-semibold text-emerald-400">
-                Solde actuel : {(selectedUserForAdjust.balance || 0).toLocaleString('fr-FR')} FCFA
+                Solde actuel : {(selectedUserForAdjust.balance || 0).toLocaleString('fr-FR')} XOF
               </div>
             </div>
 
@@ -5018,7 +5018,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               {/* Montant */}
               <div>
-                <label className="text-xs font-bold text-slate-300 block mb-1.5">Montant en FCFA :</label>
+                <label className="text-xs font-bold text-slate-300 block mb-1.5">Montant en XOF :</label>
                 <input
                   type="number"
                   min="100"
@@ -5148,7 +5148,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-slate-300 block mb-1">Solde (FCFA) :</label>
+                  <label className="font-bold text-slate-300 block mb-1">Solde (XOF) :</label>
                   <input
                     type="number"
                     value={editBalance}
@@ -5322,7 +5322,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div>
               <h3 className="text-lg font-black text-white">Supprimer le code promo ?</h3>
               <p className="text-xs text-slate-400 mt-1">
-                Êtes-vous sûr de vouloir supprimer définitivement le code promo <strong className="text-amber-400 font-mono bg-slate-950 px-2 py-0.5 rounded border border-amber-500/30">{promoToDelete.code}</strong> ({promoToDelete.discountValue}{promoToDelete.discountType === 'percentage' ? '%' : ' FCFA'} de réduction) ?
+                Êtes-vous sûr de vouloir supprimer définitivement le code promo <strong className="text-amber-400 font-mono bg-slate-950 px-2 py-0.5 rounded border border-amber-500/30">{promoToDelete.code}</strong> ({promoToDelete.discountValue}{promoToDelete.discountType === 'percentage' ? '%' : ' XOF'} de réduction) ?
               </p>
               <p className="text-xs text-rose-400 mt-2 font-semibold">
                 ⚠️ Cette action est immédiate et irréversible. Ce code ne sera plus accepté lors des paiements.
@@ -5397,7 +5397,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-semibold focus:outline-none focus:border-emerald-500 cursor-pointer"
                   >
                     <option value="percentage">Pourcentage (%)</option>
-                    <option value="fixed">Montant Fixe (FCFA)</option>
+                    <option value="fixed">Montant Fixe (XOF)</option>
                   </select>
                 </div>
 
@@ -5416,7 +5416,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-slate-300 block mb-1">Montant Min. Commande (FCFA) :</label>
+                  <label className="font-bold text-slate-300 block mb-1">Montant Min. Commande (XOF) :</label>
                   <input
                     type="number"
                     min="0"
@@ -5669,7 +5669,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div>
                         <span className="text-slate-400 block mb-1">Montant Réel (amount) :</span>
                         <span className="font-mono text-emerald-400 font-black text-sm">
-                          {Math.abs(Number(selectedTxForInspection.amount || selectedTxForInspection.expectedAmount || 0)).toLocaleString('fr-FR')} FCFA
+                          {Math.abs(Number(selectedTxForInspection.amount || selectedTxForInspection.expectedAmount || 0)).toLocaleString('fr-FR')} XOF
                         </span>
                       </div>
 
@@ -5877,7 +5877,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
               <div className="p-3 rounded-2xl bg-slate-950/80 border border-emerald-500/30 bg-emerald-950/10">
                 <div className="text-[11px] text-emerald-400 font-semibold">Solde Portefeuille :</div>
-                <div className="font-black text-emerald-300 text-sm mt-0.5">{(inspectingCandidate.balance || 0).toLocaleString('fr-FR')} FCFA</div>
+                <div className="font-black text-emerald-300 text-sm mt-0.5">{(inspectingCandidate.balance || 0).toLocaleString('fr-FR')} XOF</div>
               </div>
               <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800">
                 <div className="text-[11px] text-slate-400">Date Inscription :</div>
@@ -6077,7 +6077,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                             <div className="text-right">
                               <div className="font-bold text-emerald-400 font-mono">
-                                {Math.abs(tx.amount).toLocaleString('fr-FR')} FCFA
+                                {Math.abs(tx.amount).toLocaleString('fr-FR')} XOF
                               </div>
                               <span className={`text-[10px] font-bold ${
                                 tx.status === 'VALIDATED_BY_AI' || tx.status === 'success' || tx.status === 'MANUALLY_VALIDATED'
@@ -6140,7 +6140,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </p>
               <ul className="list-disc list-inside space-y-1 text-slate-300 pl-1">
                 <li>Supprimer toutes les transactions de test dans Firestore</li>
-                <li>Réinitialiser les soldes de test des utilisateurs à <strong className="text-white">0 FCFA</strong></li>
+                <li>Réinitialiser les soldes de test des utilisateurs à <strong className="text-white">0 XOF</strong></li>
                 <li>Nettoyer le cache mémoire du serveur</li>
               </ul>
               <p className="text-slate-400 pt-1 text-[11px]">

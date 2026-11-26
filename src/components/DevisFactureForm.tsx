@@ -48,7 +48,7 @@ export const DevisFactureForm: React.FC<DevisFactureFormProps> = ({
   onOpenPaywall
 }) => {
   const isQuote = data.type === 'devis';
-  const currency = data.currency || 'FCFA';
+  const currency = 'XOF';
   const handlePreviewClick = onPreview || onPreviewToggle;
   const [activeTab, setActiveTab] = useState<'coords' | 'items' | 'payment'>('coords');
   const [isAiPolishing, setIsAiPolishing] = useState(false);
@@ -758,31 +758,12 @@ export const DevisFactureForm: React.FC<DevisFactureFormProps> = ({
             </div>
           )}
 
-          {/* Currency Selector (FCFA, EUR, USD) */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
-            <span className="text-[10px] font-bold text-slate-500 px-1.5 hidden sm:inline">Devise:</span>
-            {[
-              { id: 'FCFA', label: 'FCFA' },
-              { id: 'EUR', label: 'EUR (€)' },
-              { id: 'USD', label: 'USD ($)' }
-            ].map((c) => {
-              const isSelected = currency === c.id;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => handleCurrencyChange(c.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-white text-indigo-700 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                  title={`Passer le document en ${c.label}`}
-                >
-                  {c.label}
-                </button>
-              );
-            })}
+          {/* Currency Display (XOF) */}
+          <div className="flex items-center bg-slate-100 px-2.5 py-1 rounded-xl border border-slate-200">
+            <span className="text-[10px] font-bold text-slate-500 mr-1.5">Devise :</span>
+            <span className="text-[11px] font-black text-indigo-700 bg-white px-2 py-0.5 rounded-lg shadow-2xs">
+              XOF
+            </span>
           </div>
         </div>
 
@@ -1691,7 +1672,7 @@ export const DevisFactureForm: React.FC<DevisFactureFormProps> = ({
                   <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Acompte ({currency})</label>
                   <input
                     type="number"
-                    step={currency === 'FCFA' ? 5000 : 50}
+                    step={5000}
                     value={data.depositAmount || 0}
                     onChange={(e) => onChange({ ...data, depositAmount: Number(e.target.value) || 0 })}
                     className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white font-bold text-xs"

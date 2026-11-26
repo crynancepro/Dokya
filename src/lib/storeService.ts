@@ -871,9 +871,55 @@ export function calculateTelemarketerCommission(
 }
 
 /**
- * Permet au télévendeur d'enregistrer une commande client directement depuis son espace
- * Calcule automatiquement la commission brute et la commission nette selon le mode (Standard 20% Dokya vs VIP 100% conservé)
- * Envoie une notification instantanée au Vendeur propriétaire du produit
+ * Seuil Minimum Dokya Wallet requis pour enregistrer et valider des commandes (Modèle Yango)
+ */
+export const MINIMUM_TELESELLER_BALANCE = 1000; // 1 000 FCFA
+
+/**
+ * Helper de vérification d'éligibilité télévendeur (Modèle Yango)
+ */
+export function checkTelemarketerOrderEligibility(profileOrBalance: any): {
+  eligible: boolean;
+  balance: number;
+  minRequired: number;
+  missingAmount: number;
+  isVip: boolean;
+  mode: 'standard' | 'vip';
+} {
+  let bal = 0;
+  let isVip = false;
+
+  if (typeof profileOrBalance === 'number') {
+    bal = profileOrBalance;
+  } else if (profileOrBalance) {
+    bal = Number(profileOrBalance.walletBalance ?? profileOrBalance.balance ?? 0);
+    isVip = profileOrBalance.telemarketerPlan === 'vip' || profileOrBalance.telemarketerMode === 'vip';
+    if (isVip && profileOrBalance.telemarketerVipExpiresAt) {
+      const exp = new Date(profileOrBalance.telemarketerVipExpiresAt).getTime();
+      if (!isNaN(exp) && exp < Date.now()) {
+        isVip = false;
+      }
+    }
+  }
+
+  const eligible = bal >= MINIMUM_TELESELLER_BALANCE;
+  return {
+    eligible,
+    balance: bal,
+    minRequired: MINIMUM_TELESELLER_BALANCE,
+    missingAmount: eligible ? 0 : Math.max(0, MINIMUM_TELESELLER_BALANCE - bal),
+    isVip,
+    mode: isVip ? 'vip' : 'standard'
+  };
+}
+
+/**
+ * Permet au télévendeur d'enregistrer une commande client directement depuis son espace.
+ * MODÈLE YANGO :
+ * - Vérifie que le solde >= 1 000 FCFA (Seuil Minimum Dokya Wallet)
+ * - Mode Standard : Débite automatiquement la commission Dokya (20% de la commission brute) du solde du télévendeur
+ * - Mode VIP : Débit Dokya = 0 FCFA (100% de la commission conservée)
+ * - Notifie le vendeur propriétaire du produit en temps réel
  */
 export async function createTelemarketerOrder(params: {
   product: ProductItem;
@@ -889,10 +935,9 @@ export async function createTelemarketerOrder(params: {
   quantity?: number;
   proofUrl?: string;
   proofNote?: string;
+  currentBalance?: number;
 }): Promise<StoreOrder> {
-  const shortId = Math.floor(100000 + Math.random() * 900000);
-  const id = `CMD-TEL-${shortId}`;
-  const now = new Date().toISOString();
+  const isVip = params.telemarketerMode === 'vip';
   const quantity = Math.max(1, params.quantity || 1);
   const totalAmount = params.product.price * quantity;
 
@@ -903,14 +948,102 @@ export async function createTelemarketerOrder(params: {
     ? (params.product.price * commissionValue) / 100
     : commissionValue;
   const commissionGross = Math.round(unitCommission * quantity);
-
-  // Mode Standard : Dokya prélève 20% -> Télévendeur reçoit 80%
-  // Mode VIP : Dokya prélève 0% -> Télévendeur reçoit 100%
-  const isVip = params.telemarketerMode === 'vip';
+  const dokyaFee = isVip ? 0 : Math.round(commissionGross * 0.20);
+  const commissionNet = isVip ? commissionGross : (commissionGross - dokyaFee);
   const commissionRateDokya = isVip ? 0 : 20;
-  const commissionNet = isVip 
-    ? commissionGross 
-    : Math.round(commissionGross * 0.8);
+
+  // 1. TENTATIVE VIA LE SERVEUR AVEC CONTRÔLE PAYWALL & DÉBIT ATOMIQUE
+  try {
+    const response = await fetch('/api/telesales/orders/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...params,
+        quantity,
+        currentBalance: params.currentBalance
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      const err: any = new Error(data.error || 'Erreur lors de l\'enregistrement de la commande.');
+      if (data.code) err.code = data.code;
+      err.requiredBalance = data.requiredBalance || MINIMUM_TELESELLER_BALANCE;
+      err.currentBalance = data.currentBalance ?? params.currentBalance;
+      err.requiredFee = data.requiredFee;
+      throw err;
+    }
+
+    const createdOrder: StoreOrder = data.order;
+
+    // Mise à jour synchrone des caches locaux
+    try {
+      const telKey = `${LOCAL_TELEMARKETER_ORDERS_PREFIX}${params.telemarketerId}`;
+      const rawTel = localStorage.getItem(telKey);
+      const existingTel: StoreOrder[] = rawTel ? JSON.parse(rawTel) : [];
+      existingTel.unshift(createdOrder);
+      localStorage.setItem(telKey, JSON.stringify(existingTel));
+
+      const selKey = `${LOCAL_ORDERS_PREFIX}${params.product.userId}`;
+      const rawSel = localStorage.getItem(selKey);
+      const existingSel: StoreOrder[] = rawSel ? JSON.parse(rawSel) : [];
+      existingSel.unshift(createdOrder);
+      localStorage.setItem(selKey, JSON.stringify(existingSel));
+
+      if (data.newBalance !== undefined) {
+        localStorage.setItem(`dokya_wallet_balance_${params.telemarketerId}`, String(data.newBalance));
+      }
+    } catch (_cacheErr) {}
+
+    return createdOrder;
+  } catch (serverErr: any) {
+    // Si c'est un blocage Paywall ou Solde Insuffisant explicite du serveur, propager l'erreur directement
+    if (serverErr.code === 'INSUFFICIENT_WALLET_BALANCE' || serverErr.code === 'INSUFFICIENT_FEE_BALANCE') {
+      throw serverErr;
+    }
+
+    console.warn('[StoreService] Serveur distant injoignable, bascule sur le traitement local sécurisé:', serverErr?.message);
+  }
+
+  // 2. LOGIQUE DE SECOURS LOCALE & FIRESTORE (SI OFFLINE OU SERVEUR INDISPONIBLE)
+  // Contrôle du solde
+  let curBal = params.currentBalance !== undefined ? params.currentBalance : 0;
+  try {
+    const userDocRef = doc(db, 'users', params.telemarketerId);
+    const snap = await getDoc(userDocRef);
+    if (snap.exists()) {
+      const udata = snap.data();
+      curBal = Number(udata.walletBalance ?? udata.balance ?? curBal);
+    }
+  } catch (_e) {}
+
+  // Contrôle PAYWALL : Solde minimum requis (1 000 FCFA)
+  if (curBal < MINIMUM_TELESELLER_BALANCE) {
+    const paywallErr: any = new Error(
+      `Solde insuffisant pour enregistrer des commandes. Votre solde disponible est de ${curBal.toLocaleString('fr-FR')} FCFA. Le seuil minimum requis (Modèle Yango) est de ${MINIMUM_TELESELLER_BALANCE.toLocaleString('fr-FR')} FCFA. Veuillez recharger votre portefeuille Dokya.`
+    );
+    paywallErr.code = 'INSUFFICIENT_WALLET_BALANCE';
+    paywallErr.requiredBalance = MINIMUM_TELESELLER_BALANCE;
+    paywallErr.currentBalance = curBal;
+    throw paywallErr;
+  }
+
+  // Vérification de couverture des frais de service Dokya 20%
+  if (!isVip && dokyaFee > 0 && curBal < dokyaFee) {
+    const feeErr: any = new Error(
+      `Solde insuffisant pour prélever les frais de service Dokya de ${dokyaFee.toLocaleString('fr-FR')} FCFA. Votre solde actuel est de ${curBal.toLocaleString('fr-FR')} FCFA. Veuillez recharger votre portefeuille Dokya.`
+    );
+    feeErr.code = 'INSUFFICIENT_FEE_BALANCE';
+    feeErr.requiredFee = dokyaFee;
+    feeErr.currentBalance = curBal;
+    throw feeErr;
+  }
+
+  const shortId = Math.floor(100000 + Math.random() * 900000);
+  const id = `CMD-TEL-${shortId}`;
+  const now = new Date().toISOString();
+  const newBalance = Math.max(0, curBal - dokyaFee);
 
   const newOrder: StoreOrder = {
     id,
@@ -938,6 +1071,8 @@ export async function createTelemarketerOrder(params: {
     commissionGross,
     commissionNet,
     commissionRateDokya,
+    dokyaFeeDebited: dokyaFee,
+    telemarketerBalanceAfterDebit: newBalance,
     telemarketerMode: isVip ? 'vip' : 'standard',
     proofUrl: params.proofUrl || '',
     proofNote: params.proofNote || '',
@@ -946,12 +1081,61 @@ export async function createTelemarketerOrder(params: {
     updatedAt: now
   };
 
-  // 1. Sauvegarde Firestore
+  // Débit atomique du portefeuille si Mode Standard
+  if (!isVip && dokyaFee > 0) {
+    try {
+      const userDocRef = doc(db, 'users', params.telemarketerId);
+      await updateDoc(userDocRef, {
+        balance: newBalance,
+        walletBalance: newBalance,
+        updatedAt: now
+      });
+      try {
+        await updateDoc(doc(db, 'candidates', params.telemarketerId), {
+          balance: newBalance,
+          walletBalance: newBalance,
+          updatedAt: now
+        });
+      } catch (_cErr) {}
+
+      // Transaction de débit Dokya
+      const txId = `TX-DOKYA-FEE-${Date.now()}`;
+      await recordTransactionEverywhere({
+        id: txId,
+        transactionId: txId,
+        userId: params.telemarketerId,
+        userEmail: params.telemarketerEmail || 'televendeur@dokya.sn',
+        userName: params.telemarketerName || 'Télévendeur Dokya',
+        type: 'debit',
+        amount: -dokyaFee,
+        expectedAmount: dokyaFee,
+        currency: params.product.currency || 'FCFA',
+        description: `Prélèvement Dokya 20% (Modèle Yango) sur vente - Commande #${id} (${params.product.title})`,
+        status: 'COMPLETED',
+        aiStatus: 'COMPLETED',
+        paymentMethod: 'wallet',
+        createdAt: now,
+        updatedAt: now
+      });
+
+      // Notification télévendeur
+      await createNotification(params.telemarketerId, {
+        title: 'Prélèvement Dokya 20% (Modèle Yango)',
+        message: `-${dokyaFee.toLocaleString('fr-FR')} FCFA prélevés sur votre solde pour la commande #${id}. Solde restant : ${newBalance.toLocaleString('fr-FR')} FCFA.`,
+        type: 'wallet',
+        read: false,
+        tabTarget: 'wallet'
+      });
+    } catch (_debitErr) {
+      console.warn('[StoreService] Erreur débit local/Firestore:', _debitErr);
+    }
+  }
+
+  // Sauvegarde Firestore
   try {
     const orderDocRef = doc(db, STORE_ORDERS_COLLECTION, id);
     await setDoc(orderDocRef, newOrder);
 
-    // Incrémente commandes sur le produit
     if (params.product.id) {
       try {
         const prodRef = doc(db, PRODUCTS_COLLECTION, params.product.id);
@@ -962,16 +1146,14 @@ export async function createTelemarketerOrder(params: {
     console.warn('[StoreService] Erreur createTelemarketerOrder Firestore:', err);
   }
 
-  // 2. Sauvegarde cache local (Télévendeur & Vendeur)
+  // Caches locaux
   try {
-    // Cache du télévendeur
     const telKey = `${LOCAL_TELEMARKETER_ORDERS_PREFIX}${params.telemarketerId}`;
     const rawTel = localStorage.getItem(telKey);
     const existingTel: StoreOrder[] = rawTel ? JSON.parse(rawTel) : [];
     existingTel.unshift(newOrder);
     localStorage.setItem(telKey, JSON.stringify(existingTel));
 
-    // Cache du vendeur
     const selKey = `${LOCAL_ORDERS_PREFIX}${params.product.userId}`;
     const rawSel = localStorage.getItem(selKey);
     const existingSel: StoreOrder[] = rawSel ? JSON.parse(rawSel) : [];
@@ -979,7 +1161,7 @@ export async function createTelemarketerOrder(params: {
     localStorage.setItem(selKey, JSON.stringify(existingSel));
   } catch (_e) {}
 
-  // 3. Notification instantanée transmise au Vendeur propriétaire du produit
+  // Notification Vendeur
   try {
     if (params.product.userId) {
       await createNotification(params.product.userId, {
@@ -990,9 +1172,7 @@ export async function createTelemarketerOrder(params: {
         tabTarget: 'store'
       });
     }
-  } catch (_e) {
-    console.warn('[StoreService] Erreur envoi notification vendeur:', _e);
-  }
+  } catch (_e) {}
 
   return newOrder;
 }

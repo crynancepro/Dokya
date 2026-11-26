@@ -6,14 +6,20 @@ import { numberToFrenchWords } from '../utils/numberToWords';
 interface DevisFactureTemplateProps {
   data: BusinessDocData;
   isUnlocked?: boolean;
+  unlocked?: boolean;
+  isPaid?: boolean;
   onDataChange?: (updated: BusinessDocData) => void;
 }
 
 export const DevisFactureTemplate: React.FC<DevisFactureTemplateProps> = ({
-  data
+  data,
+  isUnlocked,
+  unlocked: propUnlocked,
+  isPaid
 }) => {
+  const unlocked = isPaid !== undefined ? isPaid : (propUnlocked !== undefined ? propUnlocked : (isUnlocked ?? true));
   const isQuote = data.type === 'devis';
-  const currency = data.currency || 'FCFA';
+  const currency = data.currency || 'XOF';
   const templateId: BusinessDocTemplateId = data.templateId || 'classique_ohada';
 
   const isPaidInvoice = !isQuote && (data.paymentStatus === 'PAID' || data.status === 'paye');
@@ -292,6 +298,26 @@ export const DevisFactureTemplate: React.FC<DevisFactureTemplateProps> = ({
       }}
       className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[297mm] mx-auto bg-white text-slate-900 p-10 rounded-none shadow-xl border border-slate-200/90 print:shadow-none print:border-none print:p-0 font-sans text-xs selection:bg-indigo-600 selection:text-white a4-document-root relative overflow-hidden"
     >
+      {/* Subtle Watermark Overlay when in unpaid preview mode */}
+      {!unlocked && (
+        <>
+          <div className="absolute inset-0 z-30 pointer-events-none flex flex-col items-center justify-around overflow-hidden opacity-[0.09] select-none">
+            <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
+              Généré sur Dokya.site
+            </div>
+            <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
+              Généré sur Dokya.site
+            </div>
+            <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
+              Généré sur Dokya.site
+            </div>
+          </div>
+          <div className="absolute bottom-2 left-0 right-0 z-30 pointer-events-none text-center text-[9px] text-slate-400 font-medium select-none">
+            Document généré sur Dokya.site · Export gratuit
+          </div>
+        </>
+      )}
+
       {/* ========================================================================= */}
       {/* TAMPON VISUEL OFFICIEL : FACTURE PAYÉE EN DATE DU [Date]                   */}
       {/* ========================================================================= */}

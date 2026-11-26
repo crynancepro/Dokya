@@ -119,7 +119,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
         type: 'subscription_purchase',
         amount: -price,
         expectedAmount: price,
-        currency: 'FCFA',
+        currency: 'XOF',
         description: `Souscription ${planTitle} (Débit solde interne)`,
         status: 'SUCCESS',
         aiStatus: 'COMPLETED',

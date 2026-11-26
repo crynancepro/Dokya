@@ -391,39 +391,110 @@ export async function executeAtomicPaymentCredit({
       }, { merge: true });
     }
 
-    // D) Mise à jour unique et certifiée du solde utilisateur
+    // D) Mise à jour unique et certifiée du compte utilisateur (Solde, Plan, Credits, SubscriptionEndDate)
     if (userDocRef && userSnap) {
-      const prevBal = userSnap.exists() ? Number(userSnap.data()?.walletBalance ?? userSnap.data()?.balance ?? userSnap.data()?.solde ?? 0) : 0;
+      const existingUserData = userSnap.exists() ? (userSnap.data() || {}) : {};
+      const prevBal = Number(existingUserData.walletBalance ?? existingUserData.balance ?? existingUserData.solde ?? 0);
       const validPrev = isNaN(prevBal) ? 0 : Math.max(0, prevBal);
       const newBal = validPrev + numericAmount;
 
-      transaction.set(userDocRef, {
+      const prevCredits = Number(existingUserData.credits || 0);
+      const currentPlan = existingUserData.plan || (existingUserData.subscriptionStatus === 'unlimited' ? 'vip' : 'free');
+
+      // Détection : 1) Achat à l'acte (300 XOF)
+      const isPayPerUse = numericAmount === 300 || 
+                          existingTxData.type === 'pay_per_use' || 
+                          existingTxData.type === 'document_purchase' ||
+                          existingTxData.purpose === 'pay_per_use' ||
+                          existingTxData.purpose === 'document_purchase';
+
+      // Détection : 2) Abonnement VIP (Mensuel 4 300 XOF / 6 Mois / Annuel)
+      const isVipSub = existingTxData.type === 'subscription' || 
+                       existingTxData.type === 'subscription_purchase' || 
+                       Boolean(existingTxData.planId) || 
+                       Boolean(existingTxData.planTitle) ||
+                       numericAmount === 4300 ||
+                       numericAmount === 3499 ||
+                       numericAmount === 5000 ||
+                       numericAmount >= 15000;
+
+      const userUpdatePayload: any = {
         walletBalance: newBal,
         balance: newBal,
         solde: newBal,
         lastPaymentAt: nowIso,
         lastPaymentProvider: 'Money Fusion',
         updatedAt: nowIso
-      }, { merge: true });
+      };
+
+      if (isPayPerUse) {
+        // RÈGLE : Si achat à l'acte (300 XOF) -> Ajoute +1 aux credits du compte
+        const newCredits = prevCredits + 1;
+        userUpdatePayload.credits = newCredits;
+        if (currentPlan !== 'vip') {
+          userUpdatePayload.plan = 'pay_per_use';
+        }
+        console.log(`[Atomic Payment] Achat à l'acte validé pour ${effectiveUserId} : Credits = ${newCredits}, Plan = ${userUpdatePayload.plan || currentPlan}`);
+      } else if (isVipSub) {
+        // RÈGLE : Si Abonnement Mensuel / 6 Mois / Annuel -> Bascule le plan en 'vip' et ajoute 30j / 180j / 365j à subscriptionEndDate
+        let durationDays = 30; // Défaut mensuel (4 300 XOF)
+        if (existingTxData.planId === 'annual' || existingTxData.durationDays === 365 || numericAmount >= 30000) {
+          durationDays = 365;
+        } else if (existingTxData.planId === 'semester' || existingTxData.planId === 'six_months' || existingTxData.durationDays === 180 || numericAmount >= 15000) {
+          durationDays = 180;
+        } else {
+          durationDays = 30;
+        }
+
+        const existingEndDate = existingUserData.subscriptionEndDate || existingUserData.subscriptionExpiresAt || existingUserData.subscription?.expiresAt;
+        let baseMillis = Date.now();
+        if (existingEndDate) {
+          const parsed = typeof existingEndDate === 'string' ? new Date(existingEndDate).getTime() : (typeof existingEndDate?.toDate === 'function' ? existingEndDate.toDate().getTime() : 0);
+          if (parsed > Date.now()) {
+            baseMillis = parsed; // Prolonge l'abonnement en cours
+          }
+        }
+
+        const newEndDateIso = new Date(baseMillis + durationDays * 86400000).toISOString();
+        userUpdatePayload.plan = 'vip';
+        userUpdatePayload.subscriptionEndDate = newEndDateIso;
+        userUpdatePayload.subscriptionStatus = 'active';
+        userUpdatePayload.subscription = {
+          planId: 'PASS_VIP',
+          planName: durationDays >= 365 ? 'Pass VIP Annuel (365 jours)' : (durationDays >= 180 ? 'Pass VIP 6 Mois (180 jours)' : 'Pass VIP Mensuel (30 jours)'),
+          status: 'ACTIVE',
+          durationDays,
+          startedAt: nowIso,
+          expiresAt: newEndDateIso,
+          pricePaid: numericAmount,
+          paymentMethod: 'moneyfusion'
+        };
+        console.log(`[Atomic Payment] Abonnement VIP (${durationDays} jours) activé pour ${effectiveUserId} jusqu'au ${newEndDateIso}`);
+      } else {
+        // Assurer la présence des champs par défaut si absents
+        if (existingUserData.plan === undefined) userUpdatePayload.plan = 'free';
+        if (existingUserData.credits === undefined) userUpdatePayload.credits = prevCredits;
+      }
+
+      transaction.set(userDocRef, userUpdatePayload, { merge: true });
 
       if (profileDocRef && profileSnap && profileSnap.exists()) {
-        transaction.set(profileDocRef, {
-          balance: newBal,
-          walletBalance: newBal,
-          updatedAt: nowIso
-        }, { merge: true });
+        transaction.set(profileDocRef, userUpdatePayload, { merge: true });
       }
 
       if (candidateDocRef && candidateSnap && candidateSnap.exists()) {
-        transaction.set(candidateDocRef, {
-          balance: newBal,
-          walletBalance: newBal,
-          updatedAt: nowIso
-        }, { merge: true });
+        transaction.set(candidateDocRef, userUpdatePayload, { merge: true });
       }
 
-      console.log(`[Atomic Lock] Solde crédité avec succès pour ${effectiveUserId}: ${validPrev} -> ${newBal} FCFA (+${numericAmount})`);
-      return { alreadyProcessed: false, success: true, newBalance: newBal, transactionId: targetDocId };
+      console.log(`[Atomic Lock] Compte mis à jour avec succès pour ${effectiveUserId}: Solde ${validPrev} -> ${newBal} XOF (+${numericAmount})`);
+      return { 
+        alreadyProcessed: false, 
+        success: true, 
+        newBalance: newBal, 
+        transactionId: targetDocId,
+        plan: userUpdatePayload.plan || currentPlan,
+        credits: userUpdatePayload.credits ?? prevCredits
+      };
     }
 
     return { alreadyProcessed: false, success: true, transactionId: targetDocId };

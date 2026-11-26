@@ -19,26 +19,26 @@ export const COUNTRIES: CountryOption[] = [
   { code: 'NE', name: 'Niger', dialCode: '+227', flag: '🇳🇪', example: '90 12 34 56', currency: 'XOF', region: 'uemoa' },
   { code: 'GN', name: 'Guinée (Conakry)', dialCode: '+224', flag: '🇬🇳', example: '620 12 34 56', currency: 'XOF', region: 'uemoa' },
 
-  // Afrique Centrale (Zone CEMAC - XAF)
-  { code: 'CM', name: 'Cameroun', dialCode: '+237', flag: '🇨🇲', example: '6 70 12 34 56', currency: 'XAF', region: 'cemac' },
-  { code: 'GA', name: 'Gabon', dialCode: '+241', flag: '🇬🇦', example: '074 12 34 56', currency: 'XAF', region: 'cemac' },
-  { code: 'CG', name: 'Congo-Brazzaville', dialCode: '+242', flag: '🇨🇬', example: '06 123 45 67', currency: 'XAF', region: 'cemac' },
-  { code: 'CD', name: 'RD Congo (RDC)', dialCode: '+243', flag: '🇨🇩', example: '81 123 45 67', currency: 'USD', region: 'cemac' },
-  { code: 'TD', name: 'Tchad', dialCode: '+235', flag: '🇹🇩', example: '66 12 34 56', currency: 'XAF', region: 'cemac' },
-  { code: 'CF', name: 'Centrafrique', dialCode: '+236', flag: '🇨🇫', example: '70 12 34 56', currency: 'XAF', region: 'cemac' },
-  { code: 'GQ', name: 'Guinée Équatoriale', dialCode: '+240', flag: '🇬🇶', example: '222 12 34 56', currency: 'XAF', region: 'cemac' },
+  // Afrique Centrale (Zone CEMAC - XOF unifié)
+  { code: 'CM', name: 'Cameroun', dialCode: '+237', flag: '🇨🇲', example: '6 70 12 34 56', currency: 'XOF', region: 'cemac' },
+  { code: 'GA', name: 'Gabon', dialCode: '+241', flag: '🇬🇦', example: '074 12 34 56', currency: 'XOF', region: 'cemac' },
+  { code: 'CG', name: 'Congo-Brazzaville', dialCode: '+242', flag: '🇨🇬', example: '06 123 45 67', currency: 'XOF', region: 'cemac' },
+  { code: 'CD', name: 'RD Congo (RDC)', dialCode: '+243', flag: '🇨🇩', example: '81 123 45 67', currency: 'XOF', region: 'cemac' },
+  { code: 'TD', name: 'Tchad', dialCode: '+235', flag: '🇹🇩', example: '66 12 34 56', currency: 'XOF', region: 'cemac' },
+  { code: 'CF', name: 'Centrafrique', dialCode: '+236', flag: '🇨🇫', example: '70 12 34 56', currency: 'XOF', region: 'cemac' },
+  { code: 'GQ', name: 'Guinée Équatoriale', dialCode: '+240', flag: '🇬🇶', example: '222 12 34 56', currency: 'XOF', region: 'cemac' },
 
-  // International & Diaspora (Europe, Amérique, Monde)
-  { code: 'FR', name: 'France / Diaspora', dialCode: '+33', flag: '🇫🇷', example: '6 12 34 56 78', currency: 'EUR', region: 'international' },
-  { code: 'BE', name: 'Belgique', dialCode: '+32', flag: '🇧🇪', example: '470 12 34 56', currency: 'EUR', region: 'international' },
-  { code: 'CH', name: 'Suisse', dialCode: '+41', flag: '🇨🇭', example: '78 123 45 67', currency: 'EUR', region: 'international' },
-  { code: 'CA', name: 'Canada', dialCode: '+1', flag: '🇨🇦', example: '514 123 4567', currency: 'USD', region: 'international' },
-  { code: 'US', name: 'États-Unis', dialCode: '+1', flag: '🇺🇸', example: '202 555 0123', currency: 'USD', region: 'international' },
-  { code: 'GB', name: 'Royaume-Uni', dialCode: '+44', flag: '🇬🇧', example: '7911 123456', currency: 'EUR', region: 'international' },
-  { code: 'DE', name: 'Allemagne', dialCode: '+49', flag: '🇩🇪', example: '151 12345678', currency: 'EUR', region: 'international' },
-  { code: 'ES', name: 'Espagne', dialCode: '+34', flag: '🇪🇸', example: '612 34 56 78', currency: 'EUR', region: 'international' },
-  { code: 'IT', name: 'Italie', dialCode: '+39', flag: '🇮🇹', example: '320 123 4567', currency: 'EUR', region: 'international' },
-  { code: 'OTHER', name: 'Autre pays / International', dialCode: '+', flag: '🌍', example: 'Numéro complet', currency: 'USD', region: 'international' }
+  // International & Diaspora (XOF unifié)
+  { code: 'FR', name: 'France / Diaspora', dialCode: '+33', flag: '🇫🇷', example: '6 12 34 56 78', currency: 'XOF', region: 'international' },
+  { code: 'BE', name: 'Belgique', dialCode: '+32', flag: '🇧🇪', example: '470 12 34 56', currency: 'XOF', region: 'international' },
+  { code: 'CH', name: 'Suisse', dialCode: '+41', flag: '🇨🇭', example: '78 123 45 67', currency: 'XOF', region: 'international' },
+  { code: 'CA', name: 'Canada', dialCode: '+1', flag: '🇨🇦', example: '514 123 4567', currency: 'XOF', region: 'international' },
+  { code: 'US', name: 'États-Unis', dialCode: '+1', flag: '🇺🇸', example: '202 555 0123', currency: 'XOF', region: 'international' },
+  { code: 'GB', name: 'Royaume-Uni', dialCode: '+44', flag: '🇬🇧', example: '7911 123456', currency: 'XOF', region: 'international' },
+  { code: 'DE', name: 'Allemagne', dialCode: '+49', flag: '🇩🇪', example: '151 12345678', currency: 'XOF', region: 'international' },
+  { code: 'ES', name: 'Espagne', dialCode: '+34', flag: '🇪🇸', example: '612 34 56 78', currency: 'XOF', region: 'international' },
+  { code: 'IT', name: 'Italie', dialCode: '+39', flag: '🇮🇹', example: '320 123 4567', currency: 'XOF', region: 'international' },
+  { code: 'OTHER', name: 'Autre pays / International', dialCode: '+', flag: '🌍', example: 'Numéro complet', currency: 'XOF', region: 'international' }
 ];
 
 export const DEFAULT_COUNTRY = COUNTRIES[0]; // Sénégal par défaut

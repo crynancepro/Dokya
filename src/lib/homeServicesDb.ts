@@ -1,0 +1,1006 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocFromServer,
+  onSnapshot,
+  query,
+  runTransaction,
+  setDoc,
+  updateDoc,
+  where,
+  orderBy,
+  limit
+} from 'firebase/firestore';
+import { User as FirebaseUser } from 'firebase/auth';
+import { auth, db } from './firebase';
+import { isAdminEmail } from './adminAuth';
+import {
+  HomeServiceRole,
+  HomeServiceType,
+  HomeUserAccount,
+  PlatformRevenue,
+  SERVICE_CATALOG,
+  ServiceOrder,
+  WithdrawalMethod,
+  WithdrawalRequest
+} from '../types/homeServices';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write'
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string;
+    email?: string | null;
+    emailVerified?: boolean;
+    isAnonymous?: boolean;
+    tenantId?: string | null;
+    providerInfo: Array<{
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }>;
+  };
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData.map((provider) => ({
+          providerId: provider.providerId,
+          displayName: provider.displayName,
+          email: provider.email,
+          photoUrl: provider.photoURL
+        })) || []
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export async function testConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+testConnection();
+
+const VALID_HOME_ROLES: HomeServiceRole[] = ['client', 'operator', 'cleaner', 'admin'];
+
+export function isValidHomeRole(role?: string | null): role is HomeServiceRole {
+  return Boolean(role && VALID_HOME_ROLES.includes(role as HomeServiceRole));
+}
+
+export function getDashboardPathForRole(role: HomeServiceRole): string {
+  if (role === 'admin') return '/admin';
+  if (role === 'operator') return '/app/operator';
+  if (role === 'cleaner') return '/app/cleaner';
+  return '/app/client';
+}
+
+export async function ensureHomeUserAccount(
+  firebaseUser: FirebaseUser,
+  options?: {
+    preferredRole?: Exclude<HomeServiceRole, 'admin'>;
+    displayName?: string;
+    phone?: string;
+  }
+): Promise<HomeUserAccount> {
+  const userRef = doc(db, 'users', firebaseUser.uid);
+  const nowIso = new Date().toISOString();
+  const isAdmin = isAdminEmail(firebaseUser.email);
+
+  try {
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) {
+      const assignedRole: HomeServiceRole = isAdmin ? 'admin' : options?.preferredRole || 'client';
+      const newUser: HomeUserAccount = {
+        uid: firebaseUser.uid,
+        email: firebaseUser.email || '',
+        displayName:
+          options?.displayName?.trim() ||
+          firebaseUser.displayName ||
+          firebaseUser.email?.split('@')[0] ||
+          'Utilisateur Dokya',
+        phone: options?.phone?.trim() || firebaseUser.phoneNumber || '',
+        role: assignedRole,
+        isOnline: false,
+        isApproved: isAdmin,
+        isSuspended: false,
+        walletBalance: 0,
+        totalEarned: 0,
+        referralCode: `DOK-${firebaseUser.uid.slice(0, 6).toUpperCase()}`,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      await setDoc(userRef, newUser);
+      return newUser;
+    }
+
+    const data = snap.data() as Partial<HomeUserAccount> & { role?: string };
+    const resolvedRole: HomeServiceRole = isAdmin
+      ? 'admin'
+      : isValidHomeRole(data.role)
+        ? data.role
+        : options?.preferredRole || 'client';
+
+    // Migrate legacy user role to Home Services role if needed
+    if (!isValidHomeRole(data.role) && options?.preferredRole && !isAdmin) {
+      try {
+        await updateDoc(userRef, {
+          role: options.preferredRole,
+          displayName: options.displayName?.trim() || data.displayName || firebaseUser.displayName || 'Utilisateur Dokya',
+          phone: options.phone?.trim() || data.phone || '',
+          updatedAt: nowIso
+        });
+      } catch (_migrationErr) {
+        // Ignore if walletBalance != 0 legacy guard blocks self-role switch
+      }
+    }
+
+    return {
+      uid: firebaseUser.uid,
+      email: data.email || firebaseUser.email || '',
+      displayName: data.displayName || firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Utilisateur Dokya',
+      phone: data.phone || '',
+      role: resolvedRole,
+      isOnline: Boolean(data.isOnline),
+      isApproved: Boolean(data.isApproved),
+      isSuspended: Boolean(data.isSuspended),
+      walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
+      totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
+      referralCode: data.referralCode || `DOK-${firebaseUser.uid.slice(0, 6).toUpperCase()}`,
+      lastCreditedOrderId: data.lastCreditedOrderId,
+      lastWithdrawalId: data.lastWithdrawalId,
+      createdAt: data.createdAt || nowIso,
+      updatedAt: data.updatedAt || nowIso
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}`);
+  }
+}
+
+export function subscribeToCurrentUserAccount(
+  uid: string,
+  onData: (account: HomeUserAccount | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  if (!uid) return () => {};
+  const userRef = doc(db, 'users', uid);
+  return onSnapshot(
+    userRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Partial<HomeUserAccount> & { role?: string };
+      const email = data.email || auth.currentUser?.email || '';
+      const role: HomeServiceRole = isAdminEmail(email)
+        ? 'admin'
+        : isValidHomeRole(data.role)
+          ? data.role
+          : 'client';
+      onData({
+        uid: snap.id,
+        email,
+        displayName: data.displayName || auth.currentUser?.displayName || email.split('@')[0] || 'Utilisateur',
+        phone: data.phone || '',
+        role,
+        isOnline: Boolean(data.isOnline),
+        isApproved: Boolean(data.isApproved),
+        isSuspended: Boolean(data.isSuspended),
+        walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
+        totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
+        referralCode: data.referralCode || `DOK-${snap.id.slice(0, 6).toUpperCase()}`,
+        lastCreditedOrderId: data.lastCreditedOrderId,
+        lastWithdrawalId: data.lastWithdrawalId,
+        createdAt: data.createdAt || new Date().toISOString(),
+        updatedAt: data.updatedAt || new Date().toISOString()
+      });
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function toggleProviderOnlineStatus(uid: string, isOnline: boolean): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      isOnline,
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateUserPhoneAndName(uid: string, displayName: string, phone: string): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      displayName: displayName.trim(),
+      phone: phone.trim(),
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+// ============================================================================
+// CLIENT ORDERS & PRIVATE 4-DIGIT PIN CREATION
+// ============================================================================
+export async function createPaidServiceOrder(params: {
+  clientId: string;
+  clientName: string;
+  clientPhone: string;
+  neighborhood: string;
+  address: string;
+  clientLat?: number;
+  clientLng?: number;
+  serviceType: HomeServiceType;
+  serviceDetail?: string;
+  scheduledAt?: string;
+  hasPaidOnline?: boolean;
+  paymentMethod: string;
+  paymentRef: string;
+}): Promise<{ orderId: string; validationPin: string }> {
+  const catalog = SERVICE_CATALOG[params.serviceType];
+  const orderId = `BOOK-${String(Date.now()).slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+  const validationPin = String(Math.floor(1000 + Math.random() * 9000));
+  const nowIso = new Date().toISOString();
+  const paidOnline = params.hasPaidOnline !== false;
+
+  const orderRef = doc(db, 'service_orders', orderId);
+  const pinRef = doc(db, 'service_orders', orderId, 'secrets', 'pin');
+
+  const orderDoc: ServiceOrder = {
+    id: orderId,
+    clientId: params.clientId,
+    clientName: params.clientName.trim() || 'Client Dokya',
+    clientPhone: params.clientPhone.trim(),
+    neighborhood: params.neighborhood.trim(),
+    address: params.address.trim(),
+    ...(typeof params.clientLat === 'number' && Number.isFinite(params.clientLat)
+      ? { clientLat: params.clientLat }
+      : {}),
+    ...(typeof params.clientLng === 'number' && Number.isFinite(params.clientLng)
+      ? { clientLng: params.clientLng }
+      : {}),
+    serviceType: params.serviceType,
+    serviceName: catalog.name,
+    serviceDetail: params.serviceDetail?.trim() || (params.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
+    scheduledAt: params.scheduledAt?.trim() || 'Dès que possible',
+    totalAmount: catalog.clientPrice,
+    providerShare: catalog.providerShare,
+    commissionAmount: catalog.commissionAmount,
+    status: 'paid_pending_dispatch',
+    hasPaidOnline: paidOnline,
+    paymentMethod: params.paymentMethod,
+    paymentRef: params.paymentRef,
+    ...(paidOnline ? { paidAt: nowIso } : {}),
+    providerId: null,
+    providerName: null,
+    providerPhone: null,
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+
+  try {
+    await runTransaction(db, async (tx) => {
+      tx.set(orderRef, orderDoc);
+      tx.set(pinRef, {
+        validationPin,
+        clientId: params.clientId,
+        createdAt: nowIso
+      });
+    });
+    return { orderId, validationPin };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `service_orders/${orderId}`);
+  }
+}
+
+export async function confirmPendingOrderOnlinePayment(
+  orderId: string,
+  params: { paymentMethod: string; paymentRef: string }
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'service_orders', orderId), {
+      hasPaidOnline: true,
+      paymentMethod: params.paymentMethod,
+      paymentRef: params.paymentRef,
+      paidAt: nowIso,
+      updatedAt: nowIso
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+export async function getOrderSecretPin(orderId: string): Promise<string | null> {
+  try {
+    const snap = await getDoc(doc(db, 'service_orders', orderId, 'secrets', 'pin'));
+    if (snap.exists()) {
+      return String(snap.data().validationPin || '');
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeToClientOrders(clientId: string, onData: (orders: ServiceOrder[]) => void): () => void {
+  if (!clientId) return () => {};
+  const q = query(collection(db, 'service_orders'), where('clientId', '==', clientId), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ServiceOrder[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<ServiceOrder, 'id'>) }));
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToClientOrders warn]:', err)
+  );
+}
+
+// ============================================================================
+// PROVIDER DISPATCH & YANGO MISSION WORKFLOW (operator / cleaner)
+// ============================================================================
+export function subscribeToAvailableProviderOrders(
+  serviceType: HomeServiceType,
+  onData: (orders: ServiceOrder[]) => void
+): () => void {
+  const q = query(
+    collection(db, 'service_orders'),
+    where('serviceType', '==', serviceType),
+    where('status', '==', 'paid_pending_dispatch'),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ServiceOrder[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<ServiceOrder, 'id'>) }));
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToAvailableProviderOrders warn]:', err)
+  );
+}
+
+export function subscribeToProviderAssignedOrders(
+  providerId: string,
+  onData: (orders: ServiceOrder[]) => void
+): () => void {
+  if (!providerId) return () => {};
+  const q = query(collection(db, 'service_orders'), where('providerId', '==', providerId), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ServiceOrder[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<ServiceOrder, 'id'>) }));
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToProviderAssignedOrders warn]:', err)
+  );
+}
+
+export async function acceptServiceOrder(
+  orderId: string,
+  provider: { uid: string; displayName: string; phone: string }
+): Promise<void> {
+  const orderRef = doc(db, 'service_orders', orderId);
+  const nowIso = new Date().toISOString();
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(orderRef);
+      if (!snap.exists()) throw new Error('Commande introuvable.');
+      const data = snap.data() as ServiceOrder;
+      if (data.status !== 'paid_pending_dispatch' || data.providerId) {
+        throw new Error('Cette mission vient déjà d’être acceptée par un autre prestataire.');
+      }
+      tx.update(orderRef, {
+        status: 'accepted',
+        providerId: provider.uid,
+        providerName: provider.displayName || 'Prestataire Dokya',
+        providerPhone: provider.phone || '',
+        acceptedAt: nowIso,
+        updatedAt: nowIso
+      });
+    });
+  } catch (err: any) {
+    if (err?.message?.includes('mission vient déjà')) throw err;
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+export async function markProviderArrivedWithVideo(
+  orderId: string,
+  arrivalVideoUrl: string
+): Promise<void> {
+  const cleanUrl = arrivalVideoUrl.trim();
+  if (cleanUrl.length < 10) {
+    throw new Error('La vidéo initiale de 10 secondes est obligatoire avant de démarrer.');
+  }
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'service_orders', orderId), {
+      status: 'in_progress',
+      arrivalVideoUrl: cleanUrl,
+      arrivalRecordedAt: nowIso,
+      startedAt: nowIso,
+      updatedAt: nowIso
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+export async function saveProviderCompletionVideo(
+  orderId: string,
+  completionVideoUrl: string
+): Promise<void> {
+  const cleanUrl = completionVideoUrl.trim();
+  if (cleanUrl.length < 10) {
+    throw new Error('La vidéo de clôture de 10 secondes est obligatoire.');
+  }
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'service_orders', orderId), {
+      completionVideoUrl: cleanUrl,
+      completionRecordedAt: nowIso,
+      updatedAt: nowIso
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+export async function completeMissionAfterVideos(
+  orderId: string,
+  providerId: string,
+  completionVideoUrl?: string
+): Promise<{ creditedAmount: number }> {
+  const orderRef = doc(db, 'service_orders', orderId);
+  const providerRef = doc(db, 'users', providerId);
+  const revenueRef = doc(db, 'platform_revenues', orderId);
+  const nowIso = new Date().toISOString();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      const order = orderSnap.data() as ServiceOrder;
+
+      if (order.status !== 'in_progress') {
+        throw new Error('La mission doit être en cours pour être clôturée.');
+      }
+      if (order.providerId !== providerId) {
+        throw new Error('Vous n’êtes pas le prestataire assigné à cette mission.');
+      }
+      if (order.hasPaidOnline === false) {
+        throw new Error('Paiement en attente du client : impossible de clôturer tant que le règlement en ligne n’est pas confirmé.');
+      }
+      if (!order.arrivalVideoUrl || order.arrivalVideoUrl.length < 10) {
+        throw new Error('La vidéo d’arrivée (10s) est requise.');
+      }
+      const finalVideoUrl = (completionVideoUrl || order.completionVideoUrl || '').trim();
+      if (finalVideoUrl.length < 10) {
+        throw new Error('La vidéo de clôture (10s) envoyée au client est requise avant de terminer le travail.');
+      }
+
+      const providerSnap = await tx.get(providerRef);
+      if (!providerSnap.exists()) throw new Error('Compte prestataire introuvable.');
+      const pData = providerSnap.data() as Partial<HomeUserAccount>;
+      const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
+      const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
+
+      tx.update(orderRef, {
+        status: 'completed',
+        completionVideoUrl: finalVideoUrl,
+        completionRecordedAt: order.completionRecordedAt || nowIso,
+        completedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      tx.update(providerRef, {
+        walletBalance: prevBal + order.providerShare,
+        totalEarned: prevEarned + order.providerShare,
+        lastCreditedOrderId: orderId,
+        updatedAt: nowIso
+      });
+
+      const revenueDoc: PlatformRevenue = {
+        id: orderId,
+        orderId,
+        serviceType: order.serviceType,
+        amount: order.commissionAmount,
+        providerId,
+        createdAt: nowIso
+      };
+      tx.set(revenueRef, revenueDoc);
+
+      return { creditedAmount: order.providerShare };
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (msg.includes('permission-denied') || err?.code === 'permission-denied') {
+      throw new Error('Clôture bloquée : vérifiez que le paiement en ligne client et les 2 vidéos (10s) sont validés.');
+    }
+    throw err;
+  }
+}
+
+export async function startServiceOrder(orderId: string): Promise<void> {
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'service_orders', orderId), {
+      status: 'in_progress',
+      startedAt: nowIso,
+      updatedAt: nowIso
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+export async function completeServiceOrderWithPin(
+  orderId: string,
+  providerId: string,
+  pinInput: string
+): Promise<{ creditedAmount: number }> {
+  const cleanPin = pinInput.trim();
+  if (!/^\d{4}$/.test(cleanPin)) {
+    throw new Error('Le code PIN doit contenir exactement 4 chiffres.');
+  }
+
+  const orderRef = doc(db, 'service_orders', orderId);
+  const providerRef = doc(db, 'users', providerId);
+  const revenueRef = doc(db, 'platform_revenues', orderId);
+  const nowIso = new Date().toISOString();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      const order = orderSnap.data() as ServiceOrder;
+
+      if (order.status !== 'in_progress') {
+        throw new Error('La mission doit être démarrée avant de saisir le code PIN.');
+      }
+      if (order.providerId !== providerId) {
+        throw new Error('Vous n’êtes pas le prestataire assigné à cette mission.');
+      }
+
+      const providerSnap = await tx.get(providerRef);
+      if (!providerSnap.exists()) throw new Error('Compte prestataire introuvable.');
+      const pData = providerSnap.data() as Partial<HomeUserAccount>;
+      const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
+      const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
+
+      tx.update(orderRef, {
+        status: 'completed',
+        submittedPin: cleanPin,
+        completedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      tx.update(providerRef, {
+        walletBalance: prevBal + order.providerShare,
+        totalEarned: prevEarned + order.providerShare,
+        lastCreditedOrderId: orderId,
+        updatedAt: nowIso
+      });
+
+      const revenueDoc: PlatformRevenue = {
+        id: orderId,
+        orderId,
+        serviceType: order.serviceType,
+        amount: order.commissionAmount,
+        providerId,
+        createdAt: nowIso
+      };
+      tx.set(revenueRef, revenueDoc);
+
+      return { creditedAmount: order.providerShare };
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (msg.includes('permission-denied') || err?.code === 'permission-denied') {
+      throw new Error('Code PIN incorrect. Veuillez demander le code exact à 4 chiffres au client.');
+    }
+    throw err;
+  }
+}
+
+// ============================================================================
+// PROVIDER WITHDRAWAL REQUESTS (MINIMUM 1 000 FCFA)
+// ============================================================================
+export async function submitWithdrawalRequest(params: {
+  providerId: string;
+  providerName: string;
+  providerRole: 'operator' | 'cleaner';
+  amount: number;
+  paymentMethod: WithdrawalMethod;
+  destination: string;
+}): Promise<string> {
+  const numericAmount = Math.round(Number(params.amount) || 0);
+  if (numericAmount < 1000) {
+    throw new Error('Le montant minimum de retrait est de 1 000 FCFA.');
+  }
+  const cleanDest = params.destination.trim();
+  if (cleanDest.length < 4) {
+    throw new Error('Veuillez saisir un numéro ou une adresse de réception valide.');
+  }
+
+  const withdrawalId = `RET-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+  const nowIso = new Date().toISOString();
+  const userRef = doc(db, 'users', params.providerId);
+  const withdrawalRef = doc(db, 'withdrawal_requests', withdrawalId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) throw new Error('Compte introuvable.');
+      const uData = userSnap.data() as Partial<HomeUserAccount>;
+      if (uData.isSuspended) {
+        throw new Error('Votre compte est suspendu. Retrait impossible.');
+      }
+      const prevBal = typeof uData.walletBalance === 'number' ? uData.walletBalance : 0;
+      if (prevBal < 1000 || numericAmount > prevBal) {
+        throw new Error(`Solde insuffisant (${prevBal.toLocaleString('fr-FR')} FCFA disponible).`);
+      }
+
+      tx.update(userRef, {
+        walletBalance: prevBal - numericAmount,
+        lastWithdrawalId: withdrawalId,
+        updatedAt: nowIso
+      });
+
+      const reqDoc: WithdrawalRequest = {
+        id: withdrawalId,
+        providerId: params.providerId,
+        providerName: params.providerName || uData.displayName || 'Prestataire',
+        providerRole: params.providerRole,
+        amount: numericAmount,
+        paymentMethod: params.paymentMethod,
+        destination: cleanDest,
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      tx.set(withdrawalRef, reqDoc);
+    });
+    return withdrawalId;
+  } catch (err: any) {
+    if (err?.message?.includes('Solde insuffisant') || err?.message?.includes('suspendu')) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `withdrawal_requests/${withdrawalId}`);
+  }
+}
+
+export function subscribeToProviderWithdrawals(
+  providerId: string,
+  onData: (items: WithdrawalRequest[]) => void
+): () => void {
+  if (!providerId) return () => {};
+  const q = query(collection(db, 'withdrawal_requests'), where('providerId', '==', providerId), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: WithdrawalRequest[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }));
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToProviderWithdrawals warn]:', err)
+  );
+}
+
+// ============================================================================
+// ADMIN REALTIME SUBSCRIPTIONS & CONTROL ACTIONS
+// ============================================================================
+export function subscribeToAllProviders(onData: (providers: HomeUserAccount[]) => void): () => void {
+  const q = query(collection(db, 'users'), where('role', 'in', ['operator', 'cleaner']));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: HomeUserAccount[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as Partial<HomeUserAccount>;
+        list.push({
+          uid: d.id,
+          email: data.email || '',
+          displayName: data.displayName || 'Prestataire',
+          phone: data.phone || '',
+          role: (data.role as HomeServiceRole) || 'operator',
+          isOnline: Boolean(data.isOnline),
+          isApproved: Boolean(data.isApproved),
+          isSuspended: Boolean(data.isSuspended),
+          walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
+          totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
+          createdAt: data.createdAt || new Date().toISOString(),
+          updatedAt: data.updatedAt || new Date().toISOString()
+        });
+      });
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToAllProviders warn]:', err)
+  );
+}
+
+export function subscribeToAllOrders(onData: (orders: ServiceOrder[]) => void): () => void {
+  const q = query(collection(db, 'service_orders'), orderBy('createdAt', 'desc'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ServiceOrder[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<ServiceOrder, 'id'>) }));
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToAllOrders warn]:', err)
+  );
+}
+
+export function subscribeToAllWithdrawals(onData: (withdrawals: WithdrawalRequest[]) => void): () => void {
+  const q = query(collection(db, 'withdrawal_requests'), orderBy('createdAt', 'desc'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: WithdrawalRequest[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }));
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToAllWithdrawals warn]:', err)
+  );
+}
+
+export function subscribeToPlatformRevenues(onData: (revenues: PlatformRevenue[]) => void): () => void {
+  const q = query(collection(db, 'platform_revenues'), orderBy('createdAt', 'desc'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: PlatformRevenue[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<PlatformRevenue, 'id'>) }));
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToPlatformRevenues warn]:', err)
+  );
+}
+
+export async function adminToggleProviderApproval(providerId: string, isApproved: boolean): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', providerId), {
+      isApproved,
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${providerId}`);
+  }
+}
+
+export async function adminToggleProviderSuspension(providerId: string, isSuspended: boolean): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', providerId), {
+      isSuspended,
+      ...(isSuspended ? { isOnline: false } : {}),
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${providerId}`);
+  }
+}
+
+export async function adminAdjustProviderBalance(params: {
+  providerId: string;
+  amount: number;
+  type: 'credit' | 'debit';
+  reason: string;
+  adminEmail: string;
+}): Promise<number> {
+  const delta = Math.abs(Math.round(Number(params.amount) || 0));
+  if (delta <= 0) throw new Error('Le montant doit être supérieur à 0 FCFA.');
+
+  const userRef = doc(db, 'users', params.providerId);
+  const adjId = `ADJ-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+  const adjRef = doc(db, 'wallet_adjustments', adjId);
+  const nowIso = new Date().toISOString();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) throw new Error('Prestataire introuvable.');
+      const prevBal = Number(userSnap.data().walletBalance || 0);
+      const nextBal = params.type === 'credit' ? prevBal + delta : Math.max(0, prevBal - delta);
+
+      tx.update(userRef, {
+        walletBalance: nextBal,
+        updatedAt: nowIso
+      });
+      tx.set(adjRef, {
+        id: adjId,
+        providerId: params.providerId,
+        amount: delta,
+        type: params.type,
+        reason: params.reason.trim() || 'Ajustement manuel administrateur',
+        adminEmail: params.adminEmail,
+        createdAt: nowIso
+      });
+      return nextBal;
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${params.providerId}`);
+  }
+}
+
+export async function adminMarkWithdrawalPaid(withdrawalId: string, adminEmail: string): Promise<void> {
+  const ref = doc(db, 'withdrawal_requests', withdrawalId);
+  const nowIso = new Date().toISOString();
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error('Demande introuvable.');
+      if (snap.data().status !== 'pending') throw new Error('Cette demande a déjà été traitée.');
+      tx.update(ref, {
+        status: 'paid',
+        paidAt: nowIso,
+        processedBy: adminEmail,
+        updatedAt: nowIso
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `withdrawal_requests/${withdrawalId}`);
+  }
+}
+
+export async function adminRejectWithdrawalAndRefund(
+  withdrawalId: string,
+  adminEmail: string,
+  reason = 'Demande rejetée par l’administrateur'
+): Promise<void> {
+  const wRef = doc(db, 'withdrawal_requests', withdrawalId);
+  const nowIso = new Date().toISOString();
+  try {
+    await runTransaction(db, async (tx) => {
+      const wSnap = await tx.get(wRef);
+      if (!wSnap.exists()) throw new Error('Demande introuvable.');
+      const wData = wSnap.data() as WithdrawalRequest;
+      if (wData.status !== 'pending') throw new Error('Cette demande a déjà été traitée.');
+
+      const userRef = doc(db, 'users', wData.providerId);
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) throw new Error('Compte prestataire introuvable.');
+      const prevBal = Number(userSnap.data().walletBalance || 0);
+
+      tx.update(wRef, {
+        status: 'rejected',
+        rejectedAt: nowIso,
+        processedBy: adminEmail,
+        adminNote: reason,
+        updatedAt: nowIso
+      });
+
+      tx.update(userRef, {
+        walletBalance: prevBal + wData.amount,
+        updatedAt: nowIso
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `withdrawal_requests/${withdrawalId}`);
+  }
+}
+
+export async function adminForceValidateOrder(orderId: string, adminEmail: string): Promise<void> {
+  const orderRef = doc(db, 'service_orders', orderId);
+  const revenueRef = doc(db, 'platform_revenues', orderId);
+  const nowIso = new Date().toISOString();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      const order = orderSnap.data() as ServiceOrder;
+      if (order.status === 'completed' || order.status === 'cancelled_refunded') {
+        throw new Error('Cette commande est déjà clôturée.');
+      }
+
+      let providerSnap = null;
+      let providerRef = null;
+      if (order.providerId) {
+        providerRef = doc(db, 'users', order.providerId);
+        providerSnap = await tx.get(providerRef);
+      }
+
+      tx.update(orderRef, {
+        status: 'completed',
+        forceValidatedByAdmin: true,
+        completedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      if (providerRef && providerSnap && providerSnap.exists()) {
+        const pData = providerSnap.data() as Partial<HomeUserAccount>;
+        const prevBal = Number(pData.walletBalance || 0);
+        const prevEarned = Number(pData.totalEarned || 0);
+        tx.update(providerRef, {
+          walletBalance: prevBal + order.providerShare,
+          totalEarned: prevEarned + order.providerShare,
+          lastCreditedOrderId: orderId,
+          updatedAt: nowIso
+        });
+      }
+
+      tx.set(revenueRef, {
+        id: orderId,
+        orderId,
+        serviceType: order.serviceType,
+        amount: order.commissionAmount,
+        providerId: order.providerId || null,
+        forcedByAdmin: adminEmail,
+        createdAt: nowIso
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+export async function adminCancelAndRefundOrder(
+  orderId: string,
+  adminEmail: string,
+  reason = 'Annulation et remboursement par l’administrateur'
+): Promise<void> {
+  const orderRef = doc(db, 'service_orders', orderId);
+  const nowIso = new Date().toISOString();
+  try {
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      const order = orderSnap.data() as ServiceOrder;
+      if (order.status === 'completed' || order.status === 'cancelled_refunded') {
+        throw new Error('Impossible d’annuler une commande déjà finalisée.');
+      }
+
+      tx.update(orderRef, {
+        status: 'cancelled_refunded',
+        refundedAt: nowIso,
+        refundReason: `${reason} (${adminEmail})`,
+        updatedAt: nowIso
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}

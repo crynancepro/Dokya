@@ -40,6 +40,7 @@ interface OrdersTrackingViewProps {
   onSelectService?: (service: 'cv' | 'letter' | 'devis' | 'facture') => void;
   onDirectExportPDF?: (doc: SavedUserDocument) => void;
   onDirectExportDocx?: (doc: SavedUserDocument) => void;
+  onGoToInvoices?: () => void;
 }
 
 export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
@@ -53,7 +54,8 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
   onOpenRechargeModal,
   onSelectService,
   onDirectExportPDF,
-  onDirectExportDocx
+  onDirectExportDocx,
+  onGoToInvoices
 }) => {
   const [filterType, setFilterType] = useState<'all' | 'direct' | 'recharge' | 'subscription'>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'completed' | 'rejected'>('all');
@@ -208,6 +210,17 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-indigo-400' : 'text-slate-400'}`} />
                 <span>Actualiser</span>
+              </button>
+            )}
+
+            {onGoToInvoices && (
+              <button
+                type="button"
+                onClick={onGoToInvoices}
+                className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold border border-indigo-500 flex items-center gap-2 transition-all cursor-pointer active:scale-95 shadow-md shadow-indigo-600/20"
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>Mes Factures</span>
               </button>
             )}
 

@@ -10,10 +10,13 @@ import {
   InterviewPrepData,
   UserSubscription,
   isUserVipActive,
+  isUserVip,
+  getDocumentDownloadPermission,
   Customer,
   StoreOrder,
   SellerStoreProfile,
-  BusinessDocItem
+  BusinessDocItem,
+  DokyaSpace
 } from './types';
 import { fetchStoreOrderById, fetchSellerStore } from './lib/storeService';
 import { SAMPLE_CV_DATA } from './data/sampleData';
@@ -23,9 +26,11 @@ import { TemplatesView } from './components/TemplatesView';
 import { StepForm } from './components/StepForm';
 import { LetterEditorForm } from './components/LetterEditorForm';
 import { CandidateDashboard } from './components/CandidateDashboard';
+import { DokyaHubView } from './components/DokyaHubView';
 import { DokyaTelemarketerPortal } from './components/DokyaTelemarketerPortal';
 import { PaymentModal } from './components/PaymentModal';
 import { PaywallModal } from './components/PaywallModal';
+import { WatermarkPaywallModal } from './components/WatermarkPaywallModal';
 import { RechargeWalletModal } from './components/RechargeWalletModal';
 import { DevisFactureForm } from './components/DevisFactureForm';
 import { DocumentDedicatedPreview } from './components/DocumentDedicatedPreview';
@@ -38,7 +43,7 @@ import { AuthModal } from './components/AuthModal';
 import { VictoryModal } from './components/VictoryModal';
 import { downloadElementAsPDF } from './lib/pdfUtils';
 import { exportCVToDocx, exportLetterToDocx, exportBusinessDocToDocx } from './lib/exportUtils';
-import { auth, db, saveUserDocument, saveTransactionRecord, subscribeToUserProfile, fetchUserData, refetchProfile, initializeUserAccountDoc, saveBusinessInvoice, getLocalProfileKey, getLocalTransactionsKey, getLocalDocumentsKey, createNotification } from './lib/firebase';
+import { auth, db, saveUserDocument, saveTransactionRecord, subscribeToUserProfile, fetchUserData, refetchProfile, initializeUserAccountDoc, saveBusinessInvoice, getLocalProfileKey, getLocalTransactionsKey, getLocalDocumentsKey, createNotification, decrementUserCredit } from './lib/firebase';
 import { doc, getDoc, setDoc, increment, arrayUnion } from 'firebase/firestore';
 import { initAffiliateTracking } from './lib/referralTracking';
 import { onAuthStateChanged, User as FirebaseUser, signOut } from 'firebase/auth';
@@ -113,6 +118,7 @@ export const createEmptyBusinessDocData = (type: 'devis' | 'facture' = 'devis'):
 });
 
 export type MainAppView = 
+  | 'hub'
   | 'landing'
   | 'auth'
   | 'dashboard'
@@ -256,6 +262,8 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
   const [authModalInitialMode, setAuthModalInitialMode] = useState<'login' | 'signup'>('login');
   const [isVictoryModalOpen, setIsVictoryModalOpen] = useState<boolean>(false);
   const [victoryDocTitle, setVictoryDocTitle] = useState<string>('');
+  const [isWatermarkModalOpen, setIsWatermarkModalOpen] = useState<boolean>(false);
+  const [watermarkDocTitle, setWatermarkDocTitle] = useState<string>('Document Dokya');
 
   // -------------------------------------------------------------
   // Initial View Determination & URL Sync
@@ -272,15 +280,32 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
         return 'facture';
       }
 
+      if (pathname.includes('/app/career') || hash === '#career') {
+        return 'dashboard';
+      }
+      if (pathname.includes('/app/vendor') || hash === '#vendor') {
+        return 'dashboard';
+      }
+      if (pathname.includes('/app/teleseller') || hash === '#teleseller') {
+        return 'dashboard';
+      }
+
+      if (hash === '#hub' || pathname === '/hub') {
+        return user ? 'hub' : 'landing';
+      }
+
       if (hash === '#televendeur' || hash === '#telemarketer' || pathname === '/televendeur' || pathname === '/telemarketer' || searchParams.get('mode') === 'televendeur') {
         return 'telemarketer';
       }
 
       if (hash === '#landing' || pathname === '/') {
-        return user ? 'dashboard' : 'landing';
+        return user ? 'hub' : 'landing';
+      }
+      if (pathname === '/app' || pathname === '/app/' || hash === '#app') {
+        return user ? 'hub' : 'landing';
       }
       if (hash === '#auth' || pathname === '/auth') {
-        return user ? 'dashboard' : 'landing';
+        return user ? 'hub' : 'landing';
       }
       if (hash === '#dashboard' || pathname === '/dashboard') {
         return user ? 'dashboard' : 'landing';
@@ -304,8 +329,38 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
         return user ? 'dashboard' : 'landing';
       }
     }
-    return auth.currentUser ? 'dashboard' : 'landing';
+    return auth.currentUser ? 'hub' : 'landing';
   });
+
+  // Active space state for the 3 universes (career, vendor, teleseller)
+  const [selectedSpace, setSelectedSpace] = useState<DokyaSpace>(() => {
+    if (typeof window !== 'undefined') {
+      const pathname = window.location.pathname.toLowerCase();
+      const hash = window.location.hash.toLowerCase();
+      if (pathname.includes('/teleseller') || hash.includes('teleseller') || hash.includes('televendeur')) return 'teleseller';
+      if (pathname.includes('/vendor') || hash.includes('vendor') || pathname.includes('/store') || pathname.includes('/boutique')) return 'vendor';
+      if (pathname.includes('/career') || hash.includes('career')) return 'career';
+      const saved = localStorage.getItem('dokya_active_space') as DokyaSpace;
+      if (saved && ['career', 'vendor', 'teleseller'].includes(saved)) return saved;
+    }
+    return 'career';
+  });
+
+  const handleSelectSpaceFromHub = (space: DokyaSpace) => {
+    setSelectedSpace(space);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('dokya_active_space', space);
+      window.history.pushState(null, '', `/app/${space}`);
+    }
+    setActiveTab('dashboard');
+  };
+
+  const handleReturnToHub = () => {
+    setActiveTab('hub');
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', '/hub');
+    }
+  };
 
   // Support direct access to /documents and /documents/:docId
   useEffect(() => {
@@ -546,9 +601,12 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
           }
         });
 
-        // If user just logged in and was on landing or auth, navigate to dashboard
+        // If user just logged in and was on landing or auth, navigate to hub
         if (activeTab === 'landing' || activeTab === 'auth') {
-          setActiveTab('dashboard');
+          setActiveTab('hub');
+          if (typeof window !== 'undefined') {
+            window.history.pushState(null, '', '/hub');
+          }
         }
       } else {
         if (unsubProfile) {
@@ -577,7 +635,7 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
   const navigateToView = (view: MainAppView, serviceContext?: 'cv' | 'letter' | 'devis' | 'facture' | 'pack_business') => {
     // Auth Guard for protected views
     const protectedViews: MainAppView[] = [
-      'dashboard', 'telemarketer', 'templates', 'cv', 'cv_preview', 'letter', 'letter_preview',
+      'hub', 'dashboard', 'telemarketer', 'templates', 'cv', 'cv_preview', 'letter', 'letter_preview',
       'devis', 'devis_preview', 'facture', 'facture_preview', 'pack_business',
       'pack_business_preview'
     ];
@@ -603,6 +661,7 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
     // Sync hash in browser without full reload
     if (typeof window !== 'undefined') {
       if (view === 'landing') window.location.hash = 'landing';
+      else if (view === 'hub') window.location.hash = 'hub';
       else if (view === 'dashboard') window.location.hash = 'dashboard';
       else if (view === 'templates') window.location.hash = `templates${serviceContext ? `?service=${serviceContext}` : ''}`;
       else if (view === 'cv' || view === 'letter' || view === 'devis' || view === 'facture' || view === 'pack_business') window.location.hash = 'editor';
@@ -1362,30 +1421,98 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
     return { allowed: true, watermark: true };
   };
 
-  // PDF Downloads (avec filigrane automatique pour les gratuits, sans filigrane si abonné ou débloqué)
-  const downloadCVPDF = async () => {
-    const quotaCheck = await checkAndConsumeQuota('cv_letter');
-    if (!quotaCheck.allowed) {
-      setPaywallRestrictionReason('quota_exceeded');
-      setPaymentDocTitle('Téléchargement CV Pro (Quota mensuel gratuit de 1 CV atteint)');
-      setPaymentDocType('cv');
-      setIsPaymentModalOpen(true);
-      return;
+  // Handlers pour déblocage filigrane / formule VIP depuis la modale WatermarkPaywallModal
+  const handlePayPerUseUnlock = async () => {
+    setIsWatermarkModalOpen(false);
+
+    // Si l'utilisateur dispose d'un solde portefeuille >= 300 XOF, débit direct instantané
+    if (userBalance >= 300 && currentUser?.uid && currentUser.uid !== 'guest') {
+      try {
+        const res = await fetch('/api/payment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'wallet_pay',
+            userId: currentUser.uid,
+            itemType: 'pay_per_use',
+            price: 300,
+            amount: 300,
+            userEmail: currentUser.email || 'candidat@dokya.site',
+            userName: currentUser.displayName || 'Client Dokya'
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+          const newBal = data.newBalance ?? Math.max(0, userBalance - 300);
+          setUserBalance(newBal);
+          setUserProfile(prev => ({
+            ...prev,
+            plan: prev?.plan === 'vip' ? 'vip' : 'pay_per_use',
+            credits: (prev?.credits || 0) + 1
+          }));
+          setSuccessMessage("1 Crédit Document HD sans filigrane ajouté (+1 crédit) !");
+          setTimeout(() => setSuccessMessage(null), 4000);
+          return;
+        }
+      } catch (e) {
+        console.warn('Erreur débit solde pay_per_use:', e);
+      }
     }
 
+    // Sinon ouverture de la modale de paiement avec prix à 300 XOF
+    setPaymentDocTitle(watermarkDocTitle || 'Suppression Filigrane (1 Document HD)');
+    setPaymentPrice(300);
+    setPaywallRestrictionReason('watermark');
+    setIsPaymentModalOpen(true);
+  };
+
+  const handleVipUnlock = () => {
+    setIsWatermarkModalOpen(false);
+    setPaymentDocTitle('Pass VIP Illimité Dokya (Exports HD, Factures, Stocks & Outils)');
+    setPaymentPrice(4300);
+    setPaywallRestrictionReason('compare');
+    setIsPaymentModalOpen(true);
+  };
+
+  // PDF Downloads (avec logique stricte 3-tiers : VIP sans filigrane, Pay-per-use décrémente 1 crédit, Free avec filigrane + pop-up 300/4300 XOF)
+  const downloadCVPDF = async () => {
     setIsGeneratingPDF(true);
     setErrorMessage(null);
     try {
+      const perm = getDocumentDownloadPermission(userProfile);
       const fullName = `${formData?.personalInfo?.firstName || ''}_${formData?.personalInfo?.lastName || ''}`.trim() || 'Candidat';
       const fileName = `CV_${fullName.replace(/[\s\/\\]+/g, '_')}.pdf`;
-      const success = await downloadElementAsPDF('cv-preview', fileName, {
-        watermark: quotaCheck.watermark,
-        watermarkText: 'Créé avec Dokya.site'
-      });
-      if (success) {
-        handlePostDownloadArchival('PDF');
-        if (quotaCheck.watermark) {
-          setSuccessMessage("CV exporté avec succès (1/1 génération gratuite du mois avec filigrane Dokya.site) !");
+      const docTitle = `CV Professionnel - ${fullName}`;
+
+      if (perm.canExportClean) {
+        const success = await downloadElementAsPDF('cv-preview', fileName, {
+          watermark: false
+        });
+        if (success) {
+          handlePostDownloadArchival('PDF');
+          if (perm.shouldDecrementCredit && currentUser?.uid && currentUser.uid !== 'guest') {
+            await decrementUserCredit(currentUser.uid);
+            setUserProfile(prev => ({
+              ...prev,
+              credits: Math.max(0, (prev.credits || 1) - 1),
+              plan: Math.max(0, (prev.credits || 1) - 1) === 0 ? 'free' : prev.plan
+            }));
+            setSuccessMessage("CV HD exporté sans filigrane (1 crédit utilisé) !");
+          } else {
+            setSuccessMessage("CV HD exporté sans filigrane (Membre VIP Dokya) !");
+          }
+          setTimeout(() => setSuccessMessage(null), 4000);
+        }
+      } else {
+        const success = await downloadElementAsPDF('cv-preview', fileName, {
+          watermark: true,
+          watermarkText: 'Généré sur Dokya.site'
+        });
+        if (success) {
+          handlePostDownloadArchival('PDF');
+          setWatermarkDocTitle(docTitle);
+          setIsWatermarkModalOpen(true);
+          setSuccessMessage("CV exporté avec filigrane discret Dokya.site.");
           setTimeout(() => setSuccessMessage(null), 4000);
         }
       }
@@ -1398,28 +1525,43 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
   };
 
   const downloadLetterPDF = async () => {
-    const quotaCheck = await checkAndConsumeQuota('cv_letter');
-    if (!quotaCheck.allowed) {
-      setPaywallRestrictionReason('quota_exceeded');
-      setPaymentDocTitle('Téléchargement Lettre de Motivation (Quota mensuel gratuit de 1 lettre atteint)');
-      setPaymentDocType('letter');
-      setIsPaymentModalOpen(true);
-      return;
-    }
-
     setIsGeneratingPDF(true);
     setErrorMessage(null);
     try {
+      const perm = getDocumentDownloadPermission(userProfile);
       const fullName = `${formData?.personalInfo?.firstName || ''}_${formData?.personalInfo?.lastName || ''}`.trim() || 'Candidat';
       const fileName = `Lettre_Motivation_${fullName.replace(/[\s\/\\]+/g, '_')}.pdf`;
-      const success = await downloadElementAsPDF('letter-preview', fileName, {
-        watermark: quotaCheck.watermark,
-        watermarkText: 'Créé avec Dokya.site'
-      });
-      if (success) {
-        handlePostDownloadArchival('PDF');
-        if (quotaCheck.watermark) {
-          setSuccessMessage("Lettre exportée avec succès (1/1 génération gratuite du mois avec filigrane Dokya.site) !");
+      const docTitle = `Lettre de Motivation - ${fullName}`;
+
+      if (perm.canExportClean) {
+        const success = await downloadElementAsPDF('letter-preview', fileName, {
+          watermark: false
+        });
+        if (success) {
+          handlePostDownloadArchival('PDF');
+          if (perm.shouldDecrementCredit && currentUser?.uid && currentUser.uid !== 'guest') {
+            await decrementUserCredit(currentUser.uid);
+            setUserProfile(prev => ({
+              ...prev,
+              credits: Math.max(0, (prev.credits || 1) - 1),
+              plan: Math.max(0, (prev.credits || 1) - 1) === 0 ? 'free' : prev.plan
+            }));
+            setSuccessMessage("Lettre HD exportée sans filigrane (1 crédit utilisé) !");
+          } else {
+            setSuccessMessage("Lettre HD exportée sans filigrane (Membre VIP Dokya) !");
+          }
+          setTimeout(() => setSuccessMessage(null), 4000);
+        }
+      } else {
+        const success = await downloadElementAsPDF('letter-preview', fileName, {
+          watermark: true,
+          watermarkText: 'Généré sur Dokya.site'
+        });
+        if (success) {
+          handlePostDownloadArchival('PDF');
+          setWatermarkDocTitle(docTitle);
+          setIsWatermarkModalOpen(true);
+          setSuccessMessage("Lettre exportée avec filigrane discret Dokya.site.");
           setTimeout(() => setSuccessMessage(null), 4000);
         }
       }
@@ -1432,26 +1574,42 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
   };
 
   const downloadBusinessDocPDF = async () => {
-    const quotaCheck = await checkAndConsumeQuota('invoice');
-    if (!quotaCheck.allowed) {
-      setPaywallRestrictionReason('quota_exceeded');
-      setPaymentDocTitle(businessDocData.type === 'devis' ? 'Devis Pro OHADA (Quota mensuel gratuit atteint)' : 'Facture Client OHADA (Quota mensuel gratuit atteint)');
-      setPaymentDocType(businessDocData.type === 'devis' ? 'devis' : 'facture');
-      setIsPaymentModalOpen(true);
-      return;
-    }
-
     setIsGeneratingPDF(true);
     try {
-      const fileName = `${businessDocData.type === 'devis' ? 'Devis' : 'Facture'}_${businessDocData.docNumber || 'Pro'}.pdf`;
-      const success = await downloadElementAsPDF('business-doc-preview', fileName, {
-        watermark: quotaCheck.watermark,
-        watermarkText: 'Créé avec Dokya.site'
-      });
-      if (success) {
-        handlePostDownloadArchival('PDF');
-        if (quotaCheck.watermark) {
-          setSuccessMessage("Document commercial exporté avec succès (1/1 création gratuite du mois avec filigrane Dokya.site) !");
+      const perm = getDocumentDownloadPermission(userProfile);
+      const isDevis = businessDocData.type === 'devis';
+      const fileName = `${isDevis ? 'Devis' : 'Facture'}_${businessDocData.docNumber || 'Pro'}.pdf`;
+      const docTitle = `${isDevis ? 'Devis Professionnel' : 'Facture Client'} N°${businessDocData.docNumber || 'Pro'}`;
+
+      if (perm.canExportClean) {
+        const success = await downloadElementAsPDF('business-doc-preview', fileName, {
+          watermark: false
+        });
+        if (success) {
+          handlePostDownloadArchival('PDF');
+          if (perm.shouldDecrementCredit && currentUser?.uid && currentUser.uid !== 'guest') {
+            await decrementUserCredit(currentUser.uid);
+            setUserProfile(prev => ({
+              ...prev,
+              credits: Math.max(0, (prev.credits || 1) - 1),
+              plan: Math.max(0, (prev.credits || 1) - 1) === 0 ? 'free' : prev.plan
+            }));
+            setSuccessMessage("Document commercial HD exporté sans filigrane (1 crédit utilisé) !");
+          } else {
+            setSuccessMessage("Document commercial HD exporté sans filigrane (Membre VIP Dokya) !");
+          }
+          setTimeout(() => setSuccessMessage(null), 4000);
+        }
+      } else {
+        const success = await downloadElementAsPDF('business-doc-preview', fileName, {
+          watermark: true,
+          watermarkText: 'Généré sur Dokya.site'
+        });
+        if (success) {
+          handlePostDownloadArchival('PDF');
+          setWatermarkDocTitle(docTitle);
+          setIsWatermarkModalOpen(true);
+          setSuccessMessage("Document commercial exporté avec filigrane discret Dokya.site.");
           setTimeout(() => setSuccessMessage(null), 4000);
         }
       }
@@ -1463,39 +1621,51 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
     }
   };
 
-  // Export as Word (.docx) - Paywall à l'export si le quota gratuit est dépassé ou sans abonnement
+  // Export as Word (.docx)
   const handleExportDOCX = async () => {
     const isDocxDocLetter = activeTab.startsWith('letter');
     const isDocxDocBusiness = activeTab.startsWith('devis') || activeTab.startsWith('facture') || activeTab.startsWith('pack_business');
-    const category = isDocxDocBusiness ? 'invoice' : 'cv_letter';
-
-    const quotaCheck = await checkAndConsumeQuota(category);
-    if (!quotaCheck.allowed) {
-      setPaywallRestrictionReason('docx_export');
-      setPaymentDocTitle(
-        isDocxDocLetter ? 'Lettre de Motivation (Word .docx)' :
-        activeTab.startsWith('devis') ? 'Devis Professionnel (Word .docx)' :
-        activeTab.startsWith('facture') ? 'Facture Client (Word .docx)' :
-        'CV Professionnel (Word .docx)'
-      );
-      setPaymentDocType(isDocxDocBusiness ? (activeTab.startsWith('devis') ? 'devis' : 'facture') : (isDocxDocLetter ? 'letter' : 'cv'));
-      setIsPaymentModalOpen(true);
-      return;
-    }
+    const perm = getDocumentDownloadPermission(userProfile);
+    const docTitle = isDocxDocLetter ? 'Lettre de Motivation (Word)' :
+      isDocxDocBusiness ? (activeTab.startsWith('devis') ? 'Devis Pro (Word)' : 'Facture Client (Word)') :
+      'CV Professionnel (Word)';
 
     setIsGeneratingDocx(true);
     setErrorMessage(null);
     try {
-      if (isDocxDocLetter) {
-        await exportLetterToDocx(formData, aiData, { watermark: quotaCheck.watermark });
-      } else if (isDocxDocBusiness) {
-        await exportBusinessDocToDocx(businessDocData, { watermark: quotaCheck.watermark });
+      if (perm.canExportClean) {
+        if (isDocxDocLetter) {
+          await exportLetterToDocx(formData, aiData, { watermark: false });
+        } else if (isDocxDocBusiness) {
+          await exportBusinessDocToDocx(businessDocData, { watermark: false });
+        } else {
+          await exportCVToDocx(formData, aiData, { watermark: false });
+        }
+        handlePostDownloadArchival('DOCX');
+        if (perm.shouldDecrementCredit && currentUser?.uid && currentUser.uid !== 'guest') {
+          await decrementUserCredit(currentUser.uid);
+          setUserProfile(prev => ({
+            ...prev,
+            credits: Math.max(0, (prev.credits || 1) - 1),
+            plan: Math.max(0, (prev.credits || 1) - 1) === 0 ? 'free' : prev.plan
+          }));
+          setSuccessMessage("Document Word (.docx) HD exporté sans filigrane (1 crédit utilisé) !");
+        } else {
+          setSuccessMessage("Document Word (.docx) HD exporté sans filigrane (Membre VIP) !");
+        }
+        setTimeout(() => setSuccessMessage(null), 4000);
       } else {
-        await exportCVToDocx(formData, aiData, { watermark: quotaCheck.watermark });
-      }
-      handlePostDownloadArchival('DOCX');
-      if (quotaCheck.watermark) {
-        setSuccessMessage("Document Word (.docx) exporté avec succès (1/1 création gratuite du mois avec filigrane Dokya.site) !");
+        if (isDocxDocLetter) {
+          await exportLetterToDocx(formData, aiData, { watermark: true });
+        } else if (isDocxDocBusiness) {
+          await exportBusinessDocToDocx(businessDocData, { watermark: true });
+        } else {
+          await exportCVToDocx(formData, aiData, { watermark: true });
+        }
+        handlePostDownloadArchival('DOCX');
+        setWatermarkDocTitle(docTitle);
+        setIsWatermarkModalOpen(true);
+        setSuccessMessage("Document Word (.docx) exporté avec filigrane Dokya.site.");
         setTimeout(() => setSuccessMessage(null), 4000);
       }
     } catch (err: any) {
@@ -1508,7 +1678,7 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
 
   const hasActiveData = (formData?.experiences?.length || 0) > 0 || !!formData?.personalInfo?.firstName || !!businessDocData?.issuer?.name;
   const isTelemarketerView = activeTab === 'telemarketer';
-  const isDashboardView = activeTab === 'dashboard' || activeTab === 'tarifs' || activeTab === 'subscription' || (activeTab as string) === 'business' || (activeTab as string) === 'clients' || (activeTab as string) === 'store' || (activeTab as string) === 'boutique' || activeTab === 'help' || activeTab === 'support';
+  const isDashboardView = activeTab === 'dashboard' || activeTab === 'tarifs' || activeTab === 'subscription' || (activeTab as string) === 'invoices' || (activeTab as string) === 'factures' || (activeTab as string) === 'business' || (activeTab as string) === 'clients' || (activeTab as string) === 'store' || (activeTab as string) === 'boutique' || activeTab === 'help' || activeTab === 'support';
   const isLandingView = activeTab === 'landing';
   const isTemplatesView = activeTab === 'templates';
 
@@ -1523,10 +1693,17 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
             setAuthModalInitialMode(mode || 'login');
             setIsAuthModalOpen(true);
           }}
-          onGoToDashboard={() => navigateToView('dashboard')}
+          onGoToDashboard={() => {
+            if (currentUser) {
+              setActiveTab('hub');
+            } else {
+              setAuthModalInitialMode('login');
+              setIsAuthModalOpen(true);
+            }
+          }}
           onGoToTelemarketer={() => {
             if (currentUser) {
-              navigateToView('telemarketer');
+              handleSelectSpaceFromHub('teleseller');
             } else {
               setAuthModalInitialMode('login');
               setIsAuthModalOpen(true);
@@ -1558,12 +1735,72 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
           onClose={() => setIsAuthModalOpen(false)}
           onSuccess={() => {
             setIsAuthModalOpen(false);
-            const savedRole = typeof window !== 'undefined' ? localStorage.getItem('dokya_user_role') : null;
-            if (savedRole === 'telemarketer') {
-              navigateToView('telemarketer');
-            } else {
-              navigateToView('dashboard');
+            setActiveTab('hub');
+            if (typeof window !== 'undefined') {
+              window.history.pushState(null, '', '/hub');
             }
+          }}
+        />
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------
+  // ROUTE 1.5: STANDALONE HUB DOKYA (DISPATCHER CENTRAL HORS DASHBOARD)
+  // Dès la connexion, l'utilisateur arrive sur cet écran avec 3 grands rectangles
+  // -------------------------------------------------------------
+  if (activeTab === 'hub') {
+    return (
+      <div className="min-h-screen bg-[#070a12] text-slate-100 font-sans flex flex-col selection:bg-indigo-500 selection:text-white relative">
+        {/* Global Floating Toast Notifications */}
+        {successMessage && (
+          <div id="global-success-toast" className="fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-xl w-[92%] sm:w-auto p-4 bg-emerald-950/95 border-2 border-emerald-500 rounded-2xl text-emerald-100 text-sm sm:text-base flex items-center justify-between gap-4 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-top-4">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+              <span className="font-semibold">{successMessage}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSuccessMessage(null)}
+              className="text-emerald-400 hover:text-white p-1 rounded-lg transition-colors cursor-pointer"
+              aria-label="Fermer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        <DokyaHubView
+          profile={userProfile}
+          userBalance={userBalance}
+          onSelectSpace={handleSelectSpaceFromHub}
+          onOpenRecharge={() => setIsRechargeModalOpen(true)}
+          onOpenTarifs={() => navigateToView('tarifs')}
+          onOpenProfile={() => {
+            setSelectedSpace('career');
+            setActiveTab('dashboard');
+          }}
+          onSignOut={handleSignOut}
+        />
+
+        {/* Global Wallet Recharge Modal */}
+        <RechargeWalletModal
+          isOpen={isRechargeModalOpen}
+          onClose={() => setIsRechargeModalOpen(false)}
+          userBalance={userBalance}
+          userId={currentUser?.uid}
+          userEmail={currentUser?.email || undefined}
+          userName={currentUser?.displayName || undefined}
+          onSuccess={(amount) => {
+            setUserBalance(prev => prev + amount);
+            setUserProfile(prev => ({
+              ...prev,
+              balance: (prev.balance ?? 0) + amount,
+              walletBalance: ((prev as any).walletBalance ?? 0) + amount
+            }));
+            setSuccessMessage(`Félicitations ! Votre compte a été rechargé de ${amount.toLocaleString('fr-FR')} XOF avec succès.`);
+            setIsRechargeModalOpen(false);
+            setTimeout(() => setSuccessMessage(null), 5000);
           }}
         />
       </div>
@@ -1670,20 +1907,27 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
           initialTab={
             activeTab === 'tarifs' ? 'tarifs' : 
             activeTab === 'subscription' ? 'subscription' : 
+            (activeTab as string) === 'invoices' || (activeTab as string) === 'factures' ? 'invoices' :
             (activeTab as string) === 'entretiens' ? 'entretiens' : 
             (activeTab as string) === 'business' || (activeTab as string) === 'clients' ? 'business' : 
             (activeTab as string) === 'store' || (activeTab as string) === 'boutique' ? 'store' :
             (activeTab as string) === 'settings' || (activeTab as string) === 'parametres' ? 'settings' :
             activeTab === 'help' || activeTab === 'support' ? 'help' : 'dashboard_home'
           }
-          userRole="seller"
-          onSwitchToTelemarketer={() => navigateToView('telemarketer')}
+          activeSpace={selectedSpace}
+          onReturnToHub={handleReturnToHub}
+          userRole={selectedSpace === 'teleseller' ? 'telemarketer' : 'seller'}
+          onSwitchToTelemarketer={() => {
+            setSelectedSpace('teleseller');
+            setActiveTab('dashboard');
+          }}
           onSwitchRole={(role) => {
             if (role === 'telemarketer') {
-              navigateToView('telemarketer');
+              setSelectedSpace('teleseller');
             } else {
-              navigateToView('dashboard');
+              setSelectedSpace('vendor');
             }
+            setActiveTab('dashboard');
           }}
           onApplyProfileToEditor={handleApplyProfileToEditor}
           onLoadDocumentToEditor={handleLoadDocumentToEditor}
@@ -2247,6 +2491,17 @@ export default function App({ onOpenAdmin, onOpenPublicProduct, onOpenPublicStor
         targetJob={formData?.personalInfo?.targetJob || 'votre poste cible'}
         targetCompany={formData?.targetCompany}
         isLoading={isGeneratingInterviewPrep}
+      />
+
+      {/* 2.6. WATERMARK PAYWALL MODAL (300 XOF ACHAT À L'ACTE OU 4 300 XOF VIP ILLIMITÉ) */}
+      <WatermarkPaywallModal
+        isOpen={isWatermarkModalOpen}
+        onClose={() => setIsWatermarkModalOpen(false)}
+        documentTitle={watermarkDocTitle}
+        userBalance={userBalance}
+        userCredits={userProfile?.credits || 0}
+        onSelectPayPerUse={handlePayPerUseUnlock}
+        onSelectVip={handleVipUnlock}
       />
 
       {/* 3. MODERN PAYWALL & PRICING MODAL ("PASS VIP & BUSINESS" + PAIEMENT À L'ACTE) */}

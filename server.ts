@@ -2,16 +2,20 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import os from 'os';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { dbAdmin, FieldValue, executeAtomicPaymentCredit, admin } from './lib/firebaseAdmin.js';
 import { verifyMoneyFusionWithOfficialApi } from './lib/moneyFusionVerify.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const serverFilename = import.meta?.url ? fileURLToPath(import.meta.url) : path.join(process.cwd(), 'server.ts');
+const serverDirname = path.dirname(serverFilename);
 
 const app = express();
-const PORT = 3000;
+const args = process.argv.slice(2);
+const portArgIndex = args.indexOf('--port');
+const cliPort = portArgIndex !== -1 && args[portArgIndex + 1] ? parseInt(args[portArgIndex + 1], 10) : undefined;
+const PORT = cliPort || (process.env.DEFAULT_APP_PORT ? parseInt(process.env.DEFAULT_APP_PORT, 10) : 3000);
 
 function getServerAdminDb() {
   return dbAdmin;
@@ -3755,6 +3759,358 @@ app.all('/api/moneyfusion/verify', async (req, res) => {
   }
 });
 
+// ============================================================================
+// HOME SERVICES PAYMENT GATEWAY (Lavage Auto Mobile & Nettoyage Maison)
+// ============================================================================
+const HOME_SERVICE_FIXED_PRICES: Record<string, { name: string; clientPrice: number; providerShare: number; commissionAmount: number }> = {
+  car_wash: {
+    name: 'Lavage Auto Mobile',
+    clientPrice: 1750,
+    providerShare: 1250,
+    commissionAmount: 500
+  },
+  home_cleaning: {
+    name: 'Nettoyage Maison',
+    clientPrice: 5000,
+    providerShare: 3000,
+    commissionAmount: 2000
+  }
+};
+
+const HOME_SERVICES_HMAC_SECRET = process.env.MONEYFUSION_API_KEY || process.env.SESSION_SECRET || 'dokya-home-services-escrow-hmac-key';
+
+function signHomeServicePaymentToken(payload: { transactionId: string; serviceType: string; amount: number; userId: string }): string {
+  const raw = `${payload.transactionId}|${payload.serviceType}|${payload.amount}|${payload.userId}`;
+  return crypto.createHmac('sha256', HOME_SERVICES_HMAC_SECRET).update(raw).digest('hex');
+}
+
+app.post('/api/home-services/checkout', async (req, res) => {
+  try {
+    const {
+      serviceType,
+      phoneNumber = '',
+      neighborhood = '',
+      address = '',
+      userId = '',
+      userEmail = '',
+      userName = '',
+      paymentMethodType = 'mobile_money',
+      operator = 'wave',
+      cryptoNetwork = 'USDTTRC20'
+    } = req.body || {};
+
+    const catalogItem = HOME_SERVICE_FIXED_PRICES[String(serviceType || '')];
+    if (!catalogItem) {
+      return res.status(400).json({ success: false, error: 'Service invalide. Choisissez Lavage Auto Mobile ou Nettoyage Maison.' });
+    }
+
+    const cleanPhone = String(phoneNumber || '').trim();
+    const cleanNeighborhood = String(neighborhood || '').trim();
+    const cleanAddress = String(address || '').trim();
+    const cleanUserId = String(userId || '').trim();
+
+    if (!cleanUserId) {
+      return res.status(401).json({ success: false, error: 'Authentification requise pour commander un service.' });
+    }
+    if (cleanNeighborhood.length < 2 || cleanAddress.length < 3) {
+      return res.status(400).json({ success: false, error: 'Veuillez renseigner votre quartier et votre adresse complète.' });
+    }
+    if (paymentMethodType !== 'crypto' && cleanPhone.length < 6) {
+      return res.status(400).json({ success: false, error: 'Veuillez renseigner un numéro de téléphone valide.' });
+    }
+
+    const fixedAmount = catalogItem.clientPrice;
+    const transactionId = `HS-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const apiKey = process.env.MONEYFUSION_API_KEY;
+    const customMfUrl = process.env.MONEYFUSION_API_URL;
+
+    if (apiKey || customMfUrl) {
+      let targetEndpoint = (customMfUrl || 'https://api.moneyfusion.net/api/v1/payments').trim();
+      if (targetEndpoint === 'https://api.moneyfusion.net' || targetEndpoint === 'https://api.moneyfusion.net/') {
+        targetEndpoint = 'https://api.moneyfusion.net/api/v1/payments';
+      }
+      const appBaseUrl = (process.env.NEXT_PUBLIC_APP_URL || process.env.VITE_APP_URL || 'http://localhost:3000').replace(/\/$/, '');
+      const returnUrl = `${appBaseUrl}/app/client?hs_payment=return&tx=${transactionId}&serviceType=${serviceType}`;
+      const webhookUrl = `${appBaseUrl}/api/webhooks/moneyfusion`;
+
+      const paymentPayload = {
+        amount: fixedAmount,
+        totalPrice: fixedAmount,
+        fee_take_over: true,
+        moyen_paiement: paymentMethodType === 'crypto' ? 'crypto' : 'mobile_money',
+        payment_method: paymentMethodType === 'crypto' ? 'crypto' : operator,
+        crypto_currency: paymentMethodType === 'crypto' ? cryptoNetwork : undefined,
+        article: [{ [catalogItem.name]: fixedAmount }],
+        personal_Info: [{
+          userId: cleanUserId,
+          userEmail,
+          serviceType,
+          transactionId,
+          amount: fixedAmount
+        }],
+        numeroSend: cleanPhone || '00000000',
+        nomclient: userName || 'Client Dokya',
+        return_url: returnUrl,
+        webhook_url: webhookUrl
+      };
+
+      try {
+        const mfRes = await fetch(targetEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            ...(apiKey ? { 'Authorization': `Bearer ${apiKey}`, 'X-API-KEY': apiKey } : {})
+          },
+          body: JSON.stringify(paymentPayload)
+        });
+        const mfData: any = await mfRes.json().catch(() => ({}));
+        const checkoutUrl = mfData.url || (mfData.token ? `https://pay.moneyfusion.net/checkout/${mfData.token}` : null);
+        if (mfRes.ok && checkoutUrl) {
+          return res.json({
+            success: true,
+            mode: 'moneyfusion',
+            checkoutUrl,
+            token: mfData.token || transactionId,
+            transactionId,
+            amount: fixedAmount,
+            serviceType
+          });
+        }
+      } catch (mfErr: any) {
+        console.warn('[Home Services MoneyFusion Checkout Warn]:', mfErr?.message);
+      }
+    }
+
+    // Preview / Sandbox checkout session when Money Fusion merchant key is not configured
+    const serverToken = signHomeServicePaymentToken({
+      transactionId,
+      serviceType: String(serviceType),
+      amount: fixedAmount,
+      userId: cleanUserId
+    });
+
+    return res.json({
+      success: true,
+      mode: 'sandbox',
+      transactionId,
+      serverToken,
+      amount: fixedAmount,
+      serviceType,
+      serviceName: catalogItem.name,
+      paymentMethodLabel: paymentMethodType === 'crypto' ? `Crypto (${cryptoNetwork})` : `Mobile Money (${operator})`
+    });
+  } catch (err: any) {
+    console.error('[Home Services Checkout Error]:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Erreur lors de l’initialisation du paiement.' });
+  }
+});
+
+app.post('/api/home-services/verify-payment', async (req, res) => {
+  try {
+    const { mode, transactionId, token, serverToken, serviceType, userId } = req.body || {};
+    const catalogItem = HOME_SERVICE_FIXED_PRICES[String(serviceType || '')];
+    if (!catalogItem || !transactionId || !userId) {
+      return res.status(400).json({ paid: false, error: 'Paramètres de vérification invalides.' });
+    }
+
+    if (mode === 'moneyfusion') {
+      const mfCheck = await verifyMoneyFusionWithOfficialApi(String(token || transactionId));
+      if (!mfCheck.isPaid) {
+        return res.status(402).json({
+          paid: false,
+          status: mfCheck.status,
+          error: 'Paiement non confirmé par Money Fusion.'
+        });
+      }
+      return res.json({
+        paid: true,
+        paymentRef: String(mfCheck.transactionNumber || mfCheck.token || transactionId),
+        amount: catalogItem.clientPrice,
+        serviceType,
+        verifiedAt: new Date().toISOString()
+      });
+    }
+
+    // Sandbox HMAC verification (only allowed when Money Fusion key is not active)
+    if (process.env.MONEYFUSION_API_KEY) {
+      return res.status(403).json({ paid: false, error: 'Mode sandbox désactivé lorsque Money Fusion est configuré.' });
+    }
+
+    const expectedSig = signHomeServicePaymentToken({
+      transactionId: String(transactionId),
+      serviceType: String(serviceType),
+      amount: catalogItem.clientPrice,
+      userId: String(userId)
+    });
+
+    if (!serverToken || String(serverToken) !== expectedSig) {
+      return res.status(403).json({ paid: false, error: 'Signature de paiement invalide.' });
+    }
+
+    return res.json({
+      paid: true,
+      paymentRef: String(transactionId),
+      amount: catalogItem.clientPrice,
+      serviceType,
+      verifiedAt: new Date().toISOString()
+    });
+  } catch (err: any) {
+    console.error('[Home Services Verify Payment Error]:', err);
+    return res.status(500).json({ paid: false, error: err?.message || 'Erreur de vérification.' });
+  }
+});
+
+// ============================================================================
+// GOOGLE MAPS CONFIG, SERVER-SIDE GEOCODING PROXY & 10S PROOF VIDEO STORAGE
+// ============================================================================
+const DOKYA_VIDEOS_DIR = path.join(os.tmpdir(), 'dokya-proof-videos');
+fs.mkdirSync(DOKYA_VIDEOS_DIR, { recursive: true });
+
+app.get('/api/home-services/maps-config', (_req, res) => {
+  const apiKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '').trim();
+  return res.json({ apiKey });
+});
+
+app.post('/api/home-services/geocode', async (req, res) => {
+  try {
+    const { address = '', neighborhood = '' } = req.body || {};
+    const queryText = [String(address || '').trim(), String(neighborhood || '').trim(), 'Sénégal']
+      .filter(Boolean)
+      .join(', ');
+    if (!queryText) {
+      return res.status(400).json({ success: false, error: 'Adresse manquante.' });
+    }
+
+    const apiKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '').trim();
+    if (apiKey) {
+      const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(queryText)}&language=fr&key=${encodeURIComponent(apiKey)}`;
+      const geoRes = await fetch(url);
+      if (geoRes.status === 429) {
+        return res.status(429).json({
+          success: false,
+          error: { status: 'RESOURCE_EXHAUSTED', message: 'Geocoding quota reached' }
+        });
+      }
+      const geoData: any = await geoRes.json().catch(() => ({}));
+      if (geoData?.status === 'OVER_QUERY_LIMIT') {
+        return res.status(429).json({
+          success: false,
+          error: { status: 'RESOURCE_EXHAUSTED', message: geoData?.error_message || 'OVER_QUERY_LIMIT' }
+        });
+      }
+      const loc = geoData?.results?.[0]?.geometry?.location;
+      if (loc && typeof loc.lat === 'number' && typeof loc.lng === 'number') {
+        return res.json({
+          success: true,
+          lat: loc.lat,
+          lng: loc.lng,
+          formattedAddress: geoData.results[0].formatted_address || queryText
+        });
+      }
+    }
+
+    // Fallback deterministic neighborhood coordinates around Dakar when Geocoding API yields zero results or key is unconfigured
+    const lower = queryText.toLowerCase();
+    const presets: Array<[string, number, number]> = [
+      ['almadies', 14.7453, -17.5144],
+      ['plateau', 14.6697, -17.4381],
+      ['mermoz', 14.7068, -17.4754],
+      ['ngor', 14.7501, -17.5162],
+      ['yoff', 14.7567, -17.4773],
+      ['sacre coeur', 14.7165, -17.4662],
+      ['sacré-cœur', 14.7165, -17.4662],
+      ['ouakam', 14.7248, -17.4893],
+      ['fann', 14.6919, -17.4685],
+      ['point e', 14.6968, -17.4562],
+      ['parcelles', 14.7647, -17.4417],
+      ['pikine', 14.7549, -17.3907],
+      ['guediawaye', 14.7761, -17.4005],
+      ['rufisque', 14.7167, -17.2667],
+      ['thies', 14.791, -16.9359]
+    ];
+    for (const [key, lat, lng] of presets) {
+      if (lower.includes(key)) {
+        return res.json({ success: true, lat, lng, formattedAddress: queryText, fallback: true });
+      }
+    }
+    return res.json({ success: true, lat: 14.7167, lng: -17.4677, formattedAddress: queryText, fallback: true });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Erreur de géocodage.' });
+  }
+});
+
+app.post('/api/home-services/upload-video', async (req, res) => {
+  try {
+    const { orderId = '', step = 'arrival', mimeType = 'video/webm', dataBase64 = '' } = req.body || {};
+    const safeOrderId = String(orderId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const safeStep = step === 'completion' ? 'completion' : 'arrival';
+    if (!safeOrderId || typeof dataBase64 !== 'string' || dataBase64.length < 100) {
+      return res.status(400).json({ success: false, error: 'Données vidéo invalides ou incomplètes.' });
+    }
+
+    const base64Clean = dataBase64.includes(',') ? dataBase64.split(',')[1] : dataBase64;
+    const buffer = Buffer.from(base64Clean, 'base64');
+    if (buffer.byteLength === 0 || buffer.byteLength > 9 * 1024 * 1024) {
+      return res.status(400).json({ success: false, error: 'La vidéo dépasse la taille maximale autorisée (9 Mo).' });
+    }
+
+    const ext = String(mimeType).includes('mp4') ? 'mp4' : 'webm';
+    const filename = `${safeOrderId}-${safeStep}-${Date.now()}.${ext}`;
+    const filePath = path.join(DOKYA_VIDEOS_DIR, filename);
+    await fs.promises.writeFile(filePath, buffer);
+
+    return res.json({
+      success: true,
+      url: `/api/home-services/videos/${filename}`,
+      sizeBytes: buffer.byteLength
+    });
+  } catch (err: any) {
+    console.error('[Upload Video Error]:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Erreur lors de la sauvegarde vidéo.' });
+  }
+});
+
+app.get('/api/home-services/videos/:filename', async (req, res) => {
+  try {
+    const rawName = String(req.params.filename || '');
+    const safeName = path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, '');
+    if (!safeName || safeName !== rawName) {
+      return res.status(400).send('Nom de fichier invalide.');
+    }
+    const filePath = path.join(DOKYA_VIDEOS_DIR, safeName);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).send('Vidéo introuvable.');
+    }
+    const stat = await fs.promises.stat(filePath);
+    const contentType = safeName.endsWith('.mp4') ? 'video/mp4' : 'video/webm';
+    const range = req.headers.range;
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+      const chunkSize = end - start + 1;
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': chunkSize,
+        'Content-Type': contentType
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, {
+        'Content-Length': stat.size,
+        'Content-Type': contentType,
+        'Accept-Ranges': 'bytes'
+      });
+      fs.createReadStream(filePath).pipe(res);
+    }
+  } catch (err: any) {
+    return res.status(500).send('Erreur de lecture vidéo.');
+  }
+});
+
+
 /**
  * 3. Paiement Manuel (Méthode 2 : Soumission par le client et validation admin)
  * POST /api/payments/manual
@@ -5580,6 +5936,461 @@ app.get('/api/transactions/:id/status', (req, res) => {
   }
 });
 
+// =========================================================================
+// SYSTÈME DE PAIEMENT TÉLÉVENDEUR PAR SOLDE DÉBITABLE (TYPE YANGO) + OPTION VIP
+// =========================================================================
+const MINIMUM_TELESELLER_BALANCE = 1000; // 1 000 FCFA Seuil Minimum Requis
+
+/**
+ * Middleware de sécurité et contrôle Paywall côté serveur :
+ * Vérifie que : user.walletBalance >= MINIMUM_REQUIRED_BALANCE (1 000 FCFA)
+ */
+async function checkTelemarketerOrderPaywall(req: express.Request, res: express.Response, next: express.NextFunction) {
+  try {
+    const telemarketerId = String(req.body.telemarketerId || '').trim();
+    if (!telemarketerId || telemarketerId === 'guest') {
+      return res.status(400).json({
+        success: false,
+        error: 'Identifiant du télévendeur requis pour valider la commande.'
+      });
+    }
+
+    let userBalance = 0;
+    let userData: any = null;
+
+    if (dbAdmin) {
+      try {
+        const userDoc = await dbAdmin.collection('users').doc(telemarketerId).get();
+        if (userDoc.exists) {
+          userData = userDoc.data();
+          userBalance = Number(userData.walletBalance ?? userData.balance ?? 0);
+        } else {
+          const candDoc = await dbAdmin.collection('candidates').doc(telemarketerId).get();
+          if (candDoc.exists) {
+            userData = candDoc.data();
+            userBalance = Number(userData.walletBalance ?? userData.balance ?? 0);
+          }
+        }
+      } catch (fErr) {
+        console.warn('[Telemarketer Paywall Middleware] Erreur lecture Firestore:', fErr);
+      }
+    }
+
+    if (!userData) {
+      const memUser = adminStore.users.find(u => u.uid === telemarketerId);
+      if (memUser) {
+        userData = memUser;
+        userBalance = Number(memUser.walletBalance ?? memUser.balance ?? 0);
+      }
+    }
+
+    if (userData) {
+      (req as any)._telemarketerUserData = userData;
+      (req as any)._telemarketerBalance = userBalance;
+    } else {
+      (req as any)._telemarketerBalance = Number(req.body.currentBalance || 0);
+    }
+
+    const currentBal = Number((req as any)._telemarketerBalance ?? 0);
+
+    // CONTRÔLE PAYWALL OBLIGATOIRE : Solde minimum 1 000 FCFA (Modèle Yango)
+    if (currentBal < MINIMUM_TELESELLER_BALANCE) {
+      return res.status(403).json({
+        success: false,
+        code: 'INSUFFICIENT_WALLET_BALANCE',
+        requiredBalance: MINIMUM_TELESELLER_BALANCE,
+        currentBalance: currentBal,
+        missingAmount: MINIMUM_TELESELLER_BALANCE - currentBal,
+        error: `Solde insuffisant pour enregistrer des commandes. Votre solde actuel est de ${currentBal.toLocaleString('fr-FR')} FCFA. Le seuil minimum requis pour opérer (Modèle Yango) est de ${MINIMUM_TELESELLER_BALANCE.toLocaleString('fr-FR')} FCFA. Veuillez recharger votre portefeuille Dokya.`
+      });
+    }
+
+    next();
+  } catch (err: any) {
+    console.error('[Telemarketer Paywall Error]:', err);
+    return res.status(500).json({
+      success: false,
+      error: err.message || 'Erreur lors de la vérification du solde télévendeur.'
+    });
+  }
+}
+
+/**
+ * Endpoint de création de commande Télévendeur avec prélèvement automatique Yango (Standard 20% vs VIP 0%)
+ */
+async function handleCreateTelemarketerOrder(req: express.Request, res: express.Response) {
+  try {
+    const { 
+      product, 
+      telemarketerId, 
+      telemarketerName, 
+      telemarketerPhone, 
+      telemarketerEmail, 
+      telemarketerMode, 
+      buyerName, 
+      buyerPhone, 
+      buyerAddress, 
+      buyerNotes, 
+      quantity = 1,
+      proofUrl,
+      proofNote
+    } = req.body;
+
+    if (!product || !product.id || !buyerName || !buyerPhone || !buyerAddress) {
+      return res.status(400).json({
+        success: false,
+        error: 'Veuillez remplir toutes les informations obligatoires (Produit, Nom client, Téléphone, Adresse).'
+      });
+    }
+
+    const userData = (req as any)._telemarketerUserData || {};
+    let currentBal = Number((req as any)._telemarketerBalance ?? (userData.walletBalance ?? userData.balance ?? 0));
+
+    // Détermination du Mode d'exploitation : Standard (Yango) vs VIP (Pass)
+    const isVipProfile = userData.telemarketerPlan === 'vip' || 
+                         userData.telemarketerMode === 'vip' || 
+                         telemarketerMode === 'vip';
+    
+    // Vérification de la date d'expiration VIP si présente
+    let isVip = isVipProfile;
+    if (isVip && userData.telemarketerVipExpiresAt) {
+      const expires = new Date(userData.telemarketerVipExpiresAt).getTime();
+      if (!isNaN(expires) && expires < Date.now()) {
+        isVip = false; // Expiré, retombée en Standard
+      }
+    }
+
+    const price = Number(product.price) || 0;
+    const safeQty = Math.max(1, Number(quantity) || 1);
+    const totalAmount = price * safeQty;
+
+    // Calcul de la commission
+    const commissionValue = Number(product.commissionValue) || 20;
+    const unitCommission = product.commissionType === 'percent'
+      ? Math.round((price * commissionValue) / 100)
+      : commissionValue;
+    const commissionGross = Math.round(unitCommission * safeQty);
+
+    // Modèle Standard (Yango) : Frais Dokya de 20% prélevés immédiatement du solde
+    // Modèle VIP : Frais Dokya 0% (100% des commissions pour le télévendeur)
+    const dokyaFee = isVip ? 0 : Math.round(commissionGross * 0.20);
+    const commissionNet = isVip ? commissionGross : (commissionGross - dokyaFee);
+    const commissionRateDokya = isVip ? 0 : 20;
+
+    // Vérification si le solde permet de payer la commission de service Dokya
+    if (!isVip && dokyaFee > 0 && currentBal < dokyaFee) {
+      return res.status(403).json({
+        success: false,
+        code: 'INSUFFICIENT_FEE_BALANCE',
+        requiredFee: dokyaFee,
+        currentBalance: currentBal,
+        error: `Solde insuffisant pour prélever les frais Dokya de ${dokyaFee.toLocaleString('fr-FR')} FCFA. Votre solde actuel est de ${currentBal.toLocaleString('fr-FR')} FCFA. Veuillez recharger votre portefeuille Dokya.`
+      });
+    }
+
+    const newBalance = Math.max(0, currentBal - dokyaFee);
+    const now = new Date().toISOString();
+    const orderId = `CMD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+
+    // 1. Débit atomique du portefeuille du télévendeur si Mode Standard (Frais Dokya 20%)
+    if (!isVip && dokyaFee > 0) {
+      if (dbAdmin) {
+        try {
+          await dbAdmin.collection('users').doc(telemarketerId).set({
+            balance: newBalance,
+            walletBalance: newBalance,
+            updatedAt: now
+          }, { merge: true });
+        } catch (_uErr) {}
+
+        try {
+          await dbAdmin.collection('candidates').doc(telemarketerId).set({
+            balance: newBalance,
+            walletBalance: newBalance,
+            updatedAt: now
+          }, { merge: true });
+        } catch (_cErr) {}
+
+        // Enregistrement de la transaction de débit
+        const txId = `TX-DOKYA-FEE-${Date.now()}`;
+        try {
+          await dbAdmin.collection('transactions').doc(txId).set({
+            id: txId,
+            transactionId: txId,
+            userId: telemarketerId,
+            userEmail: telemarketerEmail || userData.email || '',
+            userName: telemarketerName || userData.displayName || 'Télévendeur Dokya',
+            type: 'TELEMARKETER_COMMISSION_DEBIT',
+            amount: -dokyaFee,
+            expectedAmount: dokyaFee,
+            currency: product.currency || 'FCFA',
+            description: `Prélèvement Dokya 20% (Modèle Yango) sur vente - Commande #${orderId} (${product.title})`,
+            status: 'COMPLETED',
+            aiStatus: 'COMPLETED',
+            paymentMethod: 'wallet',
+            createdAt: now,
+            updatedAt: now
+          });
+        } catch (_txErr) {}
+
+        // Notification envoyée au télévendeur
+        try {
+          await dbAdmin.collection('notifications').add({
+            userId: telemarketerId,
+            title: 'Prélèvement Dokya 20% (Modèle Yango)',
+            message: `-${dokyaFee.toLocaleString('fr-FR')} FCFA prélevés sur votre Dokya Wallet pour la commande #${orderId}. Solde restant : ${newBalance.toLocaleString('fr-FR')} FCFA.`,
+            type: 'wallet',
+            read: false,
+            createdAt: now
+          });
+        } catch (_notifErr) {}
+      }
+
+      // Mise à jour de la mémoire backend
+      const memIdx = adminStore.users.findIndex(u => u.uid === telemarketerId);
+      if (memIdx !== -1) {
+        adminStore.users[memIdx].balance = newBalance;
+        adminStore.users[memIdx].walletBalance = newBalance;
+      }
+    }
+
+    // 2. Enregistrement de la commande dans Firestore
+    const orderDoc = {
+      id: orderId,
+      productId: product.id,
+      productTitle: product.title,
+      sellerId: product.userId || product.sellerId,
+      sellerUsername: product.sellerUsername || 'vendeur',
+      sellerName: product.sellerName || 'Vendeur Dokya',
+      sellerPhone: product.sellerPhone || '',
+      sellerWhatsapp: product.sellerWhatsapp || product.sellerPhone || '',
+      buyerName: buyerName.trim(),
+      buyerPhone: buyerPhone.trim(),
+      buyerAddress: buyerAddress.trim(),
+      buyerNotes: buyerNotes?.trim() || '',
+      quantity: safeQty,
+      totalAmount,
+      currency: product.currency || 'FCFA',
+      status: 'pending',
+      paymentMethod: 'telemarketer_cash_on_delivery',
+      telemarketerId,
+      telemarketerName: telemarketerName || 'Télévendeur Dokya',
+      telemarketerPhone: telemarketerPhone || '',
+      telemarketerEmail: telemarketerEmail || '',
+      commissionGross,
+      commissionNet,
+      commissionRateDokya,
+      dokyaFeeDebited: dokyaFee,
+      telemarketerBalanceAfterDebit: newBalance,
+      telemarketerMode: isVip ? 'vip' : 'standard',
+      proofUrl: proofUrl || '',
+      proofNote: proofNote || '',
+      sourceType: 'telemarketer_offsite',
+      createdAt: now,
+      updatedAt: now
+    };
+
+    if (dbAdmin) {
+      try {
+        await dbAdmin.collection('store_orders').doc(orderId).set(orderDoc);
+      } catch (soErr) {
+        console.warn('[Create Telemarketer Order] Erreur Firestore store_orders:', soErr);
+      }
+
+      // Notification au vendeur propriétaire
+      if (product.userId) {
+        try {
+          await dbAdmin.collection('notifications').add({
+            userId: product.userId,
+            title: `📦 Nouvelle commande apportée par un Télévendeur !`,
+            message: `Le télévendeur ${telemarketerName} vient d'enregistrer une commande pour "${product.title}" : Client ${buyerName} (${buyerPhone}), ${buyerAddress}. Commission à verser : ${commissionGross.toLocaleString('fr-FR')} FCFA.`,
+            type: 'order',
+            read: false,
+            createdAt: now
+          });
+        } catch (_nErr) {}
+      }
+    }
+
+    recordAuditLog(
+      'wallet',
+      'TELEMARKETER_ORDER_CREATED',
+      telemarketerEmail || 'televendeur@dokya.sn',
+      `Commande télévendeur créée #${orderId} - Mode: ${isVip ? 'VIP (0% Dokya)' : 'Standard Yango (-' + dokyaFee + ' FCFA débités)'} - Solde restant: ${newBalance} FCFA`,
+      { orderId, dokyaFee, isVip, newBalance },
+      telemarketerEmail,
+      telemarketerId,
+      'success'
+    );
+
+    return res.json({
+      success: true,
+      order: orderDoc,
+      newBalance,
+      dokyaFeeDebited: dokyaFee,
+      isVip,
+      message: isVip
+        ? 'Commande client enregistrée en Mode VIP ! Frais Dokya : 0 FCFA (100% de la commission conservée).'
+        : `Commande client enregistrée en Mode Standard (Yango). Frais Dokya 20% (-${dokyaFee.toLocaleString('fr-FR')} FCFA) débités avec succès de votre portefeuille.`
+    });
+  } catch (err: any) {
+    console.error('[Handle Create Telemarketer Order Error]:', err);
+    return res.status(500).json({
+      success: false,
+      error: err.message || 'Erreur lors de la validation de la commande télévendeur.'
+    });
+  }
+}
+
+// Routes d'enregistrement de commande avec contrôle Paywall serveur
+app.post('/api/telesales/orders/create', checkTelemarketerOrderPaywall, handleCreateTelemarketerOrder);
+app.post('/api/telemarketer/create-order', checkTelemarketerOrderPaywall, handleCreateTelemarketerOrder);
+
+/**
+ * GET /api/telesales/eligibility/:telemarketerId
+ * Vérification en temps réel de l'éligibilité d'un télévendeur (Seuil minimum 1 000 FCFA & Statut VIP)
+ */
+app.get('/api/telesales/eligibility/:telemarketerId', async (req, res) => {
+  try {
+    const { telemarketerId } = req.params;
+    let balance = 0;
+    let isVip = false;
+    let mode: 'standard' | 'vip' = 'standard';
+    let vipExpiresAt: string | null = null;
+
+    if (dbAdmin) {
+      try {
+        const uSnap = await dbAdmin.collection('users').doc(telemarketerId).get();
+        if (uSnap.exists) {
+          const udata = uSnap.data() || {};
+          balance = Number(udata.walletBalance ?? udata.balance ?? 0);
+          isVip = udata.telemarketerPlan === 'vip' || udata.telemarketerMode === 'vip';
+          vipExpiresAt = udata.telemarketerVipExpiresAt || null;
+        }
+      } catch (_e) {}
+    }
+
+    if (isVip && vipExpiresAt) {
+      const exp = new Date(vipExpiresAt).getTime();
+      if (!isNaN(exp) && exp < Date.now()) {
+        isVip = false;
+      }
+    }
+
+    mode = isVip ? 'vip' : 'standard';
+    const eligible = balance >= MINIMUM_TELESELLER_BALANCE;
+
+    return res.json({
+      success: true,
+      eligible,
+      walletBalance: balance,
+      minimumRequiredBalance: MINIMUM_TELESELLER_BALANCE,
+      missingAmount: eligible ? 0 : (MINIMUM_TELESELLER_BALANCE - balance),
+      mode,
+      isVip,
+      vipExpiresAt
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/telemarketer/vip/subscribe
+ * Souscription au Pass VIP Mensuel depuis le solde Dokya Wallet (0% prélèvement Dokya)
+ */
+app.post('/api/telemarketer/vip/subscribe', async (req, res) => {
+  try {
+    const { telemarketerId, vipPrice = 5000, promoCode } = req.body;
+    if (!telemarketerId) {
+      return res.status(400).json({ success: false, error: 'Identifiant requis.' });
+    }
+
+    let currentBal = 0;
+    let userEmail = '';
+    let userName = 'Télévendeur';
+
+    if (dbAdmin) {
+      const uDoc = await dbAdmin.collection('users').doc(telemarketerId).get();
+      if (uDoc.exists) {
+        const udata = uDoc.data() || {};
+        currentBal = Number(udata.walletBalance ?? udata.balance ?? 0);
+        userEmail = udata.email || '';
+        userName = udata.displayName || `${udata.firstName || ''} ${udata.lastName || ''}`.trim() || 'Télévendeur';
+      }
+    }
+
+    const price = Math.max(0, Number(vipPrice));
+    if (price > 0 && currentBal < price) {
+      return res.status(400).json({
+        success: false,
+        error: `Solde insuffisant pour activer le Pass VIP. Prix : ${price.toLocaleString('fr-FR')} FCFA | Votre solde : ${currentBal.toLocaleString('fr-FR')} FCFA.`
+      });
+    }
+
+    const newBalance = Math.max(0, currentBal - price);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(); // +30 jours
+
+    if (dbAdmin) {
+      await dbAdmin.collection('users').doc(telemarketerId).set({
+        balance: newBalance,
+        walletBalance: newBalance,
+        telemarketerPlan: 'vip',
+        telemarketerMode: 'vip',
+        telemarketerVipExpiresAt: expiresAt,
+        isTelemarketerCertified: true,
+        telemarketerBadge: true,
+        updatedAt: now.toISOString()
+      }, { merge: true });
+
+      try {
+        await dbAdmin.collection('candidates').doc(telemarketerId).set({
+          balance: newBalance,
+          walletBalance: newBalance,
+          telemarketerPlan: 'vip',
+          telemarketerMode: 'vip',
+          telemarketerVipExpiresAt: expiresAt,
+          isTelemarketerCertified: true,
+          telemarketerBadge: true,
+          updatedAt: now.toISOString()
+        }, { merge: true });
+      } catch (_cErr) {}
+
+      // Transaction VIP
+      const txId = `TX-VIP-${Date.now()}`;
+      await dbAdmin.collection('transactions').doc(txId).set({
+        id: txId,
+        transactionId: txId,
+        userId: telemarketerId,
+        userEmail,
+        userName,
+        type: 'VIP_PASS',
+        amount: -price,
+        expectedAmount: price,
+        currency: 'FCFA',
+        description: promoCode 
+          ? `Pass VIP Télévendeur 30 Jours (Code Promo ${promoCode} : ${price} FCFA) - 0% de prélèvement Dokya` 
+          : `Pass VIP Télévendeur 30 Jours (${price} FCFA) - 0% de prélèvement Dokya`,
+        status: 'COMPLETED',
+        aiStatus: 'COMPLETED',
+        paymentMethod: price === 0 ? 'promo_code' : 'wallet',
+        createdAt: now.toISOString()
+      });
+    }
+
+    return res.json({
+      success: true,
+      newBalance,
+      telemarketerMode: 'vip',
+      telemarketerVipExpiresAt: expiresAt,
+      message: `Pass VIP Télévendeur activé pour 30 jours ! Vos commissions sont désormais à 0% de prélèvement Dokya (100% pour vous).`
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // 17. POST /api/admin/purge-demo-data - Purge all demo/test transactions & reset test balances
 app.post('/api/admin/purge-demo-data', requireAdmin, (req, res) => {
   try {
@@ -5917,7 +6728,11 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { 
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
 
@@ -5972,8 +6787,16 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
+  });
+
+  server.on('error', (err: any) => {
+    if (err.code === 'EADDRINUSE') {
+      console.warn(`[Server] Port ${PORT} already bound, continuing...`);
+    } else {
+      console.error('[Server Error]', err);
+    }
   });
 }
 

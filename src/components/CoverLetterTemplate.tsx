@@ -14,6 +14,9 @@ interface CoverLetterTemplateProps {
   isLoading?: boolean;
   isEditingDirectly?: boolean;
   onToneChange?: (tone: any) => void;
+  unlocked?: boolean;
+  isUnlocked?: boolean;
+  isPaid?: boolean;
 }
 
 export const CoverLetterTemplate: React.FC<CoverLetterTemplateProps> = ({
@@ -21,8 +24,12 @@ export const CoverLetterTemplate: React.FC<CoverLetterTemplateProps> = ({
   data: propData,
   aiData,
   isEditingDirectly = false,
-  onFormDataChange
+  onFormDataChange,
+  unlocked: propUnlocked,
+  isUnlocked,
+  isPaid
 }) => {
+  const unlocked = isPaid !== undefined ? isPaid : (propUnlocked !== undefined ? propUnlocked : (isUnlocked ?? true));
   const formData = propFormData || propData || ({} as CVFormData);
   const personalInfo = formData?.personalInfo || {
     firstName: '',
@@ -81,7 +88,7 @@ export const CoverLetterTemplate: React.FC<CoverLetterTemplateProps> = ({
         id="letter-preview" 
         data-single-page="true"
         data-a4-document="true"
-        className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[297mm] bg-white text-slate-900 shadow-xl border border-slate-200/90 p-12 flex flex-col justify-between font-sans leading-relaxed print:shadow-none print:border-none print:p-0 print:m-0 print:min-h-0 a4-document-root"
+        className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[297mm] bg-white text-slate-900 shadow-xl border border-slate-200/90 p-12 flex flex-col justify-between font-sans leading-relaxed print:shadow-none print:border-none print:p-0 print:m-0 print:min-h-0 a4-document-root relative overflow-hidden"
         style={{
           width: '210mm',
           minWidth: '210mm',
@@ -92,8 +99,28 @@ export const CoverLetterTemplate: React.FC<CoverLetterTemplateProps> = ({
           breakInside: 'avoid'
         }}
       >
+        {/* Subtle Watermark Overlay when in unpaid preview mode */}
+        {!unlocked && (
+          <>
+            <div className="absolute inset-0 z-30 pointer-events-none flex flex-col items-center justify-around overflow-hidden opacity-[0.09] select-none">
+              <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
+                Généré sur Dokya.site
+              </div>
+              <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
+                Généré sur Dokya.site
+              </div>
+              <div className="text-2xl sm:text-4xl font-black text-slate-900 -rotate-45 tracking-widest uppercase">
+                Généré sur Dokya.site
+              </div>
+            </div>
+            <div className="absolute bottom-2 left-0 right-0 z-30 pointer-events-none text-center text-[9px] text-slate-400 font-medium select-none">
+              Document généré sur Dokya.site · Export gratuit
+            </div>
+          </>
+        )}
+
         {/* TOP SECTION: HEADER + RECIPIENT + SUBJECT + GREETING */}
-        <div className="space-y-5">
+        <div className="space-y-5 relative z-10">
           
           {/* 1. Header: Candidate Info (Left) + Recipient Info & Date (Right) */}
           <div className="flex flex-col sm:flex-row justify-between items-start gap-6 border-b-2 border-slate-900 pb-5">

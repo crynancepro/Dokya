@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="dokyaBlue" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0052D4" />
+      <stop offset="100%" stop-color="#1E3A8A" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#dokyaBlue)" />
+  <circle cx="388" cy="124" r="36" fill="#10B981" />
+  <path
+    d="M156 144H252C320.483 144 376 199.517 376 268C376 336.483 320.483 392 252 392H156V144Z"
+    stroke="#FFFFFF"
+    stroke-width="44"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M214 214H248C277.823 214 302 238.177 302 268C302 297.823 277.823 322 248 322H214V214Z"
+    fill="#10B981"
+  />
+</svg>

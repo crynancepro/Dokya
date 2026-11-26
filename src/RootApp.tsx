@@ -1,196 +1,309 @@
-import React, { useState, useEffect } from 'react';
-import App from './App';
-import { AdminDashboard } from './components/AdminDashboard';
-import { ImpersonationBanner } from './components/ImpersonationBanner';
-import { PublicProductPage } from './components/store/PublicProductPage';
-import { PublicStorePage } from './components/store/PublicStorePage';
+import React, { useEffect, useState } from 'react';
+import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
+import { Loader2 } from 'lucide-react';
 import { auth } from './lib/firebase';
-import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { isAdminEmail } from './lib/adminAuth';
+import {
+  ensureHomeUserAccount,
+  getDashboardPathForRole,
+  subscribeToCurrentUserAccount
+} from './lib/homeServicesDb';
+import { HomeServiceRole, HomeUserAccount } from './types/homeServices';
+import { LandingHomeView } from './components/home/LandingHomeView';
+import { RoleAuthModal } from './components/home/RoleAuthModal';
+import { ClientSpaceView } from './components/home/ClientSpaceView';
+import { ProviderSpaceView } from './components/home/ProviderSpaceView';
+import { AdminSpaceView } from './components/home/AdminSpaceView';
+import { OfflineIndicator } from './components/pwa/OfflineIndicator';
 
-type AppViewMode = 'editor' | 'admin' | 'public_product' | 'public_store';
+type AppRoute = '/' | '/app/client' | '/app/operator' | '/app/cleaner' | '/admin';
 
-function parseRoute(): { view: AppViewMode; slug?: string; username?: string } {
-  if (typeof window === 'undefined') return { view: 'editor' };
-
-  const pathname = window.location.pathname.toLowerCase();
+function parsePath(): AppRoute {
+  if (typeof window === 'undefined') return '/';
+  const pathname = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const hash = window.location.hash.toLowerCase();
-  const searchParams = new URLSearchParams(window.location.search);
 
-  // Check query params (?p=... or ?b=...)
-  if (searchParams.get('p')) {
-    return { view: 'public_product', slug: searchParams.get('p') || '' };
-  }
-  if (searchParams.get('b')) {
-    return { view: 'public_store', username: searchParams.get('b') || '' };
-  }
+  if (pathname === '/admin' || hash.startsWith('#admin')) return '/admin';
+  if (pathname === '/app/operator') return '/app/operator';
+  if (pathname === '/app/cleaner') return '/app/cleaner';
+  if (pathname === '/app/client') return '/app/client';
+  return '/';
+}
 
-  // Check pathname: /p/[slug] or /p/[id]
-  const productPathMatch = pathname.match(/^\/p\/([^\/]+)/);
-  if (productPathMatch) {
-    return { view: 'public_product', slug: productPathMatch[1] };
+function syncBrowserPath(path: AppRoute) {
+  if (typeof window === 'undefined') return;
+  const current = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  if (current !== path || window.location.hash) {
+    window.history.replaceState(null, '', path);
   }
-
-  // Check pathname: /b/[seller]/[product]
-  const sellerProductPathMatch = pathname.match(/^\/b\/([^\/]+)\/([^\/]+)/);
-  if (sellerProductPathMatch) {
-    return { view: 'public_product', slug: sellerProductPathMatch[2], username: sellerProductPathMatch[1] };
-  }
-
-  // Check pathname: /b/[username] (store vitrine)
-  const storePathMatch = pathname.match(/^\/b\/([^\/]+)/);
-  if (storePathMatch) {
-    return { view: 'public_store', username: storePathMatch[1] };
-  }
-
-  // Check hash: #/p/[slug] or #p/[slug]
-  const productHashMatch = hash.match(/^#\/?p\/([^\/]+)/);
-  if (productHashMatch) {
-    return { view: 'public_product', slug: productHashMatch[1] };
-  }
-
-  // Check hash: #/b/[seller]/[product]
-  const sellerProductHashMatch = hash.match(/^#\/?b\/([^\/]+)\/([^\/]+)/);
-  if (sellerProductHashMatch) {
-    return { view: 'public_product', slug: sellerProductHashMatch[2], username: sellerProductHashMatch[1] };
-  }
-
-  // Check hash: #/b/[username] or #b/[username]
-  const storeHashMatch = hash.match(/^#\/?b\/([^\/]+)/);
-  if (storeHashMatch) {
-    return { view: 'public_store', username: storeHashMatch[1] };
-  }
-
-  // Check admin
-  const initialUser = auth.currentUser;
-  if (hash.startsWith('#admin') || pathname.startsWith('/admin')) {
-    if (initialUser?.email && isAdminEmail(initialUser.email)) {
-      return { view: 'admin' };
-    }
-  }
-
-  if (initialUser?.email && isAdminEmail(initialUser.email)) {
-    return { view: 'admin' };
-  }
-
-  return { view: 'editor' };
 }
 
 export const RootApp: React.FC = () => {
+  const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<FirebaseUser | null>(auth.currentUser);
-  const [routeState, setRouteState] = useState<{
-    view: AppViewMode;
-    slug?: string;
-    username?: string;
-  }>(() => parseRoute());
+  const [account, setAccount] = useState<HomeUserAccount | null>(null);
+  const [loadingAccount, setLoadingAccount] = useState(false);
+
+  const [currentRoute, setCurrentRoute] = useState<AppRoute>(() => parsePath());
+  const [adminPreviewRole, setAdminPreviewRole] = useState<'client' | 'operator' | 'cleaner' | null>(() => {
+    const initial = parsePath();
+    if (initial === '/app/client') return 'client';
+    if (initial === '/app/operator') return 'operator';
+    if (initial === '/app/cleaner') return 'cleaner';
+    return null;
+  });
+
+  // Auth modal state for unauthenticated users
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(() => {
+    const initial = parsePath();
+    return initial !== '/';
+  });
+  const [authDefaultRole, setAuthDefaultRole] = useState<Exclude<HomeServiceRole, 'admin'>>(() => {
+    const initial = parsePath();
+    if (initial === '/app/operator') return 'operator';
+    if (initial === '/app/cleaner') return 'cleaner';
+    return 'client';
+  });
+  const [authDefaultMode, setAuthDefaultMode] = useState<'login' | 'signup'>(() => {
+    const initial = parsePath();
+    return initial === '/admin' ? 'login' : 'signup';
+  });
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
-      setUser(u);
-      const parsed = parseRoute();
-      if (parsed.view === 'public_product' || parsed.view === 'public_store') {
-        // Keep public pages active
-        return;
+    const handlePopState = () => {
+      const next = parsePath();
+      setCurrentRoute(next);
+      if (next === '/admin') {
+        setAdminPreviewRole(null);
+      } else if (next === '/app/client') {
+        setAdminPreviewRole('client');
+      } else if (next === '/app/operator') {
+        setAdminPreviewRole('operator');
+      } else if (next === '/app/cleaner') {
+        setAdminPreviewRole('cleaner');
       }
-      if (u?.email && isAdminEmail(u.email)) {
-        setRouteState({ view: 'admin' });
-        if (typeof window !== 'undefined') {
-          window.location.hash = 'admin';
-        }
-      } else if (!u && routeState.view === 'admin') {
-        setRouteState({ view: 'editor' });
-        if (typeof window !== 'undefined') {
-          window.location.hash = '';
-        }
-      }
-    });
-    return () => unsub();
-  }, [routeState.view]);
-
-  // Listen to hash and popstate changes
-  useEffect(() => {
-    const handleUrlChange = () => {
-      setRouteState(parseRoute());
     };
-
-    window.addEventListener('hashchange', handleUrlChange);
-    window.addEventListener('popstate', handleUrlChange);
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('hashchange', handlePopState);
     return () => {
-      window.removeEventListener('hashchange', handleUrlChange);
-      window.removeEventListener('popstate', handleUrlChange);
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('hashchange', handlePopState);
     };
   }, []);
 
-  const navigateTo = (view: AppViewMode, param?: string) => {
-    if (view === 'public_product') {
-      setRouteState({ view: 'public_product', slug: param });
-      if (typeof window !== 'undefined') {
-        window.history.pushState(null, '', `/p/${param || ''}`);
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setUser(fbUser);
+      setAuthReady(true);
+      if (!fbUser) {
+        setAccount(null);
+        setLoadingAccount(false);
+        setAdminPreviewRole(null);
       }
-    } else if (view === 'public_store') {
-      setRouteState({ view: 'public_store', username: param });
-      if (typeof window !== 'undefined') {
-        window.history.pushState(null, '', `/b/${param || ''}`);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    setLoadingAccount(true);
+    let mounted = true;
+
+    const unsubDoc = subscribeToCurrentUserAccount(
+      user.uid,
+      async (docAccount) => {
+        if (!mounted) return;
+        if (docAccount) {
+          setAccount(docAccount);
+          setLoadingAccount(false);
+        } else {
+          try {
+            const ensured = await ensureHomeUserAccount(user);
+            if (mounted) {
+              setAccount(ensured);
+              setLoadingAccount(false);
+            }
+          } catch {
+            if (mounted) setLoadingAccount(false);
+          }
+        }
+      },
+      () => {
+        if (mounted) setLoadingAccount(false);
       }
-    } else if (view === 'admin') {
-      setRouteState({ view: 'admin' });
-      if (typeof window !== 'undefined') {
-        window.location.hash = 'admin';
-      }
-    } else {
-      setRouteState({ view: 'editor' });
-      if (typeof window !== 'undefined') {
-        window.history.pushState(null, '', '/');
-        window.location.hash = '';
-      }
+    );
+
+    return () => {
+      mounted = false;
+      unsubDoc();
+    };
+  }, [user]);
+
+  const handleOpenAuth = (role: Exclude<HomeServiceRole, 'admin'>, mode: 'login' | 'signup') => {
+    setAuthDefaultRole(role);
+    setAuthDefaultMode(mode);
+    setAuthModalOpen(true);
+  };
+
+  const handleAuthenticated = (role: HomeServiceRole) => {
+    const targetPath = getDashboardPathForRole(role) as AppRoute;
+    setCurrentRoute(targetPath);
+    setAdminPreviewRole(null);
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', targetPath);
     }
   };
 
-  // View: Public Product Page (dokya.site/p/[slug])
-  if (routeState.view === 'public_product' && routeState.slug) {
-    return (
-      <PublicProductPage 
-        slug={routeState.slug} 
-        onBackToApp={() => navigateTo('editor')}
-        onOpenStore={(username) => navigateTo('public_store', username)}
-      />
-    );
-  }
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setAccount(null);
+    setAdminPreviewRole(null);
+    setCurrentRoute('/');
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', '/');
+    }
+  };
 
-  // View: Public Store Showcase (dokya.site/b/[username])
-  if (routeState.view === 'public_store' && routeState.username) {
-    return (
-      <PublicStorePage 
-        username={routeState.username}
-        onOpenProduct={(slug) => navigateTo('public_product', slug)}
-        onBackToApp={() => navigateTo('editor')}
-      />
-    );
-  }
+  const resolvedTargetPath: AppRoute | null = React.useMemo(() => {
+    if (!authReady || !user || !account) return null;
+    const isAdmin = account.role === 'admin' || isAdminEmail(user.email);
+    if (isAdmin) {
+      if (adminPreviewRole === 'client') return '/app/client';
+      if (adminPreviewRole === 'operator') return '/app/operator';
+      if (adminPreviewRole === 'cleaner') return '/app/cleaner';
+      return '/admin';
+    }
+    if (account.role === 'operator') return '/app/operator';
+    if (account.role === 'cleaner') return '/app/cleaner';
+    return '/app/client';
+  }, [authReady, user, account, adminPreviewRole]);
 
-  // View: Admin Dashboard
-  if (routeState.view === 'admin') {
-    return (
-      <AdminDashboard 
-        onBackHome={() => navigateTo('editor')} 
-        onOpenEditor={() => navigateTo('editor')} 
-      />
-    );
-  }
+  useEffect(() => {
+    if (resolvedTargetPath) {
+      syncBrowserPath(resolvedTargetPath);
+    }
+  }, [resolvedTargetPath]);
 
-  // View: Main Dokya AI App (CV ATS, Letters, Factures, Devis, Dashboard, Store)
+  const renderAppView = () => {
+    if (!authReady || (user && loadingAccount && !account)) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 text-slate-600">
+          <Loader2 className="w-7 h-7 animate-spin text-slate-900" />
+          <p className="text-sm font-semibold">Chargement de votre espace Dokya…</p>
+        </div>
+      );
+    }
+
+    // Unauthenticated -> Landing + Role Auth Modal
+    if (!user || !account) {
+      return (
+        <>
+          <LandingHomeView onOpenAuth={handleOpenAuth} />
+          <RoleAuthModal
+            isOpen={authModalOpen}
+            onClose={() => {
+              setAuthModalOpen(false);
+              if (currentRoute !== '/') {
+                setCurrentRoute('/');
+                syncBrowserPath('/');
+              }
+            }}
+            defaultRole={authDefaultRole}
+            defaultMode={authDefaultMode}
+            onAuthenticated={handleAuthenticated}
+          />
+        </>
+      );
+    }
+
+    const isAdmin = account.role === 'admin' || isAdminEmail(user.email);
+
+    // Admin Account (/admin) with optional space preview switcher
+    if (isAdmin) {
+      if (adminPreviewRole === 'client') {
+        return (
+          <ClientSpaceView
+            account={account}
+            onSignOut={handleSignOut}
+            onSwitchAdminView={() => {
+              setAdminPreviewRole(null);
+              setCurrentRoute('/admin');
+              window.history.pushState(null, '', '/admin');
+            }}
+          />
+        );
+      }
+
+      if (adminPreviewRole === 'operator' || adminPreviewRole === 'cleaner') {
+        return (
+          <ProviderSpaceView
+            account={account}
+            providerRole={adminPreviewRole}
+            onSignOut={handleSignOut}
+            onSwitchAdminView={() => {
+              setAdminPreviewRole(null);
+              setCurrentRoute('/admin');
+              window.history.pushState(null, '', '/admin');
+            }}
+          />
+        );
+      }
+
+      return (
+        <AdminSpaceView
+          account={account}
+          onSignOut={handleSignOut}
+          onPreviewRole={(role) => {
+            setAdminPreviewRole(role);
+            const nextPath = getDashboardPathForRole(role) as AppRoute;
+            setCurrentRoute(nextPath);
+            window.history.pushState(null, '', nextPath);
+          }}
+        />
+      );
+    }
+
+    // Role-isolated dashboards for client / operator / cleaner
+    if (account.role === 'operator') {
+      return <ProviderSpaceView account={account} providerRole="operator" onSignOut={handleSignOut} />;
+    }
+
+    if (account.role === 'cleaner') {
+      return <ProviderSpaceView account={account} providerRole="cleaner" onSignOut={handleSignOut} />;
+    }
+
+    return <ClientSpaceView account={account} onSignOut={handleSignOut} />;
+  };
+
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const handleQuota = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+  }, []);
+
   return (
-    <div className="relative min-h-screen bg-slate-950">
-      <ImpersonationBanner 
-        onExitImpersonation={() => navigateTo('admin')}
-        onNavigateToEditor={() => navigateTo('editor')}
-      />
-      <App 
-        onOpenAdmin={() => navigateTo('admin')} 
-        onOpenPublicProduct={(slug) => navigateTo('public_product', slug)}
-        onOpenPublicStore={(username) => navigateTo('public_store', username)}
-      />
-    </div>
+    <>
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+      {renderAppView()}
+      <OfflineIndicator />
+    </>
   );
 };
 

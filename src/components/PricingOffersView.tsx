@@ -38,6 +38,7 @@ interface PricingOffersViewProps {
   onOpenRecharge: () => void;
 }
 
+
 export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
   userBalance,
   profile,
@@ -45,7 +46,8 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
   onSubscribePlan,
   onOpenRecharge
 }) => {
-  const [selectedBillingTab, setSelectedBillingTab] = useState<'all' | 'single' | 'subscription'>('all');
+  // Tabs: 'subscription' (Abonnements Illimités) | 'single' (Acheter à l'unité)
+  const [selectedBillingTab, setSelectedBillingTab] = useState<'subscription' | 'single'>('subscription');
   const [activeFaq, setActiveFaq] = useState<number | null>(null);
 
   // Global Promo & Published Promo integration
@@ -90,11 +92,83 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
       !profile.subscription.expiresAt || new Date(profile.subscription.expiresAt).getTime() > Date.now()
     ));
 
+  // -------------------------------------------------------------
+  // LES 3 PLANS D'ABONNEMENT PRINCIPAUX (GRID 3 COLONNES)
+  // -------------------------------------------------------------
+  const subscriptionPlans = [
+    {
+      id: 'free' as const,
+      title: 'Formule Gratuite',
+      subtitle: 'Pour tester Dokya',
+      duration: 'Pour tester Dokya sans engagement',
+      price: '0 XOF',
+      priceNum: 0,
+      periodLabel: '/ mois',
+      popular: false,
+      badge: 'Découverte',
+      badgeColor: 'bg-slate-800 text-slate-300 border-slate-700',
+      icon: Clock,
+      features: [
+        '1 CV ATS / mois (avec filigrane Dokya.site)',
+        '1 Lettre de motivation / mois (avec filigrane)',
+        '1 Facture / mois (avec filigrane Dokya.site)',
+        'Boutique en ligne limitée à 2 produits',
+        'Accès aux 50+ modèles et assistant IA'
+      ],
+      buttonLabel: 'Formule Actuelle'
+    },
+    {
+      id: 'monthly' as const,
+      title: 'Abonnement Mensuel',
+      subtitle: 'Accès illimité sans engagement',
+      duration: '30 jours d\'accès illimité sans engagement',
+      price: '3 600 XOF',
+      priceNum: 3600,
+      periodLabel: '/ mois',
+      popular: true,
+      badge: 'Le Plus Populaire',
+      badgeColor: 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black border-amber-300 shadow-md',
+      icon: Crown,
+      features: [
+        'CV & Lettres illimités SANS FILIGRANE',
+        'Exports PDF HD & Word (.docx)',
+        'Boutique vendeur complète (produits illimités)',
+        'Gestion du stock & clients illimitée',
+        'Support prioritaire WhatsApp'
+      ],
+      buttonLabel: "S'abonner (3 600 XOF)"
+    },
+    {
+      id: 'annual' as const,
+      title: 'Abonnement Annuel',
+      subtitle: '365 jours d\'accès illimité',
+      duration: '365 jours d\'accès illimité (~3 275 XOF/mois)',
+      price: '39 300 XOF',
+      priceNum: 39300,
+      periodLabel: '/ an',
+      popular: false,
+      badge: 'Économisez 30%',
+      badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-black',
+      icon: Award,
+      features: [
+        'Tout l\'écosystème Dokya en illimité pendant 1 an',
+        'Révision de profil & assistance VIP dédiée',
+        'CV, Lettres, Factures & Devis illimités sans filigrane',
+        'Boutique vendeur + Gestion de Stock & Clients',
+        'Mises à jour et nouveaux modèles prioritaires'
+      ],
+      buttonLabel: "S'abonner (39 300 XOF)"
+    }
+  ];
+
+  // -------------------------------------------------------------
+  // OPTIONS DE PAIEMENT À L'UNITÉ (1 000 XOF PAR DOCUMENT)
+  // -------------------------------------------------------------
   const singleProducts = [
     {
       id: 'cv' as const,
       title: 'CV ATS Professionnel',
-      price: formatLocalePrice(1000),
+      price: '1 000 XOF',
       priceNum: 1000,
       badge: 'Indispensable',
       badgeColor: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30',
@@ -105,15 +179,15 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
         '50+ Modèles certifiés ATS internationaux',
         'Exportation PDF Haute Définition & Word (.docx)',
         'Score ATS en temps réel & conseils IA',
-        'Sans filigrane & téléchargements illimités'
+        'Sans filigrane & téléchargements immédiats'
       ],
-      cta: `Créer mon CV ATS (${formatLocalePrice(1000)})`,
+      cta: 'Créer mon CV ATS (1 000 XOF)',
       serviceKey: 'cv' as const
     },
     {
       id: 'letter' as const,
       title: 'Lettre de Motivation IA',
-      price: formatLocalePrice(1000),
+      price: '1 000 XOF',
       priceNum: 1000,
       badge: 'Sur-mesure',
       badgeColor: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
@@ -126,15 +200,34 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
         'Exportation immédiate PDF & Word (.docx)',
         'Sans filigrane & modifications libres'
       ],
-      cta: `Rédiger ma Lettre (${formatLocalePrice(1000)})`,
+      cta: 'Rédiger ma Lettre (1 000 XOF)',
       serviceKey: 'letter' as const
+    },
+    {
+      id: 'business_doc' as const,
+      title: 'Facture & Devis OHADA',
+      price: '1 000 XOF',
+      priceNum: 1000,
+      badge: 'Entreprises & PME',
+      badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+      icon: Receipt,
+      iconColor: 'text-emerald-400',
+      desc: 'Documents commerciaux et comptables stricts conformes aux normes OHADA et fiscales UEMOA.',
+      features: [
+        'Calculs automatiques TVA 18% & totaux TTC',
+        'Mentions légales NINEA, RC & coordonnées',
+        'Export PDF vectoriel & conversion devis en facture',
+        'Sans filigrane avec signature & logo officiel'
+      ],
+      cta: 'Créer Devis / Facture (1 000 XOF)',
+      serviceKey: 'facture' as const
     },
     {
       id: 'pack_duo' as const,
       title: 'Pack Duo Carrière',
-      price: formatLocalePrice(1500),
+      price: '1 500 XOF',
       priceNum: 1500,
-      badge: 'Économie 25%',
+      badge: 'Pack Économique',
       badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
       icon: Package,
       iconColor: 'text-amber-400',
@@ -145,118 +238,19 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
         'Zéro filigrane & ré-édition permanente',
         'Idéal pour toute candidature stratégique'
       ],
-      cta: `Choisir le Pack Duo (${formatLocalePrice(1500)})`,
+      cta: 'Choisir le Pack Duo (1 500 XOF)',
       serviceKey: 'full_pack' as const
-    },
-    {
-      id: 'business_doc' as const,
-      title: 'Facture & Devis OHADA',
-      price: formatLocalePrice(1000),
-      priceNum: 1000,
-      badge: 'Entreprises & PME',
-      badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-      icon: FileText,
-      iconColor: 'text-emerald-400',
-      desc: 'Documents commerciaux et comptables stricts conformes aux exigences fiscales et légales.',
-      features: [
-        'Calculs automatiques TVA 18% & totaux TTC',
-        'Mentions légales NINEA, RC & coordonnées',
-        'Export PDF vectoriel & conversion devis en facture',
-        'Sans filigrane avec signature & logo officiel'
-      ],
-      cta: `Créer Devis / Facture (${formatLocalePrice(1000)})`,
-      serviceKey: 'facture' as const
-    }
-  ];
-
-  const subscriptionPlans = [
-    {
-      id: 'free' as const,
-      title: 'Formule Gratuite',
-      duration: 'Gratuit pour toujours',
-      price: formatLocalePrice(0),
-      priceNum: 0,
-      popular: false,
-      badge: 'Découverte',
-      badgeColor: 'bg-slate-800 text-slate-300 border-slate-700',
-      icon: Clock,
-      features: [
-        '1 CV ATS par mois avec FILIGRANE Dokya',
-        '1 Lettre de motivation avec FILIGRANE Dokya',
-        '1 Facture & 1 Devis par mois avec FILIGRANE Dokya',
-        'Accès aux 50+ modèles et assistant IA de rédaction',
-        'Aperçu interactif complet avant export'
-      ],
-      cta: `Formule Actuelle (${formatLocalePrice(0)})`
-    },
-    {
-      id: 'monthly' as const,
-      title: 'Abonnement Mensuel',
-      duration: '30 Jours d\'accès illimité',
-      price: formatLocalePrice(5000),
-      priceNum: 5000,
-      popular: true,
-      badge: '🔥 Le Plus Populaire',
-      badgeColor: 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black border-amber-400',
-      icon: Crown,
-      features: [
-        'CV & Lettres ILLIMITÉS SANS FILIGRANE',
-        'Boutique vendeur en ligne Dokya intégrée',
-        'Factures & Devis OHADA en illimité',
-        'Gestion de la Clientèle & Suivi des Stocks',
-        'Exports Word (.docx) & PDF HD illimités',
-        'Support prioritaire 7j/7 sur WhatsApp'
-      ],
-      cta: `S'abonner (${formatLocalePrice(5000)} / mois)`
-    },
-    {
-      id: 'semester' as const,
-      title: 'Abonnement 6 Mois',
-      duration: `6 Mois d'accès illimité (~${formatLocalePrice(4166)}/mois)`,
-      price: formatLocalePrice(25000),
-      priceNum: 25000,
-      popular: false,
-      badge: '💎 Économisez 20%',
-      badgeColor: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30 font-black',
-      icon: Star,
-      features: [
-        'Accès complet illimité pendant 6 mois complets',
-        'CV, Lettres, Boutique, Factures & Devis illimités',
-        'Gestion Clientèle & Gestion des Stocks complète',
-        'Zéro filigrane sur l\'intégralité des exports',
-        'Support prioritaire dédié sur WhatsApp'
-      ],
-      cta: `S'abonner (${formatLocalePrice(25000)} pour 6 mois)`
-    },
-    {
-      id: 'annual' as const,
-      title: 'Abonnement Annuel',
-      duration: `365 Jours d'accès illimité (~${formatLocalePrice(3333)}/mois)`,
-      price: formatLocalePrice(40000),
-      priceNum: 40000,
-      popular: false,
-      badge: '👑 Économisez 40%',
-      badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30 font-black',
-      icon: Award,
-      features: [
-        'Accès VIP Illimité pendant 1 an complet (365 jours)',
-        'Tout Dokya en illimité sans filigrane',
-        'Boutique vendeur complète + Gestion de Stock & Clients',
-        'Mises à jour & nouveaux modèles en avant-première',
-        'Assistance VIP dédiée et relecture personnalisée'
-      ],
-      cta: `S'abonner (${formatLocalePrice(40000)} / an)`
     }
   ];
 
   const faqs = [
     {
       q: 'Comment fonctionne le paiement à l\'acte ?',
-      a: 'Avec le paiement à l\'acte, vous ne payez que le document précis que vous créez (1 000 FCFA / 1.70 $ pour un CV ou une Lettre, 1 500 FCFA / 2.50 $ pour un Pack Duo). Vous bénéficiez d\'exports haute définition sans aucun filigrane. Aucun abonnement n\'est prélevé automatiquement.'
+      a: 'Avec le paiement à l\'acte, vous ne payez que le document précis que vous créez (1 000 XOF pour un CV ou une Lettre, 1 500 XOF pour un Pack Duo). Vous bénéficiez d\'exports haute définition sans aucun filigrane. Aucun abonnement n\'est prélevé automatiquement.'
     },
     {
       q: 'Qu\'inclut la formule Gratuite (Free) ?',
-      a: 'La formule Gratuite vous permet de créer 1 CV, 1 Lettre de motivation, 1 Facture et 1 Devis par mois avec filigrane Dokya obligatoire sur les exports finaux. Pour supprimer le filigrane ou obtenir des exports illimités, vous pouvez passer à l\'achat à l\'acte (dès 1 000 FCFA / 1.70 $) ou à un abonnement Premium.'
+      a: 'La formule Gratuite vous permet de créer 1 CV, 1 Lettre de motivation et 1 Facture par mois avec filigrane Dokya.site sur les exports finaux. Pour supprimer le filigrane ou obtenir des exports illimités, vous pouvez opter pour l\'achat à l\'unité (1 000 XOF par document) ou passer au Pass Illimité VIP (3 600 XOF / mois ou 39 300 XOF / an).'
     },
     {
       q: 'Quels sont les moyens de paiement acceptés ?',
@@ -311,41 +305,32 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
           </button>
         </div>
 
-        {/* Mode Selector Tabs */}
+        {/* Mode Selector Tabs (Commutateur 2 Onglets) */}
         <div className="pt-4 flex items-center justify-center">
-          <div className="bg-slate-900 p-1 rounded-2xl border border-slate-800 flex gap-1 shadow-inner">
+          <div className="bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 flex gap-1.5 shadow-inner max-w-lg w-full sm:w-auto">
             <button
               type="button"
-              onClick={() => setSelectedBillingTab('all')}
-              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                selectedBillingTab === 'all'
-                  ? 'bg-indigo-600 text-white shadow-md'
+              onClick={() => setSelectedBillingTab('subscription')}
+              className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                selectedBillingTab === 'subscription'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-md shadow-amber-500/20'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              Toutes les Offres
+              <Crown className="w-4 h-4 shrink-0" />
+              <span>Abonnements Illimités</span>
             </button>
             <button
               type="button"
               onClick={() => setSelectedBillingTab('single')}
-              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer flex items-center justify-center gap-2 ${
                 selectedBillingTab === 'single'
-                  ? 'bg-indigo-600 text-white shadow-md'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              Option A : À l'acte
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedBillingTab('subscription')}
-              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                selectedBillingTab === 'subscription'
-                  ? 'bg-gradient-to-r from-amber-600 to-amber-500 text-white shadow-md'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Option B : Pass VIP Illimité
+              <FileText className="w-4 h-4 shrink-0" />
+              <span>Acheter à l'unité (Sans engagement)</span>
             </button>
           </div>
         </div>
@@ -433,7 +418,10 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
       {/* ========================================================================= */}
       {/* OPTION B: PASS ABONNEMENT (ACCÈS ILLIMITÉ)                                */}
       {/* ========================================================================= */}
-      {(selectedBillingTab === 'all' || selectedBillingTab === 'subscription') && (
+      {/* ========================================================================= */}
+      {/* ONGLET 1 : ABONNEMENTS ILLIMITÉS (3 CARTES PRINCIPALES)                   */}
+      {/* ========================================================================= */}
+      {selectedBillingTab === 'subscription' && (
         <div className="space-y-6">
           {/* Active VIP Status notice */}
           {isSubscriptionActive && (
@@ -450,7 +438,7 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
                     </span>
                   </h3>
                   <p className="text-xs text-slate-300">
-                    Tous vos téléchargements sont 100% gratuits. Vous n'avez pas besoin de souscrire un nouvel abonnement tant que le vôtre est valide.
+                    Tous vos téléchargements sont 100% gratuits et sans filigrane. Vous n'avez pas besoin de souscrire un nouvel abonnement tant que le vôtre est valide.
                   </p>
                 </div>
               </div>
@@ -463,8 +451,8 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
                 <Crown className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-lg font-black text-white">OPTION B : PASS ABONNEMENT (Accès Illimité)</h2>
-                <p className="text-xs text-slate-400">Accédez à l'ensemble du catalogue et téléchargez en illimité sans payer par document.</p>
+                <h2 className="text-lg font-black text-white">Abonnements Illimités VIP</h2>
+                <p className="text-xs text-slate-400">Accédez à l'ensemble du catalogue et téléchargez en illimité sans filigrane.</p>
               </div>
             </div>
             <span className="text-xs font-bold text-amber-400 bg-amber-500/10 px-3 py-1 rounded-full border border-amber-500/20">
@@ -472,33 +460,35 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          {/* 3 COLUMNS GRID */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto">
             {subscriptionPlans.map((plan) => {
               const isFree = plan.priceNum === 0;
               const discount = !isFree ? calculateDiscountedPrice(plan.priceNum) : null;
               const hasDiscount = Boolean(discount?.hasDiscount);
               const displayPrice = isFree 
-                ? formatLocalePrice(0) 
+                ? '0 XOF' 
                 : hasDiscount 
                   ? formatLocalePrice(discount?.finalPrice ?? plan.priceNum) 
-                  : formatLocalePrice(plan.priceNum);
+                  : plan.price;
 
               return (
                 <div
                   key={plan.id}
-                  className={`relative rounded-3xl p-6 flex flex-col justify-between transition-all duration-300 shadow-xl ${
+                  className={`relative rounded-3xl p-6 sm:p-7 flex flex-col justify-between transition-all duration-300 shadow-xl ${
                     plan.popular
-                      ? 'bg-gradient-to-b from-indigo-950 via-slate-900 to-slate-950 border-2 border-amber-400 ring-4 ring-amber-500/20 transform md:-translate-y-2'
+                      ? 'bg-gradient-to-b from-indigo-950/90 via-slate-900 to-slate-950 border-2 border-amber-400 ring-4 ring-amber-500/20 transform md:-translate-y-2 shadow-amber-500/10'
                       : plan.id === 'annual'
-                        ? 'bg-gradient-to-b from-emerald-950/40 via-slate-900 to-slate-950 border-2 border-emerald-500/60'
-                        : 'bg-slate-900/90 border border-slate-800 hover:border-indigo-500/50'
+                        ? 'bg-gradient-to-b from-emerald-950/40 via-slate-900 to-slate-950 border border-emerald-500/50 hover:border-emerald-400'
+                        : 'bg-slate-900/90 border border-slate-800 hover:border-slate-700'
                   }`}
                 >
-                  {/* Popular Ribbon */}
+                  {/* Popular Ribbon on Card 2 */}
                   {plan.popular && (
                     <div className="absolute -top-3.5 inset-x-0 flex justify-center">
-                      <span className="px-3.5 py-1 rounded-full text-xs font-black bg-gradient-to-r from-amber-400 to-orange-400 text-slate-950 shadow-md">
-                        {plan.badge}
+                      <span className="px-4 py-1 rounded-full text-xs font-black bg-gradient-to-r from-amber-400 to-orange-400 text-slate-950 shadow-lg shadow-amber-500/30 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{plan.badge}</span>
                       </span>
                     </div>
                   )}
@@ -518,29 +508,29 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
                     </div>
 
                     <div className={plan.popular ? 'pt-2' : ''}>
-                      <h3 className="text-lg font-black text-white">{plan.title}</h3>
-                      <p className="text-xs text-slate-400 mt-0.5">{plan.duration}</p>
+                      <h3 className="text-xl font-black text-white">{plan.title}</h3>
+                      <p className="text-xs text-slate-400 mt-1 leading-relaxed">{plan.duration}</p>
                     </div>
 
-                    <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800/80">
+                    <div className={`p-4 rounded-2xl border ${plan.popular ? 'bg-amber-500/10 border-amber-500/30' : 'bg-slate-950/80 border-slate-800/80'}`}>
                       <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Tarif Forfaitaire</p>
                       <div className="mt-1 flex items-baseline gap-2">
                         {hasDiscount && (
                           <span className="text-sm font-semibold text-slate-500 line-through">
-                            {formatLocalePrice(plan.priceNum)}
+                            {plan.price}
                           </span>
                         )}
-                        <span className={`text-2xl sm:text-3xl font-black ${hasDiscount ? 'text-emerald-400' : 'text-white'}`}>
+                        <span className={`text-3xl font-black ${hasDiscount ? 'text-emerald-400' : plan.popular ? 'text-amber-300' : 'text-white'}`}>
                           {displayPrice}
                         </span>
-                        {isFree && <span className="text-xs text-slate-400">/ mois</span>}
+                        <span className="text-xs text-slate-400">{plan.periodLabel}</span>
                       </div>
                     </div>
 
                     {/* Features List */}
-                    <ul className="space-y-2.5 text-xs">
+                    <ul className="space-y-3 text-xs">
                       {plan.features.map((feat, idx) => (
-                        <li key={idx} className="flex items-start gap-2 text-slate-300">
+                        <li key={idx} className="flex items-start gap-2.5 text-slate-300">
                           <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${plan.popular ? 'text-amber-400' : 'text-emerald-400'}`} />
                           <span className="leading-snug">{feat}</span>
                         </li>
@@ -548,32 +538,32 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
                     </ul>
                   </div>
 
-                  <div className="pt-6">
+                  <div className="pt-6 mt-2">
                     <button
                       type="button"
                       onClick={() => {
                         if (isFree) return;
                         if (isSubscriptionActive) return;
                         const targetPrice = hasDiscount ? (discount?.finalPrice ?? plan.priceNum) : plan.priceNum;
-                        onSubscribePlan(plan.id as any, targetPrice, plan.title);
+                        onSubscribePlan(plan.id as any, targetPrice, `${plan.title} (${displayPrice})`);
                       }}
                       disabled={isSubscriptionActive && !isFree}
                       className={`w-full py-3.5 px-4 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition-all ${
                         isFree
-                          ? 'bg-slate-800 text-slate-300 border border-slate-700 cursor-default'
+                          ? 'bg-slate-800/90 hover:bg-slate-800 text-slate-300 border border-slate-700 cursor-default'
                           : isSubscriptionActive
                             ? 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed opacity-80'
                             : plan.popular
-                              ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 shadow-amber-500/20 cursor-pointer active:scale-95'
-                              : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-600/20 cursor-pointer active:scale-95'
+                              ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 shadow-amber-500/25 cursor-pointer active:scale-95'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/20 cursor-pointer active:scale-95'
                       }`}
                     >
                       <span>
                         {isFree
-                          ? `Formule Gratuite Active (${formatLocalePrice(0)})`
+                          ? 'Formule Actuelle • Actif'
                           : isSubscriptionActive 
                             ? '👑 Pass VIP Déjà Actif' 
-                            : `S'abonner (${displayPrice})`}
+                            : plan.buttonLabel}
                       </span>
                       {!isSubscriptionActive && !isFree && <ArrowRight className="w-4 h-4 shrink-0" />}
                     </button>
@@ -586,9 +576,9 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* OPTION A: PAIEMENT A L'ACTE (SANS ENGAGEMENT)                              */}
+      {/* ONGLET 2 : ACHETER À L'UNITÉ (SANS ENGAGEMENT - 1 000 XOF)                 */}
       {/* ========================================================================= */}
-      {(selectedBillingTab === 'all' || selectedBillingTab === 'single') && (
+      {selectedBillingTab === 'single' && (
         <div className="space-y-6 pt-4">
           <div className="flex items-center justify-between gap-4 border-b border-slate-800 pb-3 flex-wrap">
             <div className="flex items-center gap-2.5">
@@ -596,12 +586,12 @@ export const PricingOffersView: React.FC<PricingOffersViewProps> = ({
                 <FileText className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-lg font-black text-white">OPTION A : PAIEMENT À L'ACTE (Sans Engagement)</h2>
-                <p className="text-xs text-slate-400">Payez uniquement au moment du téléchargement de votre document finalisé.</p>
+                <h2 className="text-lg font-black text-white">Acheter à l'unité (Sans engagement)</h2>
+                <p className="text-xs text-slate-400">Débloquez votre document professionnel en Haute Définition Sans Filigrane pour 1 000 XOF.</p>
               </div>
             </div>
             <span className="text-xs font-bold text-indigo-300 bg-indigo-500/10 px-3 py-1 rounded-full border border-indigo-500/20">
-              Format Word (.docx) & PDF Haute Définition
+              Format Word (.docx) & PDF Haute Définition Sans Filigrane
             </span>
           </div>
 

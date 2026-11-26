@@ -22,6 +22,8 @@ interface DokyaInventoryViewProps {
   activeBusinessId?: string;
   onSelectBusiness?: (businessId: string) => void;
   onCreateInvoiceWithProduct?: (product: Product) => void;
+  isVip?: boolean;
+  onOpenPricing?: () => void;
 }
 
 export const DokyaInventoryView: React.FC<DokyaInventoryViewProps> = ({
@@ -29,7 +31,9 @@ export const DokyaInventoryView: React.FC<DokyaInventoryViewProps> = ({
   businesses,
   activeBusinessId: propBusinessId,
   onSelectBusiness,
-  onCreateInvoiceWithProduct
+  onCreateInvoiceWithProduct,
+  isVip = false,
+  onOpenPricing
 }) => {
   // Determine selected business
   const [selectedBusinessId, setSelectedBusinessId] = useState<string>(() => {

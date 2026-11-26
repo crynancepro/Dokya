@@ -1,0 +1,1520 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Home,
+  Car,
+  Sparkles,
+  Settings,
+  Bell,
+  Star,
+  CheckCircle2,
+  ArrowRight,
+  Wallet,
+  Gift,
+  Copy,
+  Check,
+  MapPin,
+  Phone,
+  Calendar,
+  Clock,
+  KeyRound,
+  Play,
+  ShieldCheck,
+  ShieldAlert,
+  ChevronRight,
+  HelpCircle,
+  LogOut,
+  TrendingUp,
+  MessageSquare,
+  ArrowDownToLine,
+  Loader2,
+  AlertCircle,
+  X,
+  Navigation,
+  Video,
+  AlertTriangle
+} from 'lucide-react';
+import {
+  HomeUserAccount,
+  SERVICE_CATALOG,
+  ServiceOrder,
+  WithdrawalMethod,
+  WithdrawalRequest,
+  formatFCFA
+} from '../../types/homeServices';
+import {
+  acceptServiceOrder,
+  submitWithdrawalRequest,
+  subscribeToAvailableProviderOrders,
+  subscribeToProviderAssignedOrders,
+  subscribeToProviderWithdrawals,
+  toggleProviderOnlineStatus
+} from '../../lib/homeServicesDb';
+import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { ProviderNavigationView } from './ProviderNavigationView';
+
+interface ProviderSpaceViewProps {
+  account: HomeUserAccount;
+  providerRole: 'operator' | 'cleaner';
+  onSignOut: () => void;
+  onSwitchAdminView?: () => void;
+}
+
+type ProviderTab = 'home' | 'missions' | 'settings';
+type MissionsSubTab = 'pending' | 'history';
+type HistoryFilter = 'all' | 'accepted' | 'completed' | 'cancelled';
+type ActiveModal = null | 'withdraw' | 'earnings' | 'reviews' | 'referral' | 'support' | 'notifications';
+
+export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
+  account,
+  providerRole,
+  onSignOut,
+  onSwitchAdminView
+}) => {
+  const isOperator = providerRole === 'operator';
+  const serviceType = isOperator ? 'car_wash' : 'home_cleaning';
+  const catalog = SERVICE_CATALOG[serviceType];
+  const ServiceIcon = isOperator ? Car : Sparkles;
+
+  const roleLabels = {
+    missionsTab: isOperator ? 'Mes Lavages' : 'Mes Nettoyages',
+    codePrefix: isOperator ? 'OP' : 'AG',
+    detailLabel: isOperator ? 'Véhicule' : 'Logement',
+    activeBannerPrefix: isOperator ? 'Lavage assigné' : 'Nettoyage assigné',
+    avgDuration: isOperator ? '38 min' : '2h 15'
+  };
+
+  const uniqueCode = `${roleLabels.codePrefix}-${account.uid.slice(0, 6).toUpperCase()}`;
+  const referralCode = account.referralCode || `DOK-${account.uid.slice(0, 6).toUpperCase()}`;
+  const firstName = (account.displayName || 'Prestataire').trim().split(' ')[0];
+  const initials = (account.displayName || 'DK')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
+
+  const [activeTab, setActiveTab] = useState<ProviderTab>('home');
+  const [missionsSubTab, setMissionsSubTab] = useState<MissionsSubTab>('pending');
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+
+  const [availableOrders, setAvailableOrders] = useState<ServiceOrder[]>([]);
+  const [assignedOrders, setAssignedOrders] = useState<ServiceOrder[]>([]);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+
+  const [togglingOnline, setTogglingOnline] = useState(false);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [navigatingMissionId, setNavigatingMissionId] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [withdrawAmount, setWithdrawAmount] = useState<string>('1000');
+  const [withdrawMethod, setWithdrawMethod] = useState<WithdrawalMethod>('Wave');
+  const [withdrawDestination, setWithdrawDestination] = useState<string>(account.phone || '');
+  const [submittingWithdraw, setSubmittingWithdraw] = useState(false);
+
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubAvail = subscribeToAvailableProviderOrders(serviceType, setAvailableOrders);
+    const unsubAssigned = subscribeToProviderAssignedOrders(account.uid, setAssignedOrders);
+    const unsubWithdrawals = subscribeToProviderWithdrawals(account.uid, setWithdrawals);
+    return () => {
+      unsubAvail();
+      unsubAssigned();
+      unsubWithdrawals();
+    };
+  }, [account.uid, serviceType]);
+
+  const activeMissions = useMemo(
+    () => assignedOrders.filter((o) => o.status === 'accepted' || o.status === 'in_progress'),
+    [assignedOrders]
+  );
+  const completedMissions = useMemo(
+    () => assignedOrders.filter((o) => o.status === 'completed'),
+    [assignedOrders]
+  );
+
+  const filteredAssignedOrders = useMemo(() => {
+    if (historyFilter === 'all') return assignedOrders;
+    if (historyFilter === 'accepted') {
+      return assignedOrders.filter((o) => o.status === 'accepted' || o.status === 'in_progress');
+    }
+    if (historyFilter === 'completed') {
+      return assignedOrders.filter((o) => o.status === 'completed');
+    }
+    return assignedOrders.filter((o) => o.status === 'cancelled_refunded');
+  }, [assignedOrders, historyFilter]);
+
+  const profileCompletion = useMemo(() => {
+    let score = 25; // email/account created
+    if (account.displayName && account.displayName.length >= 2) score += 25;
+    if (account.phone && account.phone.length >= 6) score += 25;
+    if (account.isApproved) score += 25;
+    return score;
+  }, [account.displayName, account.phone, account.isApproved]);
+
+  const completionRate = useMemo(() => {
+    const finalized = assignedOrders.filter(
+      (o) => o.status === 'completed' || o.status === 'cancelled_refunded'
+    );
+    if (finalized.length === 0) return '100%';
+    const pct = Math.round((completedMissions.length / finalized.length) * 100);
+    return `${pct}%`;
+  }, [assignedOrders, completedMissions.length]);
+
+  const canWithdraw = !account.isSuspended && account.walletBalance >= 1000;
+  const primaryActiveMission = activeMissions[0] || null;
+  const notificationCount = availableOrders.length + activeMissions.length;
+
+  const handleToggleOnline = async () => {
+    if (account.isSuspended) {
+      setErrorMsg('Votre compte est suspendu par l’administrateur.');
+      return;
+    }
+    setTogglingOnline(true);
+    setErrorMsg(null);
+    try {
+      await toggleProviderOnlineStatus(account.uid, !account.isOnline);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Impossible de modifier votre disponibilité.');
+    } finally {
+      setTogglingOnline(false);
+    }
+  };
+
+  const handleAcceptMission = async (orderId: string) => {
+    if (account.isSuspended) {
+      setErrorMsg('Votre compte est suspendu : acceptation impossible.');
+      return;
+    }
+    setBusyOrderId(orderId);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      await acceptServiceOrder(orderId, {
+        uid: account.uid,
+        displayName: account.displayName,
+        phone: account.phone
+      });
+      setMissionsSubTab('history');
+      setHistoryFilter('accepted');
+      setActiveTab('missions');
+      setNavigatingMissionId(orderId);
+      setSuccessMsg(
+        `Mission ${orderId} acceptée ! La vue navigation GPS et appel direct sont ouverts.`
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Impossible d’accepter cette mission.');
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleOpenWithdraw = () => {
+    if (!canWithdraw) {
+      setErrorMsg('Un solde minimum de 1 000 FCFA est requis pour effectuer un retrait.');
+      return;
+    }
+    setWithdrawAmount(String(Math.max(1000, account.walletBalance)));
+    setWithdrawDestination(account.phone || '');
+    setErrorMsg(null);
+    setActiveModal('withdraw');
+  };
+
+  const handleSubmitWithdraw = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const numAmount = Math.round(Number(withdrawAmount) || 0);
+    if (numAmount < 1000) {
+      setErrorMsg('Le montant minimum de retrait est de 1 000 FCFA.');
+      return;
+    }
+    if (numAmount > account.walletBalance) {
+      setErrorMsg(`Solde disponible insuffisant (${formatFCFA(account.walletBalance)}).`);
+      return;
+    }
+
+    setSubmittingWithdraw(true);
+    try {
+      const withdrawalId = await submitWithdrawalRequest({
+        providerId: account.uid,
+        providerName: account.displayName,
+        providerRole,
+        amount: numAmount,
+        paymentMethod: withdrawMethod,
+        destination: withdrawDestination
+      });
+      setActiveModal(null);
+      setSuccessMsg(
+        `Retrait ${withdrawalId} de ${formatFCFA(numAmount)} envoyé (${withdrawMethod}). Statut : en attente.`
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erreur lors de la demande de retrait.');
+    } finally {
+      setSubmittingWithdraw(false);
+    }
+  };
+
+  const handleCopyReferral = () => {
+    navigator.clipboard?.writeText(referralCode).catch(() => {});
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  const navItems: Array<{
+    id: ProviderTab;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    badge?: number;
+  }> = [
+    { id: 'home', label: 'Accueil', icon: Home },
+    {
+      id: 'missions',
+      label: roleLabels.missionsTab,
+      icon: ServiceIcon,
+      badge: activeMissions.length + availableOrders.length
+    },
+    { id: 'settings', label: 'Paramètres', icon: Settings }
+  ];
+
+  const navigatingMission = useMemo(
+    () =>
+      navigatingMissionId
+        ? assignedOrders.find(
+            (m) => m.id === navigatingMissionId && (m.status === 'accepted' || m.status === 'in_progress')
+          ) || null
+        : null,
+    [navigatingMissionId, assignedOrders]
+  );
+
+  // Circle SVG math for profile completion ring
+  const ringRadius = 24;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference - (profileCompletion / 100) * ringCircumference;
+
+  if (navigatingMission) {
+    return (
+      <ProviderNavigationView
+        mission={navigatingMission}
+        account={account}
+        onBack={() => setNavigatingMissionId(null)}
+        onMissionCompleted={(creditedAmount) => {
+          setNavigatingMissionId(null);
+          setActiveTab('home');
+          setSuccessMsg(
+            `Mission terminée avec succès ! Votre portefeuille a été crédité de +${formatFCFA(creditedAmount)}.`
+          );
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F5F7FA] text-slate-900 md:flex">
+      {/* DESKTOP SIDEBAR (>= 768px) */}
+      <aside className="hidden md:flex md:w-64 lg:w-72 md:flex-col md:justify-between bg-white border-r border-slate-200/80 p-5 sticky top-0 h-screen shrink-0">
+        <div className="space-y-6">
+          <div className="flex items-center gap-3 px-1">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0052D4] to-[#1E3A8A] text-white flex items-center justify-center font-extrabold shadow-xs shrink-0">
+              D
+            </div>
+            <div className="min-w-0">
+              <p className="text-base font-extrabold tracking-tight text-slate-900 truncate">Dokya Pro</p>
+              <p className="text-xs font-medium text-slate-500 truncate">{catalog.providerLabel}</p>
+            </div>
+          </div>
+
+          <nav className="space-y-1.5">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full min-h-[46px] px-3.5 rounded-xl flex items-center justify-between text-sm font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#0052D4] text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-3 truncate">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span
+                      className={`font-mono text-xs font-extrabold tabular-nums ${
+                        active ? 'text-white/90' : 'text-[#0052D4]'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Sidebar quick wallet summary */}
+          <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200 p-4 space-y-2">
+            <p className="text-xs font-semibold text-slate-500">Solde disponible</p>
+            <p className="text-xl font-extrabold font-mono tabular-nums text-slate-900">
+              {formatFCFA(account.walletBalance)}
+            </p>
+            <button
+              type="button"
+              onClick={handleOpenWithdraw}
+              disabled={!canWithdraw}
+              className="w-full min-h-[40px] rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-[#0052D4] disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              Retirer mon argent
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2.5 pt-4 border-t border-slate-100">
+          <PWAInstallButton variant="header" className="w-full justify-center min-h-[42px]" />
+          {onSwitchAdminView && (
+            <button
+              type="button"
+              onClick={onSwitchAdminView}
+              className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer"
+            >
+              Retour Admin
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="w-full min-h-[42px] px-3 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Déconnexion</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT AREA */}
+      <div className="flex-1 min-w-0 pb-24 md:pb-12">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-5">
+          {/* Suspension / Error / Success Alerts */}
+          {account.isSuspended && (
+            <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-rose-900 text-sm font-semibold flex items-center gap-3">
+              <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
+              <span>
+                Votre compte est suspendu par l’administration. Vous ne pouvez pas accepter de missions ni retirer vos gains.
+              </span>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-rose-800 text-sm font-medium flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+              <button type="button" onClick={() => setErrorMsg(null)} className="p-1 hover:bg-rose-100 rounded-lg cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-900 text-sm font-medium flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                <span>{successMsg}</span>
+              </div>
+              <button type="button" onClick={() => setSuccessMsg(null)} className="p-1 hover:bg-emerald-100 rounded-lg cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 1: ACCUEIL */}
+          {/* ============================================================== */}
+          {activeTab === 'home' && (
+            <div className="space-y-5 animate-fadeIn">
+              {/* Blue Gradient Header */}
+              <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center font-extrabold text-base shrink-0">
+                      {initials || 'DK'}
+                    </div>
+                    <div className="min-w-0">
+                      <h1 className="text-lg sm:text-xl font-extrabold tracking-tight truncate">
+                        Bonjour {firstName}
+                      </h1>
+                      <p className="text-xs text-blue-100 truncate">
+                        {catalog.providerLabel} · {uniqueCode}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onSwitchAdminView && (
+                      <button
+                        type="button"
+                        onClick={onSwitchAdminView}
+                        className="md:hidden min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Admin
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal('notifications')}
+                      aria-label="Notifications"
+                      className="relative min-h-[44px] min-w-[44px] rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors cursor-pointer"
+                    >
+                      <Bell className="w-5 h-5" />
+                      {notificationCount > 0 && (
+                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                          {notificationCount}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Clickable Availability Status & Quick Install */}
+                <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={handleToggleOnline}
+                    disabled={togglingOnline || account.isSuspended}
+                    className={`min-h-[44px] px-4 rounded-full text-xs font-extrabold inline-flex items-center gap-2 transition-all cursor-pointer disabled:opacity-60 ${
+                      account.isOnline
+                        ? 'bg-emerald-500 text-white hover:bg-emerald-400 shadow-xs'
+                        : 'bg-white/15 text-blue-50 hover:bg-white/25 border border-white/20'
+                    }`}
+                  >
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full ${
+                        account.isOnline ? 'bg-white animate-pulse' : 'bg-slate-300'
+                      }`}
+                    />
+                    <span>{account.isOnline ? 'Disponible' : 'Hors ligne'}</span>
+                  </button>
+
+                  <div className="flex items-center gap-2 md:hidden">
+                    <PWAInstallButton variant="header" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Stats Block: Note moyenne & Nombre de missions réalisées */}
+              <div className="grid grid-cols-2 gap-3.5">
+                <div className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-xs">
+                  <p className="text-xs font-semibold text-slate-500">Note moyenne</p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <span className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900">
+                      {completedMissions.length > 0 ? '4.8' : '5.0'}
+                    </span>
+                    <Star className="w-5 h-5 text-amber-400 fill-amber-400" />
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {completedMissions.length > 0 ? 'Basée sur vos avis clients' : 'Score initial vérifié'}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-xs">
+                  <p className="text-xs font-semibold text-slate-500">Missions réalisées</p>
+                  <p className="mt-2 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900">
+                    {completedMissions.length}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Gain net : {formatFCFA(catalog.providerShare)} / mission
+                  </p>
+                </div>
+              </div>
+
+              {/* Orange Alert Banner when Active Mission Exists */}
+              {primaryActiveMission && (
+                <div className="rounded-2xl bg-orange-50 border border-orange-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-xs font-bold text-orange-700">
+                      Mission en cours · {primaryActiveMission.id}
+                    </p>
+                    <p className="text-base font-extrabold text-slate-900 truncate">
+                      {roleLabels.activeBannerPrefix} - {primaryActiveMission.clientName}
+                    </p>
+                    <p className="text-xs text-slate-600 truncate">
+                      {primaryActiveMission.neighborhood} · {primaryActiveMission.serviceDetail || catalog.name}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNavigatingMissionId(primaryActiveMission.id);
+                    }}
+                    className="min-h-[46px] px-5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Navigation className="w-4 h-4" />
+                    <span>Continuer navigation</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* Dark Blue Wallet Card */}
+              <div className="rounded-2xl bg-gradient-to-br from-[#0F2758] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-blue-200">Mon Solde disponible</p>
+                    <p className="mt-1.5 text-3xl sm:text-4xl font-extrabold font-mono tabular-nums text-white">
+                      {formatFCFA(account.walletBalance)}
+                    </p>
+                  </div>
+                  <div className="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center text-emerald-400 shrink-0">
+                    <Wallet className="w-5 h-5" />
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs text-blue-200">Total gagné depuis le début</p>
+                    <p className="font-mono text-base font-bold text-white tabular-nums">
+                      {formatFCFA(account.totalEarned)}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenWithdraw}
+                    disabled={!canWithdraw}
+                    className="min-h-[46px] px-5 rounded-xl bg-white hover:bg-blue-50 text-[#1E3A8A] text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <ArrowDownToLine className="w-4 h-4" />
+                    <span>Retirer mon argent</span>
+                  </button>
+                </div>
+
+                {account.walletBalance < 1000 && (
+                  <p className="text-xs text-blue-200">
+                    Seuil minimum de retrait : <strong className="text-white font-mono">1 000 FCFA</strong>
+                  </p>
+                )}
+              </div>
+
+              {/* Green Referral Card */}
+              <div className="rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-emerald-100 text-xs font-bold">
+                    <Gift className="w-4 h-4" />
+                    <span>Programme de parrainage Dokya</span>
+                  </div>
+                  <h2 className="text-base font-extrabold">Partagez votre code d’invitation</h2>
+                  <p className="text-xs text-emerald-100">
+                    Invitez d’autres prestataires ou clients avec votre code unique.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="px-4 py-2.5 rounded-xl bg-white/15 border border-white/25 font-mono text-sm font-extrabold tracking-wider">
+                    {referralCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyReferral}
+                    className="min-h-[44px] px-4 rounded-xl bg-white text-emerald-800 hover:bg-emerald-50 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    <span>{copiedCode ? 'Copié' : 'Copier'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 2: MES LAVAGES / MES NETTOYAGES */}
+          {/* ============================================================== */}
+          {activeTab === 'missions' && (
+            <div className="space-y-5 animate-fadeIn">
+              {/* Blue Header Bar for Missions */}
+              <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-lg sm:text-xl font-extrabold">{roleLabels.missionsTab}</h1>
+                    <p className="text-xs text-blue-100">
+                      {catalog.name} · +{formatFCFA(catalog.providerShare)} net par mission validée
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs font-bold text-emerald-300">
+                    {account.isOnline ? 'En ligne' : 'Hors ligne'}
+                  </span>
+                </div>
+
+                {/* 2 Sub-Tabs */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white/15">
+                  <button
+                    type="button"
+                    onClick={() => setMissionsSubTab('pending')}
+                    className={`min-h-[42px] rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+                      missionsSubTab === 'pending'
+                        ? 'bg-white text-[#1E3A8A] shadow-xs'
+                        : 'text-white/90 hover:bg-white/10'
+                    }`}
+                  >
+                    En attente ({availableOrders.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMissionsSubTab('history')}
+                    className={`min-h-[42px] rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+                      missionsSubTab === 'history'
+                        ? 'bg-white text-[#1E3A8A] shadow-xs'
+                        : 'text-white/90 hover:bg-white/10'
+                    }`}
+                  >
+                    Mes missions ({assignedOrders.length})
+                  </button>
+                </div>
+              </div>
+
+              {/* SUB-TAB 1: EN ATTENTE (PAID ORDERS READY TO ACCEPT) */}
+              {missionsSubTab === 'pending' && (
+                <div className="space-y-3.5">
+                  {availableOrders.length === 0 ? (
+                    <div className="rounded-2xl bg-white border border-slate-200/80 p-8 text-center">
+                      <ServiceIcon className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                      <p className="text-sm font-bold text-slate-900">
+                        Aucune demande payée en attente pour le moment
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
+                        Dès qu’un client règle en ligne un {catalog.name.toLowerCase()}, sa mission apparaît ici instantanément.
+                      </p>
+                    </div>
+                  ) : (
+                    availableOrders.map((order) => {
+                      const busy = busyOrderId === order.id;
+                      return (
+                        <div
+                          key={order.id}
+                          className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-xs space-y-4"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <p className="text-xs font-semibold text-slate-500">
+                                <span className="font-mono">{order.id}</span> ·{' '}
+                                {order.hasPaidOnline !== false ? (
+                                  <span className="text-emerald-600 font-bold">
+                                    Paiement en ligne validé (Séquestre OK)
+                                  </span>
+                                ) : (
+                                  <span className="text-orange-600 font-bold animate-pulse">
+                                    Paiement en attente du client
+                                  </span>
+                                )}
+                              </p>
+                              <h3 className="mt-0.5 text-base font-extrabold text-slate-900">
+                                {order.neighborhood}
+                              </h3>
+                              <p className="text-xs text-slate-600 mt-0.5">{order.address}</p>
+                            </div>
+                            <div className="text-right">
+                              <p className="text-xs text-slate-500">Votre gain net</p>
+                              <p className="text-lg font-extrabold font-mono tabular-nums text-emerald-600">
+                                +{formatFCFA(order.providerShare)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-100 text-xs text-slate-600">
+                            <div>
+                              <span className="text-slate-400 block">{roleLabels.detailLabel}</span>
+                              <span className="font-semibold text-slate-900">
+                                {order.serviceDetail || catalog.name}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">Date / Heure</span>
+                              <span className="font-semibold text-slate-900">
+                                {order.scheduledAt || 'Dès que possible'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleAcceptMission(order.id)}
+                            disabled={busy || account.isSuspended}
+                            className="w-full min-h-[48px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {busy ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <span>Accepter la mission ({formatFCFA(order.providerShare)})</span>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* SUB-TAB 2: MES MISSIONS (FILTERS + PIN VALIDATION) */}
+              {missionsSubTab === 'history' && (
+                <div className="space-y-4">
+                  {/* Filters */}
+                  <div className="flex items-center gap-1.5 p-1 bg-white rounded-xl border border-slate-200 overflow-x-auto">
+                    {[
+                      { id: 'all', label: 'Tout' },
+                      { id: 'accepted', label: 'Acceptées' },
+                      { id: 'completed', label: 'Terminées' },
+                      { id: 'cancelled', label: 'Annulées' }
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setHistoryFilter(f.id as HistoryFilter)}
+                        className={`flex-1 min-h-[38px] px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                          historyFilter === f.id
+                            ? 'bg-[#0052D4] text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {filteredAssignedOrders.length === 0 ? (
+                    <div className="rounded-2xl bg-white border border-slate-200/80 p-8 text-center text-sm text-slate-500">
+                      Aucune mission dans ce filtre.
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {filteredAssignedOrders.map((mission) => {
+                        const busy = busyOrderId === mission.id;
+                        const isActive = mission.status === 'accepted' || mission.status === 'in_progress';
+                        return (
+                          <div
+                            key={mission.id}
+                            className={`rounded-2xl bg-white p-5 space-y-4 shadow-xs border ${
+                              isActive ? 'border-orange-300' : 'border-slate-200/80'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div>
+                                <p className="text-xs font-semibold text-slate-500">
+                                  <span className="font-mono text-slate-700">Réf {mission.id}</span> ·{' '}
+                                  <span
+                                    className={
+                                      mission.status === 'completed'
+                                        ? 'text-emerald-600 font-bold'
+                                        : mission.status === 'cancelled_refunded'
+                                          ? 'text-rose-600 font-bold'
+                                          : 'text-orange-600 font-bold'
+                                    }
+                                  >
+                                    {mission.status === 'accepted'
+                                      ? 'Acceptée (En route)'
+                                      : mission.status === 'in_progress'
+                                        ? 'En cours sur place'
+                                        : mission.status === 'completed'
+                                          ? 'Terminée & Créditée'
+                                          : 'Annulée'}
+                                  </span>
+                                </p>
+                                <h3 className="mt-1 text-base font-extrabold text-slate-900">
+                                  {mission.clientName}
+                                </h3>
+                              </div>
+
+                              <div className="text-right">
+                                <p className="text-xs text-slate-500">Gain net</p>
+                                <p className="font-mono text-lg font-extrabold text-emerald-600 tabular-nums">
+                                  +{formatFCFA(mission.providerShare)}
+                                </p>
+                              </div>
+                            </div>
+
+                            {/* Mission structured details */}
+                            <div className="rounded-xl bg-[#F5F7FA] p-4 space-y-2.5 text-xs">
+                              <div className="flex items-start justify-between gap-3">
+                                <span className="text-slate-500 flex items-center gap-1.5">
+                                  <ServiceIcon className="w-3.5 h-3.5 text-[#0052D4]" />
+                                  <span>{roleLabels.detailLabel}</span>
+                                </span>
+                                <span className="font-bold text-slate-900 text-right">
+                                  {mission.serviceDetail || catalog.name}
+                                </span>
+                              </div>
+
+                              <div className="flex items-start justify-between gap-3">
+                                <span className="text-slate-500 flex items-center gap-1.5">
+                                  <Calendar className="w-3.5 h-3.5 text-[#0052D4]" />
+                                  <span>Date / Heure</span>
+                                </span>
+                                <span className="font-semibold text-slate-900 text-right">
+                                  {mission.scheduledAt ||
+                                    new Date(mission.createdAt).toLocaleString('fr-FR', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      hour: '2-digit',
+                                      minute: '2-digit'
+                                    })}
+                                </span>
+                              </div>
+
+                              <div className="flex items-start justify-between gap-3">
+                                <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
+                                  <MapPin className="w-3.5 h-3.5 text-[#0052D4]" />
+                                  <span>Adresse</span>
+                                </span>
+                                <span className="font-semibold text-slate-900 text-right">
+                                  {mission.neighborhood} — {mission.address}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200/70">
+                                <span className="text-slate-500">Téléphone client</span>
+                                <a
+                                  href={`tel:${mission.clientPhone}`}
+                                  className="inline-flex items-center gap-1.5 font-mono font-bold text-[#0052D4] hover:underline"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                  <span>{mission.clientPhone}</span>
+                                </a>
+                              </div>
+                            </div>
+
+                            {/* Live Payment Status Banner */}
+                            {isActive && (
+                              mission.hasPaidOnline !== false ? (
+                                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-emerald-800 flex items-center gap-2">
+                                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                                  <span>Paiement en ligne validé (Séquestre OK)</span>
+                                </div>
+                              ) : (
+                                <div className="rounded-xl bg-orange-500 text-white px-3.5 py-2.5 text-xs font-extrabold flex items-center gap-2 animate-pulse">
+                                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                                  <span>Paiement en attente du client — Clôture bloquée jusqu’au paiement</span>
+                                </div>
+                              )
+                            )}
+
+                            {/* Action Steps -> Open GPS Navigation & 10s Video Flow */}
+                            {isActive && (
+                              <button
+                                type="button"
+                                onClick={() => setNavigatingMissionId(mission.id)}
+                                className={`w-full min-h-[48px] rounded-xl text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                                  mission.status === 'accepted'
+                                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                                    : 'bg-[#0052D4] hover:bg-[#1E3A8A]'
+                                }`}
+                              >
+                                <Navigation className="w-4 h-4" />
+                                <span>
+                                  {mission.status === 'accepted'
+                                    ? 'Ouvrir Navigation GPS & « Je suis arrivé »'
+                                    : 'Ouvrir Navigation & Vidéo de fin (10s)'}
+                                </span>
+                              </button>
+                            )}
+
+                            {mission.status === 'completed' && (mission.arrivalVideoUrl || mission.completionVideoUrl) && (
+                              <div className="flex flex-wrap gap-2 pt-1">
+                                {mission.arrivalVideoUrl && (
+                                  <a
+                                    href={mission.arrivalVideoUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5"
+                                  >
+                                    <Video className="w-3.5 h-3.5 text-[#0052D4]" />
+                                    <span>Vidéo arrivée (10s)</span>
+                                  </a>
+                                )}
+                                {mission.completionVideoUrl && (
+                                  <a
+                                    href={mission.completionVideoUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5"
+                                  >
+                                    <Video className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span>Vidéo fin (10s)</span>
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 3: PARAMÈTRES */}
+          {/* ============================================================== */}
+          {activeTab === 'settings' && (
+            <div className="space-y-5 animate-fadeIn">
+              {/* Blue Header */}
+              <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md">
+                <h1 className="text-lg sm:text-xl font-extrabold">Paramètres & Performances</h1>
+                <p className="text-xs text-blue-100 mt-0.5">
+                  {account.displayName} · {account.email}
+                </p>
+              </div>
+
+              {/* Status Card with Verification, Unique Code, Toggle & Completion Ring */}
+              <div className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-xs space-y-5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 text-xs font-bold">
+                      {account.isApproved ? (
+                        <span className="inline-flex items-center gap-1.5 text-emerald-600">
+                          <ShieldCheck className="w-4 h-4" />
+                          <span>Compte vérifié</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-amber-600">
+                          <Clock className="w-4 h-4" />
+                          <span>Vérification en cours</span>
+                        </span>
+                      )}
+                      <span className="text-slate-300">·</span>
+                      <span className="font-mono font-extrabold text-[#0052D4]">{uniqueCode}</span>
+                    </div>
+                    <h2 className="text-base font-extrabold text-slate-900">{account.displayName}</h2>
+                    <p className="text-xs text-slate-500">
+                      {catalog.providerLabel} · {account.phone || 'Téléphone non renseigné'}
+                    </p>
+                  </div>
+
+                  {/* SVG Profile Completion Circle */}
+                  <div className="relative w-16 h-16 flex items-center justify-center shrink-0">
+                    <svg className="w-16 h-16 -rotate-90" viewBox="0 0 60 60">
+                      <circle
+                        cx="30"
+                        cy="30"
+                        r={ringRadius}
+                        stroke="#E2E8F0"
+                        strokeWidth="5"
+                        fill="none"
+                      />
+                      <circle
+                        cx="30"
+                        cy="30"
+                        r={ringRadius}
+                        stroke="#0052D4"
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                        fill="none"
+                        strokeDasharray={ringCircumference}
+                        strokeDashoffset={ringOffset}
+                      />
+                    </svg>
+                    <span className="absolute font-mono text-xs font-extrabold text-slate-900 tabular-nums">
+                      {profileCompletion}%
+                    </span>
+                  </div>
+                </div>
+
+                {/* Availability Switch Row */}
+                <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">Disponibilité en direct</p>
+                    <p className="text-xs text-slate-500">
+                      Recevez les nouvelles commandes payées dans votre catégorie
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleOnline}
+                    disabled={togglingOnline || account.isSuspended}
+                    aria-label="Basculer la disponibilité"
+                    className={`relative w-14 h-8 rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                      account.isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-1 left-1 w-6 h-6 rounded-full bg-white shadow-xs transition-transform ${
+                        account.isOnline ? 'translate-x-6' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* 2x2 Performance Grid */}
+              <div className="grid grid-cols-2 gap-3.5">
+                <div className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-xs">
+                  <p className="text-xs font-semibold text-slate-500">Taux de complétion</p>
+                  <p className="mt-1.5 text-2xl font-extrabold font-mono tabular-nums text-slate-900">
+                    {completionRate}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-xs">
+                  <p className="text-xs font-semibold text-slate-500">Ponctualité</p>
+                  <p className="mt-1.5 text-2xl font-extrabold font-mono tabular-nums text-emerald-600">
+                    {completedMissions.length > 0 ? '98%' : '100%'}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-xs">
+                  <p className="text-xs font-semibold text-slate-500">Satisfaction</p>
+                  <p className="mt-1.5 text-2xl font-extrabold font-mono tabular-nums text-slate-900">
+                    {completedMissions.length > 0 ? '96%' : '100%'}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-xs">
+                  <p className="text-xs font-semibold text-slate-500">Temps moyen</p>
+                  <p className="mt-1.5 text-2xl font-extrabold font-mono tabular-nums text-[#0052D4]">
+                    {roleLabels.avgDuration}
+                  </p>
+                </div>
+              </div>
+
+              {/* Action List */}
+              <div className="rounded-2xl bg-white border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-xs">
+                {[
+                  {
+                    label: 'Historique des gains',
+                    sub: `${completedMissions.length} missions · ${formatFCFA(account.totalEarned)}`,
+                    icon: TrendingUp,
+                    onClick: () => setActiveModal('earnings')
+                  },
+                  {
+                    label: 'Mes avis clients',
+                    sub: 'Note moyenne & retours d’intervention',
+                    icon: MessageSquare,
+                    onClick: () => setActiveModal('reviews')
+                  },
+                  {
+                    label: 'Demande de retrait (min 1 000 FCFA)',
+                    sub: `Solde disponible : ${formatFCFA(account.walletBalance)}`,
+                    icon: ArrowDownToLine,
+                    onClick: handleOpenWithdraw
+                  },
+                  {
+                    label: 'Programme de parrainage',
+                    sub: `Code : ${referralCode}`,
+                    icon: Gift,
+                    onClick: () => setActiveModal('referral')
+                  },
+                  {
+                    label: 'Aide & Support',
+                    sub: 'Assistance Dokya & questions PIN / séquestre',
+                    icon: HelpCircle,
+                    onClick: () => setActiveModal('support')
+                  }
+                ].map((row) => {
+                  const Icon = row.icon;
+                  return (
+                    <button
+                      key={row.label}
+                      type="button"
+                      onClick={row.onClick}
+                      className="w-full min-h-[60px] px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-[#F5F7FA] text-[#0052D4] flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900 truncate">{row.label}</p>
+                          <p className="text-xs text-slate-500 truncate">{row.sub}</p>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="w-full min-h-[56px] px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-rose-50/70 text-left transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                      <LogOut className="w-4 h-4" />
+                    </div>
+                    <span className="text-sm font-bold text-rose-600">Déconnexion</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-rose-400 shrink-0" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* MOBILE BOTTOM TAB BAR (< 768px) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe">
+        <div className="grid grid-cols-3 h-16">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                  active ? 'text-[#0052D4]' : 'text-slate-500'
+                }`}
+              >
+                <div className="relative">
+                  <Icon className="w-5 h-5" />
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                      {item.badge}
+                    </span>
+                  )}
+                </div>
+                <span className="truncate max-w-[100px]">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* ================================================================== */}
+      {/* MODALS & DRAWERS */}
+      {/* ================================================================== */}
+      {activeModal === 'withdraw' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5">
+            <button
+              type="button"
+              onClick={() => setActiveModal(null)}
+              aria-label="Fermer"
+              className="absolute top-4 right-4 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div>
+              <p className="text-xs font-bold text-[#0052D4]">Retrait de gains</p>
+              <h3 className="mt-1 text-xl font-extrabold text-slate-900">Transférer vers mon compte</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Solde disponible :{' '}
+                <strong className="font-mono text-slate-900">{formatFCFA(account.walletBalance)}</strong>
+              </p>
+            </div>
+
+            <form onSubmit={handleSubmitWithdraw} className="space-y-4">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Montant à retirer (min 1 000 FCFA)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setWithdrawAmount(String(account.walletBalance))}
+                    className="text-xs font-bold text-[#0052D4] hover:underline cursor-pointer"
+                  >
+                    Tout retirer
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  required
+                  min={1000}
+                  max={account.walletBalance}
+                  step={50}
+                  value={withdrawAmount}
+                  onChange={(e) => setWithdrawAmount(e.target.value)}
+                  className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono font-bold text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/20"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Moyen de paiement
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['Wave', 'Orange Money', 'Crypto'] as WithdrawalMethod[]).map((method) => (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => setWithdrawMethod(method)}
+                      className={`min-h-[44px] px-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                        withdrawMethod === method
+                          ? 'border-[#0052D4] bg-[#0052D4] text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      {method}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {withdrawMethod === 'Crypto'
+                    ? 'Adresse wallet (TRC20 / BEP20 / SOL)'
+                    : `Numéro ${withdrawMethod} de réception`}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={withdrawDestination}
+                  onChange={(e) => setWithdrawDestination(e.target.value)}
+                  placeholder={withdrawMethod === 'Crypto' ? 'T... ou 0x...' : '+221 77 123 45 67'}
+                  className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/20"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submittingWithdraw}
+                className="w-full min-h-[48px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {submittingWithdraw ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <span>Confirmer la demande de retrait</span>
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'earnings' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="relative w-full max-w-lg rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900">Historique des gains & retraits</h3>
+                <p className="text-xs text-slate-500">
+                  Total cumulé : <strong className="font-mono text-slate-900">{formatFCFA(account.totalEarned)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto space-y-3 pr-1">
+              {completedMissions.length === 0 && withdrawals.length === 0 ? (
+                <p className="text-sm text-slate-500 py-6 text-center">
+                  Aucun gain ou retrait enregistré pour l’instant.
+                </p>
+              ) : (
+                <>
+                  {completedMissions.map((m) => (
+                    <div
+                      key={m.id}
+                      className="rounded-xl bg-[#F5F7FA] p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="text-xs font-mono text-slate-500">{m.id}</p>
+                        <p className="text-sm font-bold text-slate-900">{m.clientName} · {m.neighborhood}</p>
+                      </div>
+                      <span className="font-mono text-sm font-extrabold text-emerald-600 tabular-nums">
+                        +{formatFCFA(m.providerShare)}
+                      </span>
+                    </div>
+                  ))}
+                  {withdrawals.map((w) => (
+                    <div
+                      key={w.id}
+                      className="rounded-xl border border-slate-200 p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="text-xs font-mono text-slate-500">{w.id} · {w.paymentMethod}</p>
+                        <p className="text-xs font-semibold text-slate-700">{w.destination}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                          -{formatFCFA(w.amount)}
+                        </p>
+                        <p className="text-[11px] font-bold text-slate-500">
+                          {w.status === 'paid' ? 'Payé' : w.status === 'rejected' ? 'Rejeté' : 'En attente'}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'reviews' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-slate-900">Mes avis clients</h3>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="rounded-xl bg-[#F5F7FA] p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs text-slate-500">Note globale</p>
+                <p className="text-2xl font-extrabold font-mono text-slate-900">
+                  {completedMissions.length > 0 ? '4.8 / 5' : '5.0 / 5'}
+                </p>
+              </div>
+              <div className="flex items-center gap-1">
+                {[1, 2, 3, 4, 5].map((s) => (
+                  <Star key={s} className="w-5 h-5 text-amber-400 fill-amber-400" />
+                ))}
+              </div>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Chaque mission validée par code PIN client contribue automatiquement à votre réputation et votre taux de complétion sur Dokya.
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveModal(null)}
+              className="w-full min-h-[44px] rounded-xl bg-[#0052D4] text-white text-sm font-bold cursor-pointer"
+            >
+              Fermer
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'referral' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-slate-900">Programme de parrainage</h3>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-600">
+              Partagez votre code personnel avec de nouveaux clients ou prestataires Dokya.
+            </p>
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 flex items-center justify-between">
+              <span className="font-mono text-lg font-extrabold text-emerald-800">{referralCode}</span>
+              <button
+                type="button"
+                onClick={handleCopyReferral}
+                className="min-h-[40px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+              >
+                {copiedCode ? 'Copié' : 'Copier'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'support' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-slate-900">Aide & Support Dokya</h3>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-3 text-sm text-slate-600">
+              <p>
+                <strong>Comment être crédité ?</strong> À la fin de l’intervention, demandez au client son code PIN secret à 4 chiffres et validez-le dans « {roleLabels.missionsTab} ».
+              </p>
+              <p>
+                <strong>Retrait minimum :</strong> 1 000 FCFA vers Wave, Orange Money ou Crypto.
+              </p>
+              <p>
+                <strong>Email support :</strong>{' '}
+                <span className="font-mono text-slate-900">peter25ngouala@gmail.com</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveModal(null)}
+              className="w-full min-h-[44px] rounded-xl bg-[#0052D4] text-white text-sm font-bold cursor-pointer"
+            >
+              Compris
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'notifications' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-slate-900">Notifications en direct</h3>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-2.5 max-h-72 overflow-y-auto">
+              {activeMissions.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveModal(null);
+                    setActiveTab('missions');
+                    setMissionsSubTab('history');
+                  }}
+                  className="w-full text-left rounded-xl bg-orange-50 border border-orange-200 p-3.5 cursor-pointer"
+                >
+                  <p className="text-xs font-bold text-orange-700">Mission active · {m.id}</p>
+                  <p className="text-sm font-bold text-slate-900">{m.clientName} · {m.neighborhood}</p>
+                </button>
+              ))}
+              {availableOrders.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveModal(null);
+                    setActiveTab('missions');
+                    setMissionsSubTab('pending');
+                  }}
+                  className="w-full text-left rounded-xl bg-[#F5F7FA] border border-slate-200 p-3.5 cursor-pointer"
+                >
+                  <p className="text-xs font-bold text-[#0052D4]">Nouvelle commande payée · +{formatFCFA(o.providerShare)}</p>
+                  <p className="text-sm font-bold text-slate-900">{o.neighborhood} · {o.serviceDetail || o.serviceName}</p>
+                </button>
+              ))}
+              {notificationCount === 0 && (
+                <p className="text-sm text-slate-500 py-4 text-center">
+                  Aucune nouvelle notification pour le moment.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

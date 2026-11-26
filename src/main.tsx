@@ -1,18 +1,29 @@
-import {StrictMode} from 'react';
-import {createRoot} from 'react-dom/client';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import RootApp from './RootApp.tsx';
-import { LocaleProvider } from './contexts/LocaleContext';
-import { PricingProvider } from './contexts/PricingContext';
 import './index.css';
+
+if (typeof window !== 'undefined') {
+  (window as any).gm_authFailure = () => {
+    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  };
+  const origError = console.error;
+  console.error = (...args: unknown[]) => {
+    origError.apply(console, args);
+    const msg = args.map((a) => String(a)).join(' ');
+    if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
+      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    }
+  };
+
+  if ('serviceWorker' in navigator) {
+    registerSW({ immediate: true });
+  }
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <LocaleProvider>
-      <PricingProvider>
-        <RootApp />
-      </PricingProvider>
-    </LocaleProvider>
-  </StrictMode>,
+    <RootApp />
+  </StrictMode>
 );
-
-

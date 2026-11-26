@@ -475,7 +475,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
         const discountAmount = contextResult.discountAmount;
         const finalAmount = Math.max(0, rawPrice - discountAmount);
         const isFree = finalAmount === 0;
-        const discountLabel = promoItem.discountType === 'percentage' ? `-${promoItem.discountValue}%` : `-${promoItem.discountValue} FCFA`;
+        const discountLabel = promoItem.discountType === 'percentage' ? `-${promoItem.discountValue}%` : `-${promoItem.discountValue} XOF`;
 
         const promoInfo: AppliedPromoInfo = {
           code: cleanCode,
@@ -487,7 +487,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
           isFree,
           message: isFree 
             ? `Code "${cleanCode}" appliqué : Déblocage 100% Gratuit !` 
-            : `Code "${cleanCode}" appliqué : ${discountLabel} (-${discountAmount.toLocaleString('fr-FR')} FCFA)`,
+            : `Code "${cleanCode}" appliqué : ${discountLabel} (-${discountAmount.toLocaleString('fr-FR')} XOF)`,
           discountLabel
         };
 
@@ -515,7 +515,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
           : Math.min(rawPrice, item.val);
         const finalAmount = Math.max(0, rawPrice - discountAmount);
         const isFree = finalAmount === 0;
-        const discountLabel = item.type === 'percentage' ? `-${item.val}%` : `-${item.val} FCFA`;
+        const discountLabel = item.type === 'percentage' ? `-${item.val}%` : `-${item.val} XOF`;
 
         const promoInfo: AppliedPromoInfo = {
           code: cleanCode,
@@ -527,7 +527,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
           isFree,
           message: isFree 
             ? `Code "${cleanCode}" appliqué : Déblocage 100% Gratuit !` 
-            : `Code "${cleanCode}" appliqué : ${discountLabel} (-${discountAmount.toLocaleString('fr-FR')} FCFA)`,
+            : `Code "${cleanCode}" appliqué : ${discountLabel} (-${discountAmount.toLocaleString('fr-FR')} XOF)`,
           discountLabel
         };
 
@@ -548,7 +548,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
   // Wallet Instant Payment (For document or subscription)
   const handlePayWithWallet = async () => {
     if (!hasEnoughBalance) {
-      setErrorMessage(`Solde insuffisant (${safeBalance.toLocaleString('fr-FR')} FCFA).`);
+      setErrorMessage(`Solde insuffisant (${safeBalance.toLocaleString('fr-FR')} XOF).`);
       return;
     }
 
@@ -625,7 +625,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
           setValidationDetails({
             txId: payData.transactionId || rawTxId,
             amount: payablePrice,
-            message: `Abonnement "${planTitle}" activé avec succès ! Débit de ${priceInFCFA.toLocaleString('fr-FR')} FCFA (${payablePrice.toFixed(2)} $) sur votre solde Dokya Wallet.`,
+            message: `Abonnement "${planTitle}" activé avec succès ! Débit de ${priceInFCFA.toLocaleString('fr-FR')} XOF sur votre solde Dokya Wallet.`,
             unlockedTitle: planTitle,
             senderPhone: fullPhone
           });
@@ -703,7 +703,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
           setValidationDetails({
             txId: payData.transactionId || rawTxId,
             amount: payablePrice,
-            message: `Débit de ${priceInFCFA.toLocaleString('fr-FR')} FCFA (${payablePrice.toFixed(2)} $) effectué sur votre solde Dokya Wallet. Document débloqué avec succès !`,
+            message: `Débit de ${priceInFCFA.toLocaleString('fr-FR')} XOF effectué sur votre solde Dokya Wallet. Document débloqué avec succès !`,
             unlockedTitle: documentTitle,
             senderPhone: fullPhone
           });
@@ -733,12 +733,12 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
     // Validation spécifique par méthode
     if (rechargeMethod === 'crypto') {
       if (cleanAmount < 10000) {
-        setErrorMessage("Le montant minimum pour un rechargement en cryptomonnaie est de 10 000 FCFA.");
+        setErrorMessage("Le montant minimum pour un rechargement en cryptomonnaie est de 10 000 XOF.");
         return;
       }
     } else {
       if (cleanAmount < 300) {
-        setErrorMessage("Le montant minimal de rechargement est de 300 FCFA.");
+        setErrorMessage("Le montant minimal de rechargement est de 300 XOF.");
         return;
       }
 
@@ -935,7 +935,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
       : `${selectedCountry.dialCode} (Numéro non renseigné)`;
 
     const titleContext = activeMode === 'recharge' 
-      ? `Recharge Solde (${payablePrice.toLocaleString('fr-FR')} FCFA)` 
+      ? `Recharge Solde (${payablePrice.toLocaleString('fr-FR')} XOF)` 
       : activeMode === 'subscription' 
         ? `Abonnement ${planTitle}` 
         : `${documentTypeLabel} : ${documentTitle}`;
@@ -1235,7 +1235,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                       <span className="text-xs font-bold text-slate-300">Solde actuel :</span>
                     </div>
                     <span className="text-xs font-mono font-black text-emerald-400">
-                      {safeBalance.toLocaleString('fr-FR')} FCFA
+                      {safeBalance.toLocaleString('fr-FR')} XOF
                     </span>
                   </div>
 
@@ -1297,7 +1297,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                           <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block">
                             Montant de recharge Mobile Money :
                           </label>
-                          <span className="text-[10px] font-semibold text-slate-400">Min. 300 FCFA</span>
+                          <span className="text-[10px] font-semibold text-slate-400">Min. 300 XOF</span>
                         </div>
 
                         {/* Boutons rapides : [500 F] [1000 F] [2000 F] [5000 F] [10000 F] */}
@@ -1332,7 +1332,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                             type="number"
                             min={300}
                             step={100}
-                            placeholder="Autre montant libre (min. 300 FCFA)..."
+                            placeholder="Autre montant libre (min. 300 XOF)..."
                             value={customRechargeInput}
                             onChange={(e) => {
                               const rawVal = e.target.value;
@@ -1357,15 +1357,15 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                             }`}
                           />
                           <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 pointer-events-none">
-                            FCFA
+                            XOF
                           </span>
                         </div>
 
-                        {/* Message de validation immédiat si < 300 FCFA */}
+                        {/* Message de validation immédiat si < 300 XOF */}
                         {payablePrice < 300 && (
                           <p className="mt-1.5 text-xs text-rose-400 font-semibold flex items-center gap-1.5 animate-in fade-in">
                             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                            <span>Le montant minimal de rechargement est de 300 FCFA</span>
+                            <span>Le montant minimal de rechargement est de 300 XOF</span>
                           </p>
                         )}
                       </div>
@@ -1418,7 +1418,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                           ) : (
                             <>
                               <QrCode className="w-4 h-4" />
-                              <span>Payer via Mobile Money ({Math.max(0, payablePrice).toLocaleString('fr-FR')} FCFA)</span>
+                              <span>Payer via Mobile Money ({Math.max(0, payablePrice).toLocaleString('fr-FR')} XOF)</span>
                               <ArrowRight className="w-4 h-4" />
                             </>
                           )}
@@ -1432,14 +1432,14 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                   {/* ========================================================================= */}
                   {rechargeMethod === 'crypto' && (
                     <div className="space-y-3.5 animate-in fade-in duration-200">
-                      {/* Notice Règle obligatoire : Minimum 10 000 FCFA */}
+                      {/* Notice Règle obligatoire : Minimum 10 000 XOF */}
                       <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs">
                         <div className="flex items-center gap-1.5 text-amber-300 font-black">
                           <AlertCircle className="w-4 h-4 shrink-0" />
                           <span>Règle Crypto Money Fusion</span>
                         </div>
                         <p className="text-amber-200/90 text-[11px] mt-0.5">
-                          Montant minimum obligatoire : <strong>10 000 FCFA</strong>. Crédit automatique en FCFA sur votre compte après confirmation blockchain.
+                          Montant minimum obligatoire : <strong>10 000 XOF</strong>. Crédit automatique en XOF sur votre compte après confirmation blockchain.
                         </p>
                       </div>
 
@@ -1449,7 +1449,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                           <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block">
                             Montant de recharge Crypto :
                           </label>
-                          <span className="text-[10px] font-semibold text-amber-400">Min. 10 000 FCFA</span>
+                          <span className="text-[10px] font-semibold text-amber-400">Min. 10 000 XOF</span>
                         </div>
 
                         {/* Boutons rapides : [10 000 F] [20 000 F] [50 000 F] [100 000 F] */}
@@ -1484,7 +1484,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                             type="number"
                             min={10000}
                             step={1000}
-                            placeholder="Montant personnalisé (min. 10 000 FCFA)..."
+                            placeholder="Montant personnalisé (min. 10 000 XOF)..."
                             value={customRechargeInput}
                             onChange={(e) => {
                               const rawVal = e.target.value;
@@ -1509,15 +1509,15 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                             }`}
                           />
                           <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 pointer-events-none">
-                            FCFA
+                            XOF
                           </span>
                         </div>
 
-                        {/* RÈGLE ABSOLUE : Message d'erreur instantané si < 10 000 FCFA */}
+                        {/* RÈGLE ABSOLUE : Message d'erreur instantané si < 10 000 XOF */}
                         {payablePrice < 10000 && (
                           <div className="mt-2 p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold flex items-center gap-2 animate-in fade-in">
                             <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                            <span>Le montant minimum pour un rechargement en cryptomonnaie est de 10 000 FCFA.</span>
+                            <span>Le montant minimum pour un rechargement en cryptomonnaie est de 10 000 XOF.</span>
                           </div>
                         )}
                       </div>
@@ -1580,7 +1580,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                           ) : (
                             <>
                               <Zap className="w-4 h-4 text-amber-200" />
-                              <span>Payer en Crypto ({Math.max(0, payablePrice).toLocaleString('fr-FR')} FCFA)</span>
+                              <span>Payer en Crypto ({Math.max(0, payablePrice).toLocaleString('fr-FR')} XOF)</span>
                               <ArrowRight className="w-4 h-4" />
                             </>
                           )}
@@ -1622,11 +1622,6 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                           {formatPrice(payablePrice, userCurrency)}
                         </div>
                       )}
-                      {userCurrency !== 'XOF' && userCurrency !== 'XAF' && (
-                        <div className="text-xs font-bold text-amber-300/90 font-sans">
-                          ≈ {formatPrice(payablePrice, 'XOF')}
-                        </div>
-                      )}
                       <div className="text-[10px] text-slate-400">
                         {planId === 'annual' ? '/ an' : planId === 'semester' ? '/ 6 mois' : '/ mois'}
                       </div>
@@ -1658,11 +1653,6 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                       ) : (
                         <div className="text-base font-black text-emerald-400 font-mono">
                           {formatPrice(payablePrice, userCurrency)}
-                        </div>
-                      )}
-                      {userCurrency !== 'XOF' && userCurrency !== 'XAF' && (
-                        <div className="text-xs font-bold text-emerald-300/90 font-sans">
-                          ≈ {formatPrice(payablePrice, 'XOF')}
                         </div>
                       )}
                       <div className="text-[10px] text-slate-400">Paiement à l'acte</div>
@@ -1759,7 +1749,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                     className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-sm transition-all shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Gift className="w-5 h-5" />
-                    <span>Débloquer Gratuitement (0 FCFA)</span>
+                    <span>Débloquer Gratuitement (0 XOF)</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -1791,7 +1781,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                         <div className="flex items-center justify-between">
                           <p className="text-sm font-black text-white">Votre Solde Dokya</p>
                           <span className={`text-xs font-mono font-bold ${hasEnoughBalance ? 'text-emerald-400' : 'text-amber-400'}`}>
-                            {safeBalance.toLocaleString('fr-FR')} FCFA
+                            {safeBalance.toLocaleString('fr-FR')} XOF
                           </span>
                         </div>
                         <p className="text-xs text-slate-400 mt-1">
@@ -1843,7 +1833,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                         className="w-full py-4 px-4 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-sm transition-all shadow-xl shadow-amber-500/20 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
                       >
                         <Wallet className="w-4 h-4" />
-                        <span>Recharger mon solde (+{Math.max(300, priceInFCFA - safeBalance).toLocaleString('fr-FR')} FCFA nécessaires)</span>
+                        <span>Recharger mon solde (+{Math.max(300, priceInFCFA - safeBalance).toLocaleString('fr-FR')} XOF nécessaires)</span>
                         <ArrowRight className="w-4 h-4" />
                       </button>
                     )}
@@ -1923,7 +1913,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-slate-400">Montant :</span>
-                      <span className="font-bold text-slate-100">{payablePrice.toLocaleString('fr-FR')} FCFA</span>
+                      <span className="font-bold text-slate-100">{payablePrice.toLocaleString('fr-FR')} XOF</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-slate-400">Statut du Guichet :</span>
@@ -1937,7 +1927,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                   {/* Optional WhatsApp Direct Link while waiting */}
                   <div className="pt-1">
                     <a
-                      href={`https://wa.me/221789619088?text=${encodeURIComponent(`Bonjour Dokya, j'ai soumis mon reçu de ${payablePrice} FCFA pour ${documentTitle || (activeMode === 'subscription' ? planTitle : 'mon document')} (Réf: ${activePendingTxId || 'TX'}). Pouvez-vous valider rapidement ?`)}`}
+                      href={`https://wa.me/221789619088?text=${encodeURIComponent(`Bonjour Dokya, j'ai soumis mon reçu de ${payablePrice} XOF pour ${documentTitle || (activeMode === 'subscription' ? planTitle : 'mon document')} (Réf: ${activePendingTxId || 'TX'}). Pouvez-vous valider rapidement ?`)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-2 text-[11px] text-slate-400 hover:text-emerald-400 transition-colors"
@@ -2001,14 +1991,14 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
                       <div className="flex items-center justify-between border-t border-slate-800/80 pt-2">
                         <span className="text-slate-400">Montant Réglé :</span>
                         <span className="font-bold text-slate-200">
-                          {validationDetails.amount === 0 ? 'Gratuit (Code Promo)' : `${validationDetails.amount.toLocaleString('fr-FR')} FCFA`}
+                          {validationDetails.amount === 0 ? 'Gratuit (Code Promo)' : `${validationDetails.amount.toLocaleString('fr-FR')} XOF`}
                         </span>
                       </div>
                     )}
                     {validationDetails.newBalance !== undefined && (
                       <div className="flex items-center justify-between border-t border-slate-800/80 pt-2">
                         <span className="text-slate-400">Nouveau Solde Disponible :</span>
-                        <span className="font-mono font-bold text-emerald-400">{validationDetails.newBalance.toLocaleString('fr-FR')} FCFA</span>
+                        <span className="font-mono font-bold text-emerald-400">{validationDetails.newBalance.toLocaleString('fr-FR')} XOF</span>
                       </div>
                     )}
                   </div>
@@ -2126,7 +2116,7 @@ export const DokyaPaymentModal: React.FC<DokyaPaymentModalProps> = ({
 
                     <div className="flex flex-col sm:flex-row gap-2">
                       <a
-                        href={`https://wa.me/221789619088?text=${encodeURIComponent(`Bonjour Dokya, ma transaction ${activePendingTxId || ''} de ${payablePrice} FCFA n'a pas été reconnue. Voici ma preuve de paiement.`)}`}
+                        href={`https://wa.me/221789619088?text=${encodeURIComponent(`Bonjour Dokya, ma transaction ${activePendingTxId || ''} de ${payablePrice} XOF n'a pas été reconnue. Voici ma preuve de paiement.`)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20"

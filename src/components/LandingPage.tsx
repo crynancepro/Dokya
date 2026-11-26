@@ -95,9 +95,9 @@ const PRICING_PLANS: PricingPlan[] = [
   {
     id: 'single',
     title: "Achat à l'Acte",
-    amountXOF: 1000,
+    amountXOF: 300,
     periodLabel: '/ document',
-    subtitle: 'Paiement unique sans abonnement pour débloquer votre document',
+    subtitle: 'Paiement unique sans abonnement pour débloquer votre document sans filigrane',
     tag: 'Sans Engagement',
     colorScheme: 'indigo',
     features: [
@@ -105,17 +105,17 @@ const PRICING_PLANS: PricingPlan[] = [
       'Exports illimités en PDF vectoriel & Word (.docx)',
       'Score de conformité ATS supérieur à 98%',
       'Archivage sécurisé et ré-édition sans frais supplémentaires',
-      'Règlement instantané Wave, OM ou Carte bancaire'
+      'Règlement instantané Wave, Orange Money ou Carte bancaire'
     ]
   },
   {
     id: 'monthly',
-    title: 'Abonnement Mensuel',
-    amountXOF: 5000,
+    title: 'Abonnement Mensuel VIP',
+    amountXOF: 3600,
     periodLabel: '/ mois',
-    subtitle: 'Accès complet illimité • Idéal pour booster votre carrière et vos ventes',
+    subtitle: 'Accès VIP illimité • Idéal pour booster votre carrière et vos ventes',
     popular: true,
-    tag: 'Recommandé Pro',
+    tag: 'Le Plus Populaire',
     colorScheme: 'amber',
     features: [
       'CV & Lettres de motivation ILLIMITÉS SANS FILIGRANE',
@@ -126,28 +126,12 @@ const PRICING_PLANS: PricingPlan[] = [
     ]
   },
   {
-    id: 'semester',
-    title: 'Abonnement 6 Mois',
-    amountXOF: 25000,
-    periodLabel: '/ 6 mois',
-    subtitle: 'Économisez 20% sur votre abonnement complet',
-    tag: 'Pack 6 Mois (-20%)',
-    colorScheme: 'indigo',
-    features: [
-      'Accès complet illimité pendant 6 mois entiers',
-      'CV & Lettres illimités sans filigrane',
-      'Boutique vendeur, Factures & Devis illimités',
-      'Gestion Clientèle & Gestion des Stocks avancée',
-      'Mises à jour prioritaires & support prioritaire'
-    ]
-  },
-  {
     id: 'annual',
     title: 'Abonnement Annuel',
-    amountXOF: 45000,
+    amountXOF: 39300,
     periodLabel: '/ an',
-    subtitle: 'Économisez 40% sur toute l\'année',
-    tag: 'Offre VIP (-40%)',
+    subtitle: '365 jours d\'accès illimité (Économisez 30%)',
+    tag: 'Économisez 30%',
     colorScheme: 'emerald',
     features: [
       'Accès VIP Illimité pendant 1 an complet (365 jours)',
@@ -658,7 +642,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>Tarifs dès 1 000 FCFA</span>
+              <span>Tarifs dès 1 000 XOF</span>
             </div>
           </div>
 
@@ -1044,7 +1028,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
               <div className="text-xs">
                 <div className="font-bold text-white">Vous souhaitez devenir Télévendeur Dokya ?</div>
-                <div className="text-slate-400">L'inscription est 100% gratuite (commission de 20%). Le Mode VIP 100% Commission est disponible à 25 000 FCFA/mois.</div>
+                <div className="text-slate-400">L'inscription est 100% gratuite (commission de 20%). Le Mode VIP 100% Commission est disponible à 25 000 XOF/mois.</div>
               </div>
             </div>
             <button

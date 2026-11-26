@@ -485,39 +485,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {/* Formulaire Principal */}
             <form onSubmit={handleSubmit} className="space-y-3.5">
               
-              {/* SÉLECTEUR DE DEVISE À L'INSCRIPTION */}
+              {/* DEVISE UNIQUE OFFICIELLE (XOF) */}
               {mode === 'signup' && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-neutral-300">
-                      Devise d'affichage (USD, FCFA, EUR)
-                    </label>
-                    <span className="text-[10px] text-indigo-400 font-mono">
-                      Active : {selectedCurrency}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {[
-                      { code: 'XOF' as SupportedCurrency, label: 'FCFA (XOF)', flag: '🇸🇳' },
-                      { code: 'XAF' as SupportedCurrency, label: 'FCFA (XAF)', flag: '🇨🇲' },
-                      { code: 'USD' as SupportedCurrency, label: 'USD ($)', flag: '🇺🇸' },
-                      { code: 'EUR' as SupportedCurrency, label: 'EUR (€)', flag: '🇪🇺' }
-                    ].map((c) => (
-                      <button
-                        key={c.code}
-                        type="button"
-                        onClick={() => setSelectedCurrency(c.code)}
-                        className={`py-1.5 px-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                          selectedCurrency === c.code
-                            ? 'bg-indigo-600 text-white border-indigo-500 shadow-xs'
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        <span>{c.flag}</span>
-                        <span className="truncate">{c.code}</span>
-                      </button>
-                    ))}
-                  </div>
+                <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs flex items-center justify-between">
+                  <span className="text-slate-400 font-medium">Devise de compte & transactions :</span>
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <span>🇸🇳 🇨🇮</span>
+                    <span className="text-indigo-400 font-mono">XOF (Franc CFA)</span>
+                  </span>
                 </div>
               )}
 

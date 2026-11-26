@@ -4,7 +4,7 @@ import {
   MapPin, CheckCircle2, AlertCircle, Clock, ArrowRight, ExternalLink, 
   Trash2, Edit3, X, Save, MessageSquare, FileText, ChevronRight, 
   TrendingUp, DollarSign, Eye, RefreshCw, Send, Check, Star, Settings,
-  Boxes, Package
+  Boxes, Package, Lock, Crown
 } from 'lucide-react';
 import { Customer, BusinessInvoice, BusinessDocData, UserBusiness } from '../types';
 import { 
@@ -474,15 +474,15 @@ export const DokyaBusinessView: React.FC<DokyaBusinessViewProps> = ({
           <div className="space-y-0.5">
             <div className="text-base sm:text-xl font-black text-emerald-400 font-mono tracking-tight truncate">
               {(Number(stats.totalFactureFCFA) || 0).toLocaleString('fr-FR')}{' '}
-              <span className="text-[10px] sm:text-xs text-emerald-300 font-normal">FCFA</span>
+              <span className="text-[10px] sm:text-xs text-emerald-300 font-normal">XOF</span>
             </div>
             <p className="text-[10px] sm:text-[11px] text-slate-500 truncate">
-              Encaissé : {(Number(stats.payeesFCFA) || 0).toLocaleString('fr-FR')} F
+              Encaissé : {(Number(stats.payeesFCFA) || 0).toLocaleString('fr-FR')} XOF
             </p>
           </div>
         </div>
 
-        {/* Impayés FCFA (Highlighted) */}
+        {/* Impayés XOF (Highlighted) */}
         <div className={`border rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between transition-colors ${
           stats.impayesFCFA > 0 
             ? 'bg-amber-950/20 border-amber-500/40 hover:border-amber-500/60' 
@@ -501,7 +501,7 @@ export const DokyaBusinessView: React.FC<DokyaBusinessViewProps> = ({
               stats.impayesFCFA > 0 ? 'text-amber-400' : 'text-slate-400'
             }`}>
               {(Number(stats.impayesFCFA) || 0).toLocaleString('fr-FR')}{' '}
-              <span className="text-[10px] sm:text-xs font-normal">FCFA</span>
+              <span className="text-[10px] sm:text-xs font-normal">XOF</span>
             </div>
             <p className="text-[10px] sm:text-[11px] text-amber-300/80 truncate">
               {stats.impayesFCFA > 0 ? 'Créances en attente' : 'Aucun impayé'}
@@ -642,6 +642,44 @@ export const DokyaBusinessView: React.FC<DokyaBusinessViewProps> = ({
       {/* CONTENT VIEW: 1. MES CLIENTS                                              */}
       {/* ========================================================================= */}
       {activeTab === 'clients' && (
+        !isVip ? (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-3xl p-8 sm:p-12 text-center space-y-5 max-w-xl mx-auto my-6 animate-in fade-in">
+            <div className="w-16 h-16 rounded-3xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto shadow-inner">
+              <Lock className="w-8 h-8" />
+            </div>
+            <div>
+              <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                Réservé aux Membres VIP
+              </span>
+              <h3 className="text-xl font-black text-white mt-3">
+                Gestion Complète des Clients
+              </h3>
+              <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                Cette fonctionnalité est réservée aux membres VIP. Choisissez une formule pour débloquer.
+              </p>
+            </div>
+            <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 text-xs text-slate-300 text-left space-y-2.5">
+              <div className="flex items-center gap-2 text-white font-bold">
+                <Crown className="w-4 h-4 text-amber-400" />
+                <span>Inclus avec le Pass VIP Illimité :</span>
+              </div>
+              <ul className="space-y-1.5 pl-6 list-disc text-slate-400">
+                <li>Répertoire clients illimité & historique comptable détaillé</li>
+                <li>Gestion de stock en temps réel et alertes de réapprovisionnement</li>
+                <li>Création & export de factures/devis OHADA illimités</li>
+                <li>Téléchargements PDF & Word sans filigrane en Haute Définition</li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenPricing}
+              className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm flex items-center justify-center gap-2 transition shadow-xl shadow-amber-500/20 cursor-pointer"
+            >
+              <Crown className="w-4 h-4" />
+              <span>Passer au Pass Illimité à 4 300 XOF</span>
+            </button>
+          </div>
+        ) : (
         <div className="space-y-4">
           {filteredCustomers.length === 0 ? (
             <div className="text-center py-16 bg-slate-900/40 border border-slate-800/80 rounded-2xl p-8 space-y-3">
@@ -806,6 +844,7 @@ export const DokyaBusinessView: React.FC<DokyaBusinessViewProps> = ({
             </div>
           )}
         </div>
+      )
       )}
 
       {/* ========================================================================= */}
@@ -902,7 +941,7 @@ export const DokyaBusinessView: React.FC<DokyaBusinessViewProps> = ({
                           {/* Montant TTC */}
                           <td className="py-3.5 px-4">
                             <span className="font-mono font-black text-white text-sm">
-                              {(Number(inv.totalTTC) || 0).toLocaleString('fr-FR')} {inv.currency || 'FCFA'}
+                              {(Number(inv.totalTTC) || 0).toLocaleString('fr-FR')} {inv.currency || 'XOF'}
                             </span>
                           </td>
 
@@ -1224,17 +1263,58 @@ export const DokyaBusinessView: React.FC<DokyaBusinessViewProps> = ({
       {/* TAB 4: GESTION DE STOCK & CATALOGUE PRODUITS                              */}
       {/* ========================================================================= */}
       {activeTab === 'inventory' && (
-        <DokyaInventoryView
-          currentUid={currentUid}
-          businesses={businesses}
-          activeBusinessId={businesses.find(b => b.isDefault)?.id || businesses[0]?.id}
-          onCreateInvoiceWithProduct={(product) => {
-            if (onOpenInvoiceGenerator) {
-              const defaultBiz = businesses.find(b => b.isDefault) || businesses[0];
-              onOpenInvoiceGenerator(undefined, 'facture', defaultBiz);
-            }
-          }}
-        />
+        !isVip ? (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-3xl p-8 sm:p-12 text-center space-y-5 max-w-xl mx-auto my-6 animate-in fade-in">
+            <div className="w-16 h-16 rounded-3xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto shadow-inner">
+              <Lock className="w-8 h-8" />
+            </div>
+            <div>
+              <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                Réservé aux Membres VIP
+              </span>
+              <h3 className="text-xl font-black text-white mt-3">
+                Gestion Complète des Stocks & Produits
+              </h3>
+              <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                Cette fonctionnalité est réservée aux membres VIP. Choisissez une formule pour débloquer.
+              </p>
+            </div>
+            <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 text-xs text-slate-300 text-left space-y-2.5">
+              <div className="flex items-center gap-2 text-white font-bold">
+                <Crown className="w-4 h-4 text-amber-400" />
+                <span>Inclus avec le Pass VIP Illimité :</span>
+              </div>
+              <ul className="space-y-1.5 pl-6 list-disc text-slate-400">
+                <li>Suivi précis des stocks et alertes automatiques de rupture</li>
+                <li>Déstockage automatique lors de chaque émission de facture</li>
+                <li>Calcul des marges bénéficiaires et valorisation d'inventaire</li>
+                <li>Exports illimités de catalogues et fiches sans filigrane</li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenPricing}
+              className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm flex items-center justify-center gap-2 transition shadow-xl shadow-amber-500/20 cursor-pointer"
+            >
+              <Crown className="w-4 h-4" />
+              <span>Passer au Pass Illimité à 4 300 XOF</span>
+            </button>
+          </div>
+        ) : (
+          <DokyaInventoryView
+            currentUid={currentUid}
+            businesses={businesses}
+            activeBusinessId={businesses.find(b => b.isDefault)?.id || businesses[0]?.id}
+            isVip={isVip}
+            onOpenPricing={onOpenPricing}
+            onCreateInvoiceWithProduct={(product) => {
+              if (onOpenInvoiceGenerator) {
+                const defaultBiz = businesses.find(b => b.isDefault) || businesses[0];
+                onOpenInvoiceGenerator(undefined, 'facture', defaultBiz);
+              }
+            }}
+          />
+        )
       )}
 
       {/* ========================================================================= */}

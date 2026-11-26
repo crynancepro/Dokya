@@ -583,40 +583,40 @@ export async function preloadAllImages(element: HTMLElement): Promise<void> {
 }
 
 /**
- * Applique un filigrane Dokya semi-transparent officiel sur un canevas de document
+ * Applique un filigrane Dokya semi-transparent discret officiel sur un canevas de document
  */
-export function applyWatermarkToCanvas(canvas: HTMLCanvasElement, watermarkText = 'Créé avec Dokya.site'): void {
+export function applyWatermarkToCanvas(canvas: HTMLCanvasElement, watermarkText = 'Généré sur Dokya.site'): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // 1. Filigrane diagonal central semi-transparent
+  // 1. Filigrane diagonal central semi-transparent discret
   ctx.save();
-  ctx.globalAlpha = 0.12;
-  ctx.font = 'bold 38px sans-serif';
+  ctx.globalAlpha = 0.10;
+  ctx.font = 'bold 36px sans-serif';
   ctx.fillStyle = '#0f172a';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.rotate(-Math.PI / 4);
-  ctx.fillText(watermarkText, 0, 0);
-  ctx.font = 'bold 22px sans-serif';
-  ctx.fillText('Dokya.site • Version Gratuite', 0, 50);
+  ctx.fillText(watermarkText || 'Généré sur Dokya.site', 0, 0);
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText('Dokya.site • Formule Gratuite', 0, 45);
   ctx.restore();
 
   // 2. Bandeau discret en bas de page
   ctx.save();
-  ctx.globalAlpha = 0.90;
+  ctx.globalAlpha = 0.92;
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(0, canvas.height - 38, canvas.width, 38);
   ctx.fillStyle = '#cbd5e1';
   ctx.fillRect(0, canvas.height - 39, canvas.width, 1); // border top
 
-  ctx.font = 'bold 12px sans-serif';
+  ctx.font = 'bold 11px sans-serif';
   ctx.fillStyle = '#475569';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('⚡ Créé avec Dokya.site — Formule Gratuite • Débloquez Dokya Pro pour retirer ce filigrane', canvas.width / 2, canvas.height - 19);
+  ctx.fillText('⚡ Généré sur Dokya.site — Formule Gratuite • Supprimez ce filigrane pour 300 XOF ou Pass VIP Illimité à 4 300 XOF', canvas.width / 2, canvas.height - 19);
   ctx.restore();
 }
 

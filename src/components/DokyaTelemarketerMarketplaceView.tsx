@@ -121,6 +121,12 @@ export const DokyaTelemarketerMarketplaceView: React.FC<DokyaTelemarketerMarketp
   const [proofNote, setProofNote] = useState('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
+  // Solde et Seuil Yango (1 000 FCFA)
+  const [isInsufficientBalanceModalOpen, setIsInsufficientBalanceModalOpen] = useState(false);
+  const MINIMUM_REQUIRED_BALANCE = 1000;
+  const effectiveBalance = profile.walletBalance ?? profile.balance ?? userBalance ?? 0;
+  const isBalanceEligible = effectiveBalance >= MINIMUM_REQUIRED_BALANCE;
+
   // My Telemarketer Orders
   const [telemarketerOrders, setTelemarketerOrders] = useState<StoreOrder[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
@@ -301,8 +307,13 @@ export const DokyaTelemarketerMarketplaceView: React.FC<DokyaTelemarketerMarketp
     }
   };
 
-  // Open Order Recording Modal
+  // Open Order Recording Modal (avec vérification du Seuil Yango de 1 000 FCFA)
   const handleOpenOrderModal = (product: ProductItem) => {
+    if (effectiveBalance < MINIMUM_REQUIRED_BALANCE) {
+      setSelectedProductForOrder(product);
+      setIsInsufficientBalanceModalOpen(true);
+      return;
+    }
     setSelectedProductForOrder(product);
     setBuyerName('');
     setBuyerPhone('');
@@ -314,12 +325,30 @@ export const DokyaTelemarketerMarketplaceView: React.FC<DokyaTelemarketerMarketp
     setIsOrderModalOpen(true);
   };
 
-  // Submit Order Form (Off-site flow)
+  // Submit Order Form (Off-site flow avec contrôle Paywall & Débit Dokya Yango)
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProductForOrder) return;
     if (!buyerName.trim() || !buyerPhone.trim() || !buyerAddress.trim()) {
       showToast("Veuillez renseigner le nom, téléphone et adresse du client.");
+      return;
+    }
+
+    if (effectiveBalance < MINIMUM_REQUIRED_BALANCE) {
+      setIsOrderModalOpen(false);
+      setIsInsufficientBalanceModalOpen(true);
+      return;
+    }
+
+    const isVip = gainMode === 'vip';
+    const unitComm = selectedProductForOrder.commissionType === 'percent'
+      ? (selectedProductForOrder.price * (selectedProductForOrder.commissionValue || 20)) / 100
+      : (selectedProductForOrder.commissionValue || 20);
+    const grossComm = Math.round(unitComm * orderQuantity);
+    const dokyaFee = isVip ? 0 : Math.round(grossComm * 0.20);
+
+    if (!isVip && dokyaFee > 0 && effectiveBalance < dokyaFee) {
+      showToast(`Solde insuffisant pour prélever les frais Dokya de ${formatPrice(dokyaFee)}. Rechargez votre solde.`);
       return;
     }
 
@@ -342,17 +371,34 @@ export const DokyaTelemarketerMarketplaceView: React.FC<DokyaTelemarketerMarketp
         buyerNotes,
         quantity: orderQuantity,
         proofUrl,
-        proofNote
+        proofNote,
+        currentBalance: effectiveBalance
       });
 
+      if (!isVip && dokyaFee > 0) {
+        const newBal = Math.max(0, effectiveBalance - dokyaFee);
+        if (onUpdateProfile) {
+          onUpdateProfile({ balance: newBal, walletBalance: newBal });
+        }
+      }
+
       setIsOrderModalOpen(false);
-      showToast(`✅ Commande ${order.id} enregistrée ! Notification transmise au vendeur ${selectedProductForOrder.sellerName}.`);
+      showToast(
+        isVip
+          ? `✅ Commande ${order.id} enregistrée en Mode VIP ! 0 XOF de frais Dokya débités.`
+          : `✅ Commande ${order.id} enregistrée ! Frais Dokya 20% (-${formatPrice(dokyaFee)}) débités de votre portefeuille.`
+      );
       
       // Recharger commandes
       fetchTelemarketerOrders(currentUid).then(setTelemarketerOrders);
-    } catch (err) {
-      console.error(err);
-      showToast("Erreur lors de l'enregistrement de la commande.");
+    } catch (err: any) {
+      if (err?.code === 'INSUFFICIENT_WALLET_BALANCE') {
+        setIsOrderModalOpen(false);
+        setIsInsufficientBalanceModalOpen(true);
+      } else {
+        console.error(err);
+        showToast(err?.message || "Erreur lors de l'enregistrement de la commande.");
+      }
     } finally {
       setIsSubmittingOrder(false);
     }
@@ -562,23 +608,10 @@ export const DokyaTelemarketerMarketplaceView: React.FC<DokyaTelemarketerMarketp
               </button>
             )}
 
-            {/* Currency switcher shortcut */}
-            <div className="flex items-center gap-1 bg-slate-950/80 px-2.5 py-1.5 rounded-xl border border-slate-800 text-xs text-slate-300">
-              <span className="text-slate-500 font-bold">Devise :</span>
-              {(['XOF', 'USD', 'EUR'] as SupportedCurrency[]).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setUserCurrency(c)}
-                  className={`px-2 py-0.5 rounded-lg font-bold text-[11px] transition-colors cursor-pointer ${
-                    userCurrency === c 
-                      ? 'bg-indigo-600 text-white' 
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {c}
-                </button>
-              ))}
+            {/* Devise unique XOF */}
+            <div className="flex items-center gap-1.5 bg-slate-950/80 px-2.5 py-1.5 rounded-xl border border-slate-800 text-xs text-slate-300 font-bold" title="Devise officielle : Franc CFA (XOF)">
+              <span className="text-slate-500">Devise :</span>
+              <span className="px-2 py-0.5 rounded-lg bg-indigo-600/30 text-indigo-300 border border-indigo-500/30">XOF</span>
             </div>
           </div>
         </div>
@@ -1407,25 +1440,56 @@ export const DokyaTelemarketerMarketplaceView: React.FC<DokyaTelemarketerMarketp
                 </div>
               </div>
 
-              {/* Récapitulatif Commission */}
+              {/* Récapitulatif Commission & Débit Dokya (Modèle Yango) */}
               {(() => {
                 const totalClient = selectedProductForOrder.price * orderQuantity;
                 const unitComm = selectedProductForOrder.commissionType === 'percent'
                   ? (selectedProductForOrder.price * (selectedProductForOrder.commissionValue || 20)) / 100
                   : (selectedProductForOrder.commissionValue || 2000);
                 const grossComm = Math.round(unitComm * orderQuantity);
-                const netComm = gainMode === 'vip' ? grossComm : Math.round(grossComm * 0.8);
+                const isVip = gainMode === 'vip';
+                const dokyaFee = isVip ? 0 : Math.round(grossComm * 0.20);
+                const netComm = isVip ? grossComm : (grossComm - dokyaFee);
+                const balanceAfterDebit = Math.max(0, effectiveBalance - dokyaFee);
+                const hasSufficientFee = isVip || effectiveBalance >= dokyaFee;
 
                 return (
-                  <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                    <div>
-                      <span className="text-slate-400">Total client à payer :</span>
-                      <strong className="text-white ml-1.5">{formatPrice(totalClient)}</strong>
+                  <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
+                    <div className="flex justify-between items-center text-slate-300">
+                      <span>Total client à payer :</span>
+                      <strong className="text-white font-bold">{formatPrice(totalClient)}</strong>
                     </div>
-                    <div>
-                      <span className="text-emerald-400 font-bold">Votre gain net estimé :</span>
-                      <strong className="text-emerald-400 text-sm ml-1.5">+{formatPrice(netComm)}</strong>
+                    <div className="flex justify-between items-center text-slate-300">
+                      <span>Commission brute totale :</span>
+                      <span className="font-bold text-slate-200">{formatPrice(grossComm)}</span>
                     </div>
+
+                    <div className="flex justify-between items-center pt-1.5 border-t border-slate-800 text-slate-300">
+                      <span>{isVip ? 'Frais Dokya (Mode VIP actif) :' : 'Frais Dokya 20% (Débités du solde) :'}</span>
+                      <strong className={`font-bold ${isVip ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {isVip ? '0 XOF (Offert VIP)' : `-${formatPrice(dokyaFee)}`}
+                      </strong>
+                    </div>
+
+                    {!isVip && (
+                      <div className="flex justify-between items-center text-[11px] text-slate-400">
+                        <span>Solde portefeuille après débit :</span>
+                        <span className={`font-bold ${balanceAfterDebit >= 1000 ? 'text-slate-300' : 'text-amber-400'}`}>
+                          {formatPrice(balanceAfterDebit)} {balanceAfterDebit < 1000 ? '(Alerte : solde < 1 000 XOF)' : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex justify-between items-center pt-1.5 border-t border-slate-800 text-emerald-400 font-bold">
+                      <span>Votre gain net à percevoir du vendeur :</span>
+                      <strong className="text-emerald-400 text-sm">+{formatPrice(netComm)} ({isVip ? '100%' : '80%'})</strong>
+                    </div>
+
+                    {!hasSufficientFee && (
+                      <p className="text-[11px] text-rose-400 font-semibold bg-rose-950/60 p-2 rounded-xl border border-rose-900/60">
+                        ⚠️ Solde insuffisant pour prélever les frais Dokya de {formatPrice(dokyaFee)}. Rechargez votre solde.
+                      </p>
+                    )}
                   </div>
                 );
               })()}
@@ -1440,7 +1504,7 @@ export const DokyaTelemarketerMarketplaceView: React.FC<DokyaTelemarketerMarketp
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmittingOrder}
+                  disabled={isSubmittingOrder || (gainMode !== 'vip' && effectiveBalance < 1000)}
                   className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
                   {isSubmittingOrder ? (
@@ -1455,6 +1519,102 @@ export const DokyaTelemarketerMarketplaceView: React.FC<DokyaTelemarketerMarketp
               </div>
 
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: SOLDE INSUFFISANT TÉLÉVENDEUR (MODÈLE YANGO - SEUIL MIN 1 000 FCFA) */}
+      {/* ========================================================================= */}
+      {isInsufficientBalanceModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/85 backdrop-blur-md animate-in fade-in">
+          <div className="relative w-full max-w-md bg-slate-900 border border-amber-500/30 rounded-3xl shadow-2xl overflow-hidden p-6 space-y-5">
+            
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                  <AlertCircle className="w-5 h-5 stroke-[2.5]" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white">Solde insuffisant pour vendre</h3>
+                  <p className="text-xs text-amber-400 font-bold">Règle de portefeuille (Modèle Yango)</p>
+                </div>
+              </div>
+              <button 
+                type="button" 
+                onClick={() => setIsInsufficientBalanceModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Pour pouvoir enregistrer et valider des commandes clients, vous devez obligatoirement posséder un solde disponible supérieur ou égal au 
+              <strong className="text-white"> Seuil Minimum de 1 000 XOF</strong> sur votre Dokya Wallet.
+            </p>
+
+            {/* Comparatif Solde actuel vs Seuil */}
+            <div className="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs">
+              <div className="flex justify-between items-center text-slate-400">
+                <span>Votre solde actuel :</span>
+                <span className={`font-black ${effectiveBalance >= 1000 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {formatPrice(effectiveBalance)}
+                </span>
+              </div>
+              <div className="flex justify-between items-center text-slate-400">
+                <span>Seuil minimum exigé :</span>
+                <span className="font-bold text-white">1 000 XOF</span>
+              </div>
+              <div className="flex justify-between items-center pt-2 border-t border-slate-800 text-amber-300 font-bold">
+                <span>Montant manquant pour débloquer :</span>
+                <span className="text-sm font-black text-amber-400">
+                  {formatPrice(Math.max(0, 1000 - effectiveBalance))}
+                </span>
+              </div>
+            </div>
+
+            {/* Note explicative des deux modes */}
+            <div className="p-3 rounded-xl bg-slate-850/60 border border-slate-800 text-[11px] text-slate-400 space-y-1">
+              <div className="flex items-center gap-1.5 text-slate-300 font-bold">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Pourquoi un solde minimum de 1 000 XOF ?</span>
+              </div>
+              <p>
+                • <strong>Mode Standard (Yango) :</strong> Dokya prélève automatiquement 20% sur votre solde à chaque vente validée.<br/>
+                • <strong>Mode VIP (Pass Illimité) :</strong> 0% de prélèvement Dokya sur toutes vos ventes (100% de commission nette pour vous).
+              </p>
+            </div>
+
+            {/* Actions */}
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsInsufficientBalanceModalOpen(false);
+                  if (onOpenRecharge) onOpenRecharge();
+                }}
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs shadow-lg shadow-emerald-950/40 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
+              >
+                <Wallet className="w-4 h-4" />
+                <span>Recharger mon portefeuille Dokya maintenant</span>
+              </button>
+
+              {gainMode !== 'vip' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsInsufficientBalanceModalOpen(false);
+                    setIsVipModalOpen(true);
+                  }}
+                  className="w-full py-2.5 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>Découvrir le Pass VIP (0% de prélèvement)</span>
+                </button>
+              )}
+            </div>
+
           </div>
         </div>
       )}

@@ -17,7 +17,7 @@ export const DokyaVirtualCard: React.FC<DokyaVirtualCardProps> = ({
   userName = 'PETER NGOUALA',
   userEmail = '',
   balance = 0,
-  currency = 'FCFA',
+  currency = 'XOF',
   onRecharge,
   variant = 'sidebar',
   isVip = false,

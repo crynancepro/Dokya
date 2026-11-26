@@ -185,7 +185,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
           ? (item.val >= 100 ? basePrice : Math.round((basePrice * item.val) / 100))
           : Math.min(basePrice, item.val);
         const finalAmt = Math.max(0, basePrice - discAmount);
-        const discountLabel = item.type === 'percentage' ? `-${item.val}%` : `-${item.val} FCFA`;
+        const discountLabel = item.type === 'percentage' ? `-${item.val}%` : `-${item.val} XOF`;
         const promoData = {
           code: cleanCode,
           discountType: item.type,
@@ -324,7 +324,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
       const payData = await payRes.json().catch(() => ({}));
       if (!payRes.ok || !payData.success) {
         if (payData.reason === 'INSUFFICIENT_FUNDS' || payData.error === 'Solde insuffisant') {
-          setErrorMessage(payData.message || `Solde insuffisant. Votre solde est inférieur au montant requis (${payablePrice.toLocaleString('fr-FR')} FCFA). Veuillez recharger votre solde.`);
+          setErrorMessage(payData.message || `Solde insuffisant. Votre solde est inférieur au montant requis (${payablePrice.toLocaleString('fr-FR')} XOF). Veuillez recharger votre solde.`);
           return;
         }
         throw new Error(payData.error || payData.message || 'Erreur lors du paiement par solde.');
@@ -460,7 +460,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1.5">
                   <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Gratuit</span>
-                  <span className="text-[10px] font-bold text-slate-400">0 FCFA</span>
+                  <span className="text-[10px] font-bold text-slate-400">0 XOF</span>
                 </div>
                 <ul className="text-[11px] text-slate-300 space-y-1.5">
                   <li className="flex items-center gap-1.5 text-slate-400">
@@ -491,7 +491,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1.5">
                   <span className="text-[10px] font-black uppercase text-indigo-300 tracking-wider">À l'acte</span>
-                  <span className="text-[10px] font-black text-indigo-300">1 000 FCFA</span>
+                  <span className="text-[10px] font-black text-indigo-300">1 000 XOF</span>
                 </div>
                 <ul className="text-[11px] text-indigo-100 space-y-1.5">
                   <li className="flex items-center gap-1.5 text-emerald-400 font-medium">
@@ -508,7 +508,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
                   </li>
                   <li className="flex items-center gap-1.5 text-indigo-200">
                     <span>✓</span>
-                    <span>Pack Duo à 1 500 FCFA</span>
+                    <span>Pack Duo à 1 500 XOF</span>
                   </li>
                 </ul>
               </div>
@@ -525,7 +525,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
                     <Sparkles className="w-3 h-3 text-amber-400" />
                     <span>Abonné Pro</span>
                   </span>
-                  <span className="text-[10px] font-black text-amber-300">5 000 FCFA</span>
+                  <span className="text-[10px] font-black text-amber-300">5 000 XOF</span>
                 </div>
                 <ul className="text-[11px] text-amber-100 space-y-1.5">
                   <li className="flex items-center gap-1.5 text-amber-300 font-bold">
@@ -625,7 +625,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
                   </span>
                 )}
                 <span className="text-lg sm:text-xl font-black text-white">
-                  {payablePrice === 0 ? '0 FCFA' : formatPrice(payablePrice)}
+                  {payablePrice === 0 ? '0 XOF' : formatPrice(payablePrice)}
                 </span>
               </div>
             </div>
@@ -750,7 +750,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
                 className="w-full py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700/80 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 border border-amber-500/30 transition-all cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                <span>Ou souscrire au Pass Pro Illimité (5 000 FCFA/mois) — 100% Tout inclus</span>
+                <span>Ou souscrire au Pass Pro Illimité (5 000 XOF/mois) — 100% Tout inclus</span>
               </button>
             )}
 

@@ -267,46 +267,10 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            {/* SÉLECTEUR GLOBAL DE DEVISE */}
-            <div className="relative z-50" ref={currencyDropdownRef}>
-              <button
-                type="button"
-                onClick={() => setIsCurrencyDropdownOpen(!isCurrencyDropdownOpen)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl bg-slate-900 text-slate-300 hover:text-white border border-slate-700/80 transition-all cursor-pointer"
-                title="Changer la devise globale d'affichage (USD, FCFA, EUR)"
-              >
-                <Globe className="w-3.5 h-3.5 text-indigo-400" />
-                <span className="font-mono">{userCurrency}</span>
-                <ChevronDown className="w-3 h-3 text-slate-400" />
-              </button>
-
-              {isCurrencyDropdownOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-36 rounded-2xl bg-slate-900 border border-slate-800 p-1.5 shadow-2xl z-[9999] animate-in fade-in zoom-in-95 duration-150">
-                  {[
-                    { code: 'XOF' as SupportedCurrency, label: 'FCFA XOF', flag: '🇸🇳' },
-                    { code: 'XAF' as SupportedCurrency, label: 'FCFA XAF', flag: '🇨🇲' },
-                    { code: 'USD' as SupportedCurrency, label: 'USD ($)', flag: '🇺🇸' },
-                    { code: 'EUR' as SupportedCurrency, label: 'EUR (€)', flag: '🇪🇺' }
-                  ].map((c) => (
-                    <button
-                      key={c.code}
-                      type="button"
-                      onClick={() => {
-                        setUserCurrency(c.code);
-                        setIsCurrencyDropdownOpen(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                        userCurrency === c.code
-                          ? 'bg-indigo-600 text-white'
-                          : 'text-slate-400 hover:text-white hover:bg-slate-800'
-                      }`}
-                    >
-                      <span>{c.flag} {c.label}</span>
-                      {userCurrency === c.code && <Check className="w-3 h-3 text-white" />}
-                    </button>
-                  ))}
-                </div>
-              )}
+            {/* DEVISE UNIQUE PLATEFORME (XOF) */}
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-xl bg-slate-900 text-slate-300 border border-slate-700/80" title="Devise officielle de la plateforme : Franc CFA (XOF)">
+              <Globe className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="font-mono">XOF</span>
             </div>
 
             {/* Quick Sample Filler */}

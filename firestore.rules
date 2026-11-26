@@ -9,11 +9,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        request.auth.token.email in [
-          'peter25ngouala@gmail.com',
-          'admin1@gmail.com',
-          'admin1@gamil.com'
-        ] ||
+        (request.auth.token.email == 'peter25ngouala@gmail.com' && request.auth.token.email_verified == true) ||
         request.auth.token.admin == true ||
         request.auth.token.role == 'admin'
       );
@@ -23,12 +19,39 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isDocOwner() {
-      return isSignedIn() && resource.data.userId == request.auth.uid;
+    function userExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
-    function isIncomingDocOwner() {
-      return isSignedIn() && request.resource.data.userId == request.auth.uid;
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isRole(roleName) {
+      return isSignedIn() && userExists() && currentUserData().get('role', 'client') == roleName;
+    }
+
+    function isNotSuspended() {
+      return !userExists() || currentUserData().get('isSuspended', false) != true;
+    }
+
+    function isValidCatalogOrder(data) {
+      return (
+        data.serviceType == 'car_wash' &&
+        data.totalAmount == 1750 &&
+        data.providerShare == 1250 &&
+        data.commissionAmount == 500
+      ) || (
+        data.serviceType == 'home_cleaning' &&
+        data.totalAmount == 5000 &&
+        data.providerShare == 3000 &&
+        data.commissionAmount == 2000
+      );
+    }
+
+    function canProviderViewServiceType(serviceType) {
+      return (serviceType == 'car_wash' && isRole('operator')) ||
+             (serviceType == 'home_cleaning' && isRole('cleaner'));
     }
 
     // Default deny catch-all
@@ -36,197 +59,253 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // 1. Profils Utilisateurs et sous-collections
-    match /users/{userId} {
-      // Lecture et mise à jour autorisées (crédit solde, abonnement VIP via webhook et gestion profil)
-      allow read: if true;
-      allow create, update: if true;
-      allow delete: if true;
-
-      // Sous-collections privées de l'utilisateur
-      match /customers/{customerId} {
-        allow read, write, delete: if isOwner(userId) || isAdmin() || isSignedIn();
-      }
-
-      match /businesses/{businessId} {
-        allow read, write, delete: if isOwner(userId) || isAdmin() || isSignedIn();
-      }
-
-      match /invoices/{invoiceId} {
-        allow read, write, delete: if isOwner(userId) || isAdmin() || isSignedIn();
-      }
-
-      match /documents/{docId} {
-        allow read, write, delete: if true;
-      }
-
-      // Filleuls parrainés
-      match /referrals/{refId} {
-        allow read, write, delete: if isOwner(userId) || isAdmin() || isSignedIn();
-      }
-
-      match /{allSubcollections=**} {
-        allow read, write, delete: if true;
-      }
-    }
-
-    // Profil candidat
-    match /user_profiles/{userId} {
-      allow read, write: if true;
-      allow delete: if true;
-    }
-
-    // Verrous de paiement atomiques (anti-doublon et anti-collision)
-    match /payment_locks/{lockId} {
-      allow read, write: if true;
-    }
-
-    // 2. Documents & CV générés (déblocage immédiat par webhooks)
-    match /user_documents/{docId} {
-      allow read, list, write, create, update: if true;
-      allow delete: if true;
-    }
-
-    match /documents/{docId} {
-      allow read, list, write, create, update: if true;
-      allow delete: if true;
-    }
-
-    match /generated_cvs/{cvId} {
-      allow read, list, write, create, update: if true;
-      allow delete: if true;
-    }
-
-    // 3. Produits & Inventaire
-    match /inventory/{itemId} {
-      allow read, list: if true;
-      allow create, update, delete: if isSignedIn() || isAdmin();
-    }
-
-    match /products/{productId} {
-      allow read, list: if true;
-      allow create, update, delete: if true;
-    }
-
-    match /store_orders/{orderId} {
-      allow read, list: if true;
-      allow create, update, delete: if true;
-    }
-
-    match /seller_stores/{storeId} {
-      allow read, list: if true;
-      allow create, update, delete: if true;
-    }
-
-    // Avis & évaluations vendeurs / télévendeurs
-    match /seller_reviews/{reviewId} {
-      allow read, list: if true;
-      allow create: if true;
-      allow update, delete: if isSignedIn() || isAdmin();
-    }
-
-    match /avis_vendeurs/{reviewId} {
-      allow read, list: if true;
-      allow create: if true;
-      allow update, delete: if isSignedIn() || isAdmin();
-    }
-
-    match /avis_televendeurs/{reviewId} {
-      allow read, list: if true;
-      allow create: if true;
-      allow update, delete: if isSignedIn() || isAdmin();
-    }
-
-    match /notifications/{notifId} {
-      allow read, list: if true;
-      allow create, update, delete: if isSignedIn() || isAdmin();
-    }
-
-    match /businesses/{businessId} {
-      allow read, write: if true;
-
-      match /products/{productId} {
-        allow read, list: if true;
-        allow create, update, delete: if isSignedIn() || isAdmin();
-      }
-
-      match /{allSubcollections=**} {
-        allow read, write, delete: if true;
-      }
-    }
-
-    // 4. Transactions & Paiements (Money Fusion, Wave, Orange Money, etc.)
-    match /transactions/{txId} {
-      allow read, list: if true;
-      allow create, update: if true;
-      allow delete: if true;
-    }
-
-    match /orders/{orderId} {
-      allow read, list: if true;
-      allow create, update: if true;
-      allow delete: if true;
-    }
-
-    match /payments/{paymentId} {
-      allow read, list: if true;
-      allow create, update: if true;
-      allow delete: if true;
-    }
-
-    match /manual_payments/{paymentId} {
-      allow read, list: if true;
-      allow create: if true;
-      allow update, delete: if true;
-    }
-
-    // 5. Affiliation & Parrainage
-    match /affiliate_commissions/{commissionId} {
-      allow read, list: if true;
-      allow create: if isSignedIn() || true;
-      allow update, delete: if isAdmin();
-    }
-
-    match /affiliate_payout_requests/{requestId} {
-      allow read, list: if true;
-      allow create: if isSignedIn() || true;
-      allow update, delete: if isAdmin();
-    }
-
-    // 6. Support & Messagerie (chat en direct hybride IA + conseiller humain)
-    match /support_conversations/{convId} {
-      allow read, write, delete: if true;
-
-      match /{allSubcollections=**} {
-        allow read, write, delete: if true;
-      }
-    }
-
-    match /support_chats/{chatId} {
-      allow read, write, delete: if true;
-
-      match /{allSubcollections=**} {
-        allow read, write, delete: if true;
-      }
-    }
-
-    // 7. Paramètres publics et audit
-    match /settings_pricing/{docId} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-
-    match /promo_codes/{promoId} {
-      allow read: if true;
-      allow write, delete: if isAdmin();
-    }
-
-    match /audit_logs/{logId} {
-      allow read, write: if isSignedIn() || isAdmin();
-    }
-
+    // Connection health check
     match /test/connection {
-      allow read: if true;
+      allow get: if true;
+    }
+
+    // 1. Users collection (client, operator, cleaner, admin)
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() || (
+        isOwner(userId) &&
+        request.resource.data.uid == userId &&
+        request.resource.data.role in ['client', 'operator', 'cleaner'] &&
+        request.resource.data.get('walletBalance', 0) == 0 &&
+        request.resource.data.get('totalEarned', 0) == 0 &&
+        request.resource.data.get('isSuspended', false) == false
+      );
+
+      allow update: if isAdmin() || (
+        // Case A: Owner updates safe profile fields or online toggle (if not suspended)
+        isOwner(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'walletBalance', 'totalEarned', 'role', 'isApproved', 'isSuspended',
+          'lastCreditedOrderId', 'lastWithdrawalId', 'uid'
+        ]) &&
+        !(resource.data.get('isSuspended', false) == true && request.resource.data.get('isOnline', false) == true)
+      ) || (
+        // Case B: Assign initial Home Services role from legacy/onboarding only if not yet assigned
+        isOwner(userId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'displayName', 'phone', 'updatedAt']) &&
+        request.resource.data.role in ['client', 'operator', 'cleaner'] &&
+        !(resource.data.get('role', '') in ['client', 'operator', 'cleaner', 'admin']) &&
+        resource.data.get('isSuspended', false) != true &&
+        resource.data.get('walletBalance', 0) == 0
+      ) || (
+        // Case C: Atomic provider wallet credit upon completing a paid in_progress order
+        isOwner(userId) &&
+        isNotSuspended() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'walletBalance', 'totalEarned', 'lastCreditedOrderId', 'updatedAt'
+        ]) &&
+        request.resource.data.lastCreditedOrderId is string &&
+        request.resource.data.lastCreditedOrderId != resource.data.get('lastCreditedOrderId', '') &&
+        exists(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)) &&
+        get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.status == 'in_progress' &&
+        get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.providerId == userId &&
+        get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.get('hasPaidOnline', true) == true &&
+        getAfter(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.status == 'completed' &&
+        request.resource.data.walletBalance == resource.data.get('walletBalance', 0) + get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.providerShare &&
+        request.resource.data.totalEarned == resource.data.get('totalEarned', 0) + get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.providerShare
+      ) || (
+        // Case D: Atomic provider wallet debit upon submitting a pending withdrawal >= 1000 FCFA
+        isOwner(userId) &&
+        isNotSuspended() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'walletBalance', 'lastWithdrawalId', 'updatedAt'
+        ]) &&
+        request.resource.data.lastWithdrawalId is string &&
+        request.resource.data.lastWithdrawalId != resource.data.get('lastWithdrawalId', '') &&
+        !exists(/databases/$(database)/documents/withdrawal_requests/$(request.resource.data.lastWithdrawalId)) &&
+        existsAfter(/databases/$(database)/documents/withdrawal_requests/$(request.resource.data.lastWithdrawalId)) &&
+        getAfter(/databases/$(database)/documents/withdrawal_requests/$(request.resource.data.lastWithdrawalId)).data.providerId == userId &&
+        getAfter(/databases/$(database)/documents/withdrawal_requests/$(request.resource.data.lastWithdrawalId)).data.status == 'pending' &&
+        getAfter(/databases/$(database)/documents/withdrawal_requests/$(request.resource.data.lastWithdrawalId)).data.amount >= 1000 &&
+        request.resource.data.walletBalance >= 0 &&
+        request.resource.data.walletBalance == resource.data.get('walletBalance', 0) - getAfter(/databases/$(database)/documents/withdrawal_requests/$(request.resource.data.lastWithdrawalId)).data.amount
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // 2. Home Service Orders (Escrow + Dispatch + PIN validation)
+    match /service_orders/{orderId} {
+      allow get: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.clientId == request.auth.uid ||
+          resource.data.providerId == request.auth.uid ||
+          (resource.data.status == 'paid_pending_dispatch' && canProviderViewServiceType(resource.data.serviceType))
+        )
+      );
+
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.clientId == request.auth.uid ||
+          resource.data.providerId == request.auth.uid ||
+          (resource.data.status == 'paid_pending_dispatch' && canProviderViewServiceType(resource.data.serviceType))
+        )
+      );
+
+      allow create: if isSignedIn() &&
+        request.resource.data.id == orderId &&
+        request.resource.data.clientId == request.auth.uid &&
+        request.resource.data.status == 'paid_pending_dispatch' &&
+        request.resource.data.get('hasPaidOnline', true) is bool &&
+        request.resource.data.get('providerId', null) == null &&
+        request.resource.data.neighborhood is string &&
+        request.resource.data.neighborhood.size() >= 2 &&
+        request.resource.data.address is string &&
+        request.resource.data.address.size() >= 3 &&
+        request.resource.data.clientPhone is string &&
+        request.resource.data.clientPhone.size() >= 6 &&
+        request.resource.data.paymentRef is string &&
+        request.resource.data.paymentRef.size() >= 4 &&
+        isValidCatalogOrder(request.resource.data) &&
+        existsAfter(/databases/$(database)/documents/service_orders/$(orderId)/secrets/pin);
+
+      allow update: if isAdmin() || (
+        // Step 0: Client confirms delayed online payment (hasPaidOnline false -> true)
+        isSignedIn() &&
+        resource.data.clientId == request.auth.uid &&
+        resource.data.get('hasPaidOnline', true) == false &&
+        resource.data.status in ['paid_pending_dispatch', 'accepted', 'in_progress'] &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'hasPaidOnline', 'paymentMethod', 'paymentRef', 'paidAt', 'updatedAt'
+        ]) &&
+        request.resource.data.hasPaidOnline == true &&
+        request.resource.data.paymentMethod is string &&
+        request.resource.data.paymentRef is string &&
+        request.resource.data.paymentRef.size() >= 4
+      ) || (
+        // Step 1: Eligible non-suspended provider accepts order
+        isSignedIn() &&
+        isNotSuspended() &&
+        resource.data.status == 'paid_pending_dispatch' &&
+        resource.data.get('providerId', null) == null &&
+        canProviderViewServiceType(resource.data.serviceType) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'providerId', 'providerName', 'providerPhone', 'acceptedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.status == 'accepted' &&
+        request.resource.data.providerId == request.auth.uid
+      ) || (
+        // Step 2: Assigned provider arrives on site & uploads mandatory 10s arrival video
+        isSignedIn() &&
+        isNotSuspended() &&
+        resource.data.status == 'accepted' &&
+        resource.data.providerId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'arrivalVideoUrl', 'arrivalRecordedAt', 'startedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.status == 'in_progress' &&
+        request.resource.data.arrivalVideoUrl is string &&
+        request.resource.data.arrivalVideoUrl.size() >= 10
+      ) || (
+        // Step 2b: Assigned provider saves 10s completion proof video while waiting for client payment or completion
+        isSignedIn() &&
+        isNotSuspended() &&
+        resource.data.status == 'in_progress' &&
+        resource.data.providerId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'completionVideoUrl', 'completionRecordedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.completionVideoUrl is string &&
+        request.resource.data.completionVideoUrl.size() >= 10
+      ) || (
+        // Step 3: Assigned provider closes mission after Before/After 10s videos + verified online payment (or valid PIN)
+        isSignedIn() &&
+        isNotSuspended() &&
+        resource.data.status == 'in_progress' &&
+        resource.data.providerId == request.auth.uid &&
+        resource.data.get('hasPaidOnline', true) == true &&
+        resource.data.get('arrivalVideoUrl', '') is string &&
+        resource.data.get('arrivalVideoUrl', '').size() >= 10 &&
+        (
+          (resource.data.get('completionVideoUrl', '') is string && resource.data.get('completionVideoUrl', '').size() >= 10) ||
+          (request.resource.data.get('completionVideoUrl', '') is string && request.resource.data.get('completionVideoUrl', '').size() >= 10)
+        ) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'completionVideoUrl', 'completionRecordedAt', 'submittedPin', 'completedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.status == 'completed' &&
+        (
+          !('submittedPin' in request.resource.data) ||
+          request.resource.data.submittedPin == get(/databases/$(database)/documents/service_orders/$(orderId)/secrets/pin).data.validationPin
+        ) &&
+        existsAfter(/databases/$(database)/documents/platform_revenues/$(orderId)) &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastCreditedOrderId == orderId
+      );
+
+      allow delete: if isAdmin();
+
+      // Private 4-digit PIN subcollection (never readable by providers)
+      match /secrets/{secretId} {
+        allow get: if isAdmin() || (
+          isSignedIn() &&
+          secretId == 'pin' &&
+          resource.data.clientId == request.auth.uid
+        );
+        allow list: if isAdmin();
+
+        allow create: if isSignedIn() &&
+          secretId == 'pin' &&
+          request.resource.data.clientId == request.auth.uid &&
+          request.resource.data.validationPin is string &&
+          request.resource.data.validationPin.size() == 4 &&
+          existsAfter(/databases/$(database)/documents/service_orders/$(orderId)) &&
+          getAfter(/databases/$(database)/documents/service_orders/$(orderId)).data.clientId == request.auth.uid;
+
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // 3. Provider Withdrawal Requests (minimum 1000 FCFA)
+    match /withdrawal_requests/{withdrawalId} {
+      allow get: if isAdmin() || (isSignedIn() && resource.data.providerId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.providerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isNotSuspended() &&
+        (isRole('operator') || isRole('cleaner')) &&
+        request.resource.data.id == withdrawalId &&
+        request.resource.data.providerId == request.auth.uid &&
+        request.resource.data.providerRole == currentUserData().get('role', '') &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount >= 1000 &&
+        request.resource.data.paymentMethod in ['Wave', 'Orange Money', 'Crypto'] &&
+        request.resource.data.destination is string &&
+        request.resource.data.destination.size() >= 4 &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastWithdrawalId == withdrawalId;
+
+      allow update, delete: if isAdmin();
+    }
+
+    // 4. Platform Commissions Revenue Ledger (500 or 2000 FCFA per completed mission)
+    match /platform_revenues/{revenueId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isNotSuspended() &&
+        request.resource.data.id == revenueId &&
+        request.resource.data.orderId == revenueId &&
+        request.resource.data.providerId == request.auth.uid &&
+        exists(/databases/$(database)/documents/service_orders/$(revenueId)) &&
+        get(/databases/$(database)/documents/service_orders/$(revenueId)).data.status == 'in_progress' &&
+        get(/databases/$(database)/documents/service_orders/$(revenueId)).data.providerId == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/service_orders/$(revenueId)).data.status == 'completed' &&
+        request.resource.data.amount == get(/databases/$(database)/documents/service_orders/$(revenueId)).data.commissionAmount &&
+        request.resource.data.serviceType == get(/databases/$(database)/documents/service_orders/$(revenueId)).data.serviceType;
+
+      allow update, delete: if isAdmin();
+    }
+
+    // 5. Admin Wallet Adjustments Audit Log
+    match /wallet_adjustments/{adjustmentId} {
+      allow read, write: if isAdmin();
     }
   }
 }

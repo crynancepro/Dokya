@@ -290,17 +290,32 @@ async function handleWalletPay(payload: any, res: NextApiResponse) {
       }, { merge: true });
     }
 
+    // Gestion de l'achat à l'acte (300 XOF -> +1 crédit)
+    if (itemType === 'pay_per_use' || numericPrice === 300) {
+      const uSnap = await userRef.get().catch(() => null);
+      const prevCredits = Number(uSnap?.data()?.credits || 0);
+      const curPlan = uSnap?.data()?.plan || 'free';
+      await userRef.set({
+        credits: FieldValue ? FieldValue.increment(1) : (prevCredits + 1),
+        plan: curPlan === 'vip' ? 'vip' : 'pay_per_use',
+        updatedAt: nowIso
+      }, { merge: true });
+    }
+
     // Gestion de l'abonnement VIP si applicable
-    if (itemType === 'subscription') {
-      const planDurationDays = targetDocId === 'annual' ? 365 : (targetDocId === 'weekly' ? 7 : 30);
+    if (itemType === 'subscription' || numericPrice === 4300 || numericPrice === 3600 || numericPrice === 39300 || numericPrice === 40000) {
+      const planDurationDays = targetDocId === 'annual' || numericPrice === 39300 || numericPrice === 40000 ? 365 : (targetDocId === 'semester' ? 180 : 30);
       const expiresDate = new Date(Date.now() + planDurationDays * 24 * 60 * 60 * 1000).toISOString();
       await userRef.set({
         isVip: true,
+        plan: 'vip',
+        subscriptionEndDate: expiresDate,
         subscriptionStatus: 'ACTIVE',
-        vipPlan: targetDocId,
+        vipPlan: targetDocId || 'monthly',
         vipActivatedAt: nowIso,
         subscription: {
-          planId: targetDocId,
+          planId: targetDocId || 'monthly',
+          planName: planDurationDays >= 365 ? 'Pass VIP Annuel (365 jours)' : (planDurationDays >= 180 ? 'Pass VIP 6 Mois (180 jours)' : 'Pass VIP Mensuel (30 jours)'),
           status: 'ACTIVE',
           activatedAt: nowIso,
           expiresAt: expiresDate,
@@ -321,7 +336,7 @@ async function handleWalletPay(payload: any, res: NextApiResponse) {
       typeLabel: itemType === 'document' ? "Achat Document" : "Abonnement VIP",
       amount: numericPrice,
       expectedAmount: numericPrice,
-      currency: "FCFA",
+      currency: "XOF",
       status: "SUCCESS",
       paymentMethod: "WALLET",
       documentId: targetDocId || null,

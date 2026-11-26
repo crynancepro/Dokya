@@ -48,6 +48,8 @@ export interface Language {
 
 export type GenerationMode = 'cv_only' | 'letter_only' | 'full_pack' | 'devis' | 'facture' | 'pack_business' | 'pass_illimite';
 
+export type DokyaSpace = 'hub' | 'career' | 'vendor' | 'teleseller';
+
 export interface EbookCoverProposal {
   id: string;
   title: string;
@@ -581,19 +583,41 @@ export function getTimestampMillis(val: any): number | null {
 }
 
 /**
- * Checks if user has an active VIP Pass (expiresAt > now)
+ * Checks if user has an active VIP Pass (expiresAt / subscriptionEndDate > now)
  * Supports passing CandidateProfile, FirebaseUserProfile, or raw UserSubscription
  */
-export function isUserVipActive(userOrProfileOrSub?: { subscription?: UserSubscription | any; subscriptionStatus?: string; status?: string; expiresAt?: any } | null): boolean {
+export function isUserVipActive(userOrProfileOrSub?: { 
+  plan?: string;
+  subscriptionEndDate?: any;
+  subscription?: UserSubscription | any; 
+  subscriptionStatus?: string; 
+  status?: string; 
+  expiresAt?: any;
+  subscriptionExpiresAt?: any;
+  role?: string;
+  userRole?: string;
+} | null): boolean {
   if (!userOrProfileOrSub) return false;
+  if ((userOrProfileOrSub as any).role === 'admin' || (userOrProfileOrSub as any).userRole === 'admin') return true;
   
-  // If user passed a container object with .subscription
+  // 1. Check direct 'plan' field
+  if ((userOrProfileOrSub as any).plan === 'vip') {
+    const endDate = (userOrProfileOrSub as any).subscriptionEndDate || 
+                    (userOrProfileOrSub as any).subscriptionExpiresAt || 
+                    (userOrProfileOrSub as any).subscription?.expiresAt;
+    if (!endDate) return true;
+    const endMillis = getTimestampMillis(endDate);
+    if (endMillis === null) return true;
+    return endMillis > Date.now();
+  }
+
+  // 2. If user passed a container object with .subscription
   const sub = (userOrProfileOrSub as any).subscription
     ? (userOrProfileOrSub as any).subscription
     : (('status' in userOrProfileOrSub && !('subscription' in userOrProfileOrSub)) ? userOrProfileOrSub : null);
 
   if (!sub) {
-    return (userOrProfileOrSub as any).subscriptionStatus === 'unlimited';
+    return (userOrProfileOrSub as any).subscriptionStatus === 'unlimited' || (userOrProfileOrSub as any).subscriptionStatus === 'active';
   }
 
   const status = (sub.status || '').toUpperCase();
@@ -610,6 +634,11 @@ export function isUserVipActive(userOrProfileOrSub?: { subscription?: UserSubscr
   if (expiresMillis === null) return true;
   return expiresMillis > Date.now();
 }
+
+/**
+ * Standard alias for checking VIP status
+ */
+export const isUserVip = isUserVipActive;
 
 /**
  * Formats remaining subscription time (e.g. "Il reste 18 jours", "Expiré", "Accès à vie")
@@ -664,7 +693,12 @@ export interface CandidateProfile {
   education: Education[];
   skills: SkillCategory[];
   languages: Language[];
-  credits: number;
+  
+  // NOUVELLE STRUCTURE DE DROITS & PAYWALL (Dokya Restrictions)
+  plan?: 'free' | 'pay_per_use' | 'vip'; // 'free' | 'pay_per_use' | 'vip'
+  subscriptionEndDate?: any; // Date, string ISO ou Timestamp Firestore
+  credits: number; // Nombre de crédits de téléchargement sans filigrane
+
   balance: number; // Solde utilisateur en FCFA (ex: 3 000 FCFA)
   walletBalance?: number;
   purchasedDocIds?: string[];
@@ -715,6 +749,70 @@ export function isSubscriptionActive(userOrProfileOrSub?: any): boolean {
     return expiresMillis > Date.now();
   }
   return isUserVipActive(userOrProfileOrSub);
+}
+
+/**
+ * LOGIQUE DE TÉLÉCHARGEMENT DE DOCUMENT (CV, Lettres, Devis, Factures) :
+ * - SI plan === 'vip' ET subscriptionEndDate > maintenant : Export HD Sans Filigrane.
+ * - SI plan === 'pay_per_use' ET credits > 0 : Export HD Sans Filigrane, puis décrémente credits de 1.
+ * - SI plan === 'free' OU credits === 0 :
+ *     - Ajoute automatiquement un FILIGRANE DISCRET "Généré sur Dokya.site" en arrière-plan du document.
+ *     - Affiche une modale (Pop-up) proposant : "Supprimer le filigrane pour 300 XOF" ou "Passer au Pass Illimité à 4 300 XOF".
+ */
+export function getDocumentDownloadPermission(userOrProfile?: any): {
+  canExportClean: boolean;
+  isVip: boolean;
+  isPayPerUse: boolean;
+  shouldDecrementCredit: boolean;
+  applyWatermark: boolean;
+  showPaywallModal: boolean;
+} {
+  if (!userOrProfile) {
+    return {
+      canExportClean: false,
+      isVip: false,
+      isPayPerUse: false,
+      shouldDecrementCredit: false,
+      applyWatermark: true,
+      showPaywallModal: true
+    };
+  }
+
+  // 1. SI plan === 'vip' ET subscriptionEndDate > maintenant : Export HD Sans Filigrane
+  if (isUserVip(userOrProfile)) {
+    return {
+      canExportClean: true,
+      isVip: true,
+      isPayPerUse: false,
+      shouldDecrementCredit: false,
+      applyWatermark: false,
+      showPaywallModal: false
+    };
+  }
+
+  // 2. SI plan === 'pay_per_use' ET credits > 0 : Export HD Sans Filigrane, puis décrémente credits de 1
+  const credits = Number(userOrProfile?.credits || 0);
+  const isPayPerUseActive = (userOrProfile?.plan === 'pay_per_use' || credits > 0) && credits > 0;
+  if (isPayPerUseActive) {
+    return {
+      canExportClean: true,
+      isVip: false,
+      isPayPerUse: true,
+      shouldDecrementCredit: true,
+      applyWatermark: false,
+      showPaywallModal: false
+    };
+  }
+
+  // 3. SI plan === 'free' OU credits === 0 : Filigrane automatique + modale pop-up
+  return {
+    canExportClean: false,
+    isVip: false,
+    isPayPerUse: false,
+    shouldDecrementCredit: false,
+    applyWatermark: true,
+    showPaywallModal: true
+  };
 }
 
 /**
@@ -955,13 +1053,13 @@ export interface PlatformPricingConfig {
   devisPrice: number;        // 1.99 $
   facturePrice: number;      // 1.99 $
   businessPackPrice: number; // 2.99 $
-  ebookPrice?: number;       // (Optionnel legacy)
-  unlimitedPassPrice: number;// 9.99 $ (Pass Mensuel)
-  unlimitedPassMonthlyPrice?: number; // 9.99 $
-  unlimitedPassSemesterPrice?: number;// 47.95 $ (6 Mois)
-  unlimitedPassAnnualPrice?: number;  // 71.90 $ (1 An)
-  recruiterSearchPrice: number; // 15.00 $
-  currency: string;          // 'USD' ($)
+  payPerUsePrice?: number;   // 300 XOF
+  unlimitedPassPrice: number;// 4300 XOF (Pass Mensuel)
+  unlimitedPassMonthlyPrice?: number; // 4300 XOF
+  unlimitedPassSemesterPrice?: number;// 25000 XOF (6 Mois)
+  unlimitedPassAnnualPrice?: number;  // 40000 XOF (1 An)
+  recruiterSearchPrice: number; // 10000 XOF
+  currency: string;          // 'XOF'
   updatedAt: string;
   updatedBy?: string;
 }
@@ -1239,6 +1337,8 @@ export interface StoreOrder {
   commissionNet?: number; // Montant net après prélèvement 20% (si standard) ou 100% (si VIP)
   commissionRateDokya?: number; // 20 si standard, 0 si VIP
   telemarketerMode?: 'standard' | 'vip';
+  dokyaFeeDebited?: number; // Frais de service Dokya (20% en standard, 0% en VIP) débités du solde
+  telemarketerBalanceAfterDebit?: number; // Solde restant du télévendeur après débit Dokya
   commissionStatus?: 'pending' | 'paid' | 'cancelled';
   forceValidatedByAdmin?: boolean;
   adminValidatedAt?: string;
@@ -1254,6 +1354,11 @@ export interface StoreOrder {
   createdAt: string;
   updatedAt: string;
 }
+
+/**
+ * Seuil Minimum Dokya Wallet requis pour enregistrer et valider des commandes (Modèle Yango)
+ */
+export const MINIMUM_TELESELLER_BALANCE = 1000; // 1 000 FCFA minimum requis
 
 export interface SellerReview {
   id: string;

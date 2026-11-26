@@ -306,7 +306,7 @@ export const PricingProvider: React.FC<{ children: ReactNode }> = ({ children })
       'PROMO50': { type: 'percentage', val: 50, desc: '50% de réduction immédiate' },
       'DAKAR2026': { type: 'percentage', val: 30, desc: '30% de remise' },
       'TERANGA20': { type: 'percentage', val: 20, desc: '20% de réduction' },
-      'BIENVENUE500': { type: 'fixed', val: 500, desc: '500 FCFA offerts' }
+      'BIENVENUE500': { type: 'fixed', val: 500, desc: '500 XOF offerts' }
     };
 
     // First try backend API validation for authoritative check & usage counter
@@ -330,7 +330,7 @@ export const PricingProvider: React.FC<{ children: ReactNode }> = ({ children })
             finalAmount: data.finalAmount ?? Math.max(0, orderAmount - (data.discountAmount || 0)),
             isFree: Boolean(data.isFree || data.finalAmount === 0),
             message: data.message || `Code promo "${data.code}" appliqué avec succès !`,
-            discountLabel: data.discountLabel || (data.discountType === 'percentage' ? `-${data.discountValue}%` : `-${data.discountValue} FCFA`),
+            discountLabel: data.discountLabel || (data.discountType === 'percentage' ? `-${data.discountValue}%` : `-${data.discountValue} XOF`),
             description: data.description
           };
         } else if (data.error) {
@@ -352,7 +352,7 @@ export const PricingProvider: React.FC<{ children: ReactNode }> = ({ children })
         throw new Error(`Le code promo "${cleanCode}" a atteint son quota d'utilisations.`);
       }
       if (localPromo.minOrderAmount && orderAmount < localPromo.minOrderAmount) {
-        throw new Error(`Montant minimum requis : ${localPromo.minOrderAmount.toLocaleString('fr-FR')} FCFA.`);
+        throw new Error(`Montant minimum requis : ${localPromo.minOrderAmount.toLocaleString('fr-FR')} XOF.`);
       }
 
       let discountAmount = 0;
@@ -364,7 +364,7 @@ export const PricingProvider: React.FC<{ children: ReactNode }> = ({ children })
 
       const finalAmount = Math.max(0, orderAmount - discountAmount);
       const isFree = finalAmount === 0;
-      const discountLabel = localPromo.discountType === 'percentage' ? `-${localPromo.discountValue}%` : `-${localPromo.discountValue.toLocaleString('fr-FR')} FCFA`;
+      const discountLabel = localPromo.discountType === 'percentage' ? `-${localPromo.discountValue}%` : `-${localPromo.discountValue.toLocaleString('fr-FR')} XOF`;
 
       return {
         valid: true,
@@ -375,7 +375,7 @@ export const PricingProvider: React.FC<{ children: ReactNode }> = ({ children })
         originalAmount: orderAmount,
         finalAmount,
         isFree,
-        message: isFree ? `Code "${cleanCode}" appliqué : 100% de réduction (Gratuit) !` : `Code "${cleanCode}" appliqué : ${discountLabel} (-${discountAmount.toLocaleString('fr-FR')} FCFA)`,
+        message: isFree ? `Code "${cleanCode}" appliqué : 100% de réduction (Gratuit) !` : `Code "${cleanCode}" appliqué : ${discountLabel} (-${discountAmount.toLocaleString('fr-FR')} XOF)`,
         discountLabel,
         description: localPromo.description,
         promo: localPromo
@@ -394,7 +394,7 @@ export const PricingProvider: React.FC<{ children: ReactNode }> = ({ children })
 
       const finalAmount = Math.max(0, orderAmount - discountAmount);
       const isFree = finalAmount === 0;
-      const discountLabel = item.type === 'percentage' ? `-${item.val}%` : `-${item.val} FCFA`;
+      const discountLabel = item.type === 'percentage' ? `-${item.val}%` : `-${item.val} XOF`;
 
       return {
         valid: true,
@@ -405,7 +405,7 @@ export const PricingProvider: React.FC<{ children: ReactNode }> = ({ children })
         originalAmount: orderAmount,
         finalAmount,
         isFree,
-        message: isFree ? `Code "${cleanCode}" appliqué : 100% de réduction (Gratuit) !` : `Code "${cleanCode}" appliqué : ${discountLabel} (-${discountAmount.toLocaleString('fr-FR')} FCFA)`,
+        message: isFree ? `Code "${cleanCode}" appliqué : 100% de réduction (Gratuit) !` : `Code "${cleanCode}" appliqué : ${discountLabel} (-${discountAmount.toLocaleString('fr-FR')} XOF)`,
         discountLabel,
         description: item.desc,
         promo: {

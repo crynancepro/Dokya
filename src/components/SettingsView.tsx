@@ -230,36 +230,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            {/* Changement de Devise */}
+            {/* Devise Officielle Unique */}
             <div>
               <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                Devise d'affichage & tarifs
+                Devise officielle de la plateforme
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                {[
-                  { code: 'XOF' as SupportedCurrency, label: 'FCFA XOF', flag: '🇸🇳' },
-                  { code: 'XAF' as SupportedCurrency, label: 'FCFA XAF', flag: '🇨🇲' },
-                  { code: 'USD' as SupportedCurrency, label: 'USD ($)', flag: '🇺🇸' },
-                  { code: 'EUR' as SupportedCurrency, label: 'EUR (€)', flag: '🇪🇺' }
-                ].map((c) => (
-                  <button
-                    key={c.code}
-                    type="button"
-                    onClick={() => setUserCurrency(c.code)}
-                    className={`p-2.5 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
-                      userCurrency === c.code
-                        ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-sm'
-                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <span>{c.flag}</span>
-                    <span className="truncate text-[11px]">{c.label}</span>
-                  </button>
-                ))}
+              <div className="p-3.5 rounded-xl border border-indigo-500/40 bg-indigo-950/20 text-xs font-bold flex items-center gap-3 text-white">
+                <span className="text-xl">🇸🇳 🇨🇮</span>
+                <div>
+                  <div className="text-indigo-400 font-black text-sm">Franc CFA (XOF)</div>
+                  <div className="text-[11px] text-slate-400 font-normal">Devise unique standardisée pour l'ensemble des soldes, abonnements, tarifs et commissions.</div>
+                </div>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1.5">
-                Tous les tarifs d'abonnements, produits et soldes sont automatiquement convertis.
-              </p>
             </div>
 
           </div>

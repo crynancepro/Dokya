@@ -18,7 +18,8 @@ import {
   ChevronRight,
   TrendingUp,
   Award,
-  Unlock
+  Unlock,
+  Receipt
 } from 'lucide-react';
 import { CandidateProfile, SavedUserDocument, isUserVipActive, getTimestampMillis, UserSubscription } from '../types';
 import { auth, db } from '../lib/firebase';
@@ -28,6 +29,7 @@ interface MySubscriptionViewProps {
   profile: CandidateProfile;
   documents: SavedUserDocument[];
   onGoToPricing: () => void;
+  onGoToInvoices?: () => void;
   onSubscribePlan: (plan: 'weekly' | 'monthly' | 'annual', price: number, planName: string) => void;
   onOpenRecharge: () => void;
 }
@@ -45,6 +47,7 @@ export const MySubscriptionView: React.FC<MySubscriptionViewProps> = ({
   profile,
   documents = [],
   onGoToPricing,
+  onGoToInvoices,
   onSubscribePlan,
   onOpenRecharge
 }) => {
@@ -188,14 +191,27 @@ export const MySubscriptionView: React.FC<MySubscriptionViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onGoToPricing}
-          className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md transition-all cursor-pointer active:scale-95"
-        >
-          <CreditCard className="w-3.5 h-3.5" />
-          <span>Grille Tarifaire</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {onGoToInvoices && (
+            <button
+              type="button"
+              onClick={onGoToInvoices}
+              className="px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
+            >
+              <Receipt className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Mes Factures</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onGoToPricing}
+            className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md transition-all cursor-pointer active:scale-95"
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            <span>Grille Tarifaire</span>
+          </button>
+        </div>
       </div>
 
       {/* ========================================================================= */}
@@ -432,7 +448,7 @@ export const MySubscriptionView: React.FC<MySubscriptionViewProps> = ({
             </div>
 
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              Vous êtes actuellement en formule <strong>Paiement à l'acte</strong> (ou Formule Gratuite). Vous pouvez créer librement tous vos documents et payer uniquement lors du téléchargement final (1.99 $ par CV et 1.99 $ par Lettre de motivation) ou souscrire à un Abonnement Premium pour un accès complet et illimité sans filigrane.
+              Vous êtes actuellement en formule <strong>Paiement à l'acte</strong> (ou Formule Gratuite). Vous pouvez créer librement tous vos documents et payer uniquement lors du téléchargement final (1 000 XOF par document) ou souscrire à un Abonnement VIP pour un accès complet et illimité sans filigrane dès 3 600 XOF / mois.
             </p>
           </div>
 
@@ -443,13 +459,13 @@ export const MySubscriptionView: React.FC<MySubscriptionViewProps> = ({
             <div className="rounded-2xl sm:rounded-3xl bg-slate-900/60 border border-slate-800 p-4 sm:p-6 space-y-3 sm:space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm sm:text-base font-black text-white">Formule Gratuite & À l'Acte</h3>
-                <span className="text-xs text-slate-400 font-mono">0 $ / mois</span>
+                <span className="text-xs text-slate-400 font-mono">0 XOF / mois</span>
               </div>
 
               <ul className="space-y-2 sm:space-y-2.5 text-xs text-slate-300">
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Gratuit : 1 CV, 1 Lettre, 1 Facture, 1 Devis par mois (avec filigrane Dokya)</span>
+                  <span>Gratuit : 1 CV, 1 Lettre, 1 Facture par mois (avec filigrane Dokya.site)</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -461,7 +477,7 @@ export const MySubscriptionView: React.FC<MySubscriptionViewProps> = ({
                 </li>
                 <li className="flex items-center gap-2 text-slate-400">
                   <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                  <span>Achat à l'acte sans filigrane : 1.99 $ par document</span>
+                  <span>Achat à l'acte sans filigrane : 1 000 XOF par document</span>
                 </li>
               </ul>
             </div>
@@ -471,9 +487,9 @@ export const MySubscriptionView: React.FC<MySubscriptionViewProps> = ({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 sm:gap-2">
                   <Crown className="w-4 h-4 text-amber-400" />
-                  <h3 className="text-sm sm:text-base font-black text-white">Abonnement Premium Illimité</h3>
+                  <h3 className="text-sm sm:text-base font-black text-white">Abonnement Mensuel VIP</h3>
                 </div>
-                <span className="text-xs font-black text-amber-300">9.99 $ / mois</span>
+                <span className="text-xs font-black text-amber-300">3 600 XOF / mois</span>
               </div>
 
               <ul className="space-y-2 sm:space-y-2.5 text-xs text-slate-200">

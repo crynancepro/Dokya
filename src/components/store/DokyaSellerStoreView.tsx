@@ -2062,21 +2062,22 @@ export const DokyaSellerStoreView: React.FC<DokyaSellerStoreViewProps> = ({
             </div>
 
             <h3 className="text-lg font-black text-white mb-2">
-              Limite de la formule gratuite atteinte
+              Boutique Vendeur Avancée
             </h3>
 
             <p className="text-xs text-slate-300 leading-relaxed mb-4">
-              La formule gratuite de Dokya vous permet d'enregistrer jusqu'à <strong className="text-amber-400 font-bold">2 produits ou services</strong> dans votre boutique vendeur.
+              Cette fonctionnalité est réservée aux membres VIP. Choisissez une formule pour débloquer.
             </p>
 
             <div className="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700/80 text-[11px] text-slate-300 text-left mb-6 space-y-2">
               <div className="font-bold text-white flex items-center gap-1.5">
                 <Check className="w-4 h-4 text-emerald-400" />
-                <span>Avec l'Abonnement Dokya Pro / VIP :</span>
+                <span>Avec le Pass VIP Illimité Dokya (4 300 XOF) :</span>
               </div>
               <ul className="list-disc pl-5 space-y-1 text-slate-400">
                 <li>Création de produits & services illimitée</li>
                 <li>Liens de commande directe WhatsApp sans restriction</li>
+                <li>Gestion complète des stocks & clients</li>
                 <li>Génération de factures & devis OHADA sans filigrane</li>
                 <li>Visibilité prioritaire auprès des télévendeurs</li>
               </ul>
@@ -2098,7 +2099,7 @@ export const DokyaSellerStoreView: React.FC<DokyaSellerStoreViewProps> = ({
                 }}
                 className="flex-1 py-2.5 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs font-black shadow-lg shadow-amber-500/30 transition-all cursor-pointer flex items-center justify-center gap-1.5"
               >
-                <span>Passer à Dokya Pro</span>
+                <span>Passer au Pass Illimité à 4 300 XOF</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
