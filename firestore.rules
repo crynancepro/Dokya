@@ -224,7 +224,7 @@ service cloud.firestore {
         isSignedIn() &&
         resource.data.clientId == request.auth.uid &&
         resource.data.get('hasPaidOnline', true) == false &&
-        resource.data.status in ['paid_pending_dispatch', 'accepted', 'in_progress'] &&
+        resource.data.status in ['paid_pending_dispatch', 'accepted', 'arrived', 'in_progress'] &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'hasPaidOnline', 'paymentStatus', 'escrowStatus', 'paymentMethod', 'paymentRef', 'paidAt', 'updatedAt'
         ]) &&
@@ -269,67 +269,100 @@ service cloud.firestore {
         request.resource.data.status == 'accepted' &&
         request.resource.data.providerId == request.auth.uid
       ) || (
-        // Step 2: Assigned provider arrives on site & uploads mandatory 10s arrival video
+        // Step 2a (Workflow Step 1): Assigned provider marks arrival ("Je suis arrivé")
         isSignedIn() &&
         isNotSuspended() &&
         resource.data.status == 'accepted' &&
         resource.data.providerId == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'arrivalVideoUrl', 'arrivalRecordedAt', 'startedAt', 'updatedAt'
+          'status', 'arrivedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.status == 'arrived' &&
+        request.resource.data.arrivedAt is string
+      ) || (
+        // Step 2b (Workflow Step 2): Assigned provider uploads mandatory before-service photo
+        isSignedIn() &&
+        isNotSuspended() &&
+        resource.data.status == 'arrived' &&
+        resource.data.providerId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'beforePhotoUrl', 'beforePhotoCapturedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.beforePhotoUrl is string &&
+        request.resource.data.beforePhotoUrl.size() >= 10
+      ) || (
+        // Step 2c (Workflow Step 3): Assigned provider starts service + stopwatch (blocked unless beforePhotoUrl is set)
+        isSignedIn() &&
+        isNotSuspended() &&
+        resource.data.status == 'arrived' &&
+        resource.data.providerId == request.auth.uid &&
+        resource.data.get('beforePhotoUrl', '') is string &&
+        resource.data.get('beforePhotoUrl', '').size() >= 10 &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'startedAt', 'updatedAt'
         ]) &&
         request.resource.data.status == 'in_progress' &&
-        request.resource.data.arrivalVideoUrl is string &&
-        request.resource.data.arrivalVideoUrl.size() >= 10
+        request.resource.data.startedAt is string
       ) || (
-        // Step 2b: Assigned provider saves 10s completion proof video
+        // Step 2d (Workflow Step 4 preparation): Assigned provider uploads completion proof photo
         isSignedIn() &&
         isNotSuspended() &&
         resource.data.status == 'in_progress' &&
         resource.data.providerId == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'completionVideoUrl', 'completionRecordedAt', 'updatedAt'
+          'afterPhotoUrl', 'afterPhotoCapturedAt', 'updatedAt'
         ]) &&
-        request.resource.data.completionVideoUrl is string &&
-        request.resource.data.completionVideoUrl.size() >= 10
+        request.resource.data.afterPhotoUrl is string &&
+        request.resource.data.afterPhotoUrl.size() >= 10
       ) || (
-        // Step 3a: Assigned provider closes paid mission directly after 10s videos (no PIN required) -> immediate wallet credit + commission
+        // Step 3a (Workflow Step 4): Assigned provider closes paid mission after before/after photos -> immediate wallet credit + commission
         isSignedIn() &&
         isNotSuspended() &&
         resource.data.status == 'in_progress' &&
         resource.data.providerId == request.auth.uid &&
         resource.data.get('hasPaidOnline', true) == true &&
-        resource.data.get('arrivalVideoUrl', '') is string &&
-        resource.data.get('arrivalVideoUrl', '').size() >= 10 &&
         (
-          (resource.data.get('completionVideoUrl', '') is string && resource.data.get('completionVideoUrl', '').size() >= 10) ||
-          (request.resource.data.get('completionVideoUrl', '') is string && request.resource.data.get('completionVideoUrl', '').size() >= 10)
+          (resource.data.get('beforePhotoUrl', '') is string && resource.data.get('beforePhotoUrl', '').size() >= 10) ||
+          (resource.data.get('arrivalVideoUrl', '') is string && resource.data.get('arrivalVideoUrl', '').size() >= 10)
+        ) &&
+        (
+          (resource.data.get('afterPhotoUrl', '') is string && resource.data.get('afterPhotoUrl', '').size() >= 10) ||
+          (request.resource.data.get('afterPhotoUrl', '') is string && request.resource.data.get('afterPhotoUrl', '').size() >= 10) ||
+          (resource.data.get('completionVideoUrl', '') is string && resource.data.get('completionVideoUrl', '').size() >= 10)
         ) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'completionVideoUrl', 'completionRecordedAt', 'completedAt', 'updatedAt'
+          'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'afterPhotoUrl', 'afterPhotoCapturedAt', 'durationSeconds', 'completedAt', 'updatedAt'
         ]) &&
         request.resource.data.status == 'completed' &&
+        request.resource.data.durationSeconds is number &&
+        request.resource.data.durationSeconds >= 0 &&
         request.resource.data.get('paymentStatus', 'paid') == 'paid' &&
         request.resource.data.get('escrowStatus', 'released') == 'released' &&
         request.resource.data.get('payoutDone', true) == true &&
         existsAfter(/databases/$(database)/documents/platform_revenues/$(orderId)) &&
         getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastCreditedOrderId == orderId
       ) || (
-        // Step 3b: Assigned provider closes unpaid mission directly after 10s videos -> completed, payout waits for webhook/client payment
+        // Step 3b (Workflow Step 4): Assigned provider closes unpaid mission after before/after photos -> completed, payout waits for webhook/client payment
         isSignedIn() &&
         isNotSuspended() &&
         resource.data.status == 'in_progress' &&
         resource.data.providerId == request.auth.uid &&
         resource.data.get('hasPaidOnline', true) == false &&
-        resource.data.get('arrivalVideoUrl', '') is string &&
-        resource.data.get('arrivalVideoUrl', '').size() >= 10 &&
         (
-          (resource.data.get('completionVideoUrl', '') is string && resource.data.get('completionVideoUrl', '').size() >= 10) ||
-          (request.resource.data.get('completionVideoUrl', '') is string && request.resource.data.get('completionVideoUrl', '').size() >= 10)
+          (resource.data.get('beforePhotoUrl', '') is string && resource.data.get('beforePhotoUrl', '').size() >= 10) ||
+          (resource.data.get('arrivalVideoUrl', '') is string && resource.data.get('arrivalVideoUrl', '').size() >= 10)
+        ) &&
+        (
+          (resource.data.get('afterPhotoUrl', '') is string && resource.data.get('afterPhotoUrl', '').size() >= 10) ||
+          (request.resource.data.get('afterPhotoUrl', '') is string && request.resource.data.get('afterPhotoUrl', '').size() >= 10) ||
+          (resource.data.get('completionVideoUrl', '') is string && resource.data.get('completionVideoUrl', '').size() >= 10)
         ) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'completionVideoUrl', 'completionRecordedAt', 'completedAt', 'updatedAt'
+          'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'afterPhotoUrl', 'afterPhotoCapturedAt', 'durationSeconds', 'completedAt', 'updatedAt'
         ]) &&
         request.resource.data.status == 'completed' &&
+        request.resource.data.durationSeconds is number &&
+        request.resource.data.durationSeconds >= 0 &&
         request.resource.data.get('paymentStatus', 'pending') == 'pending' &&
         request.resource.data.get('escrowStatus', 'pending') == 'pending' &&
         request.resource.data.get('payoutDone', false) == false

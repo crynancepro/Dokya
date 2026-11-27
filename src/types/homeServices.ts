@@ -5,6 +5,7 @@ export type HomeServiceType = 'car_wash' | 'home_cleaning';
 export type ServiceOrderStatus =
   | 'paid_pending_dispatch'
   | 'accepted'
+  | 'arrived'
   | 'in_progress'
   | 'completed'
   | 'cancelled_refunded';
@@ -172,6 +173,12 @@ export interface ServiceOrder {
   providerId: string | null;
   providerName?: string | null;
   providerPhone?: string | null;
+  arrivedAt?: string;
+  beforePhotoUrl?: string;
+  beforePhotoCapturedAt?: string;
+  afterPhotoUrl?: string;
+  afterPhotoCapturedAt?: string;
+  durationSeconds?: number;
   arrivalVideoUrl?: string;
   arrivalRecordedAt?: string;
   completionVideoUrl?: string;
@@ -218,4 +225,12 @@ export interface PlatformRevenue {
 export function formatFCFA(amount: number): string {
   const safe = Math.round(Number(amount) || 0);
   return `${safe.toLocaleString('fr-FR')} FCFA`;
+}
+
+export function formatDurationHMS(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  return [hours, minutes, seconds].map((v) => String(v).padStart(2, '0')).join(':');
 }

@@ -1,0 +1,312 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  Loader2,
+  RotateCcw,
+  Upload,
+  X,
+  AlertCircle,
+  Image as ImageIcon
+} from 'lucide-react';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { storage } from '../../lib/firebase';
+
+interface PhotoCaptureModalProps {
+  isOpen: boolean;
+  orderId: string;
+  step: 'before' | 'after';
+  onClose: () => void;
+  onUploaded: (photoUrl: string) => Promise<void> | void;
+}
+
+const MAX_DIMENSION = 1280;
+const JPEG_QUALITY = 0.78;
+
+async function compressImageToJpeg(file: File): Promise<{ blob: Blob; previewUrl: string }> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Impossible de lire l'image sélectionnée."));
+      el.src = objectUrl;
+    });
+
+    const ratio = Math.min(1, MAX_DIMENSION / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round(img.width * ratio));
+    const height = Math.max(1, Math.round(img.height * ratio));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error("Votre navigateur ne supporte pas la compression d'image.");
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (result) => {
+          if (!result || result.size === 0) {
+            reject(new Error('Échec de la compression JPEG.'));
+            return;
+          }
+          resolve(result);
+        },
+        'image/jpeg',
+        JPEG_QUALITY
+      );
+    });
+
+    const previewUrl = URL.createObjectURL(blob);
+    return { blob, previewUrl };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
+  isOpen,
+  orderId,
+  step,
+  onClose,
+  onUploaded
+}) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  const [compressedBlob, setCompressedBlob] = useState<Blob | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [compressing, setCompressing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const isBefore = step === 'before';
+  const title = isBefore ? 'Photo AVANT le service' : 'Photo APRÈS le service';
+  const subtitle = isBefore
+    ? 'Prenez une photo claire de l’état initial avant de démarrer le chronomètre.'
+    : 'Prenez une photo finale du résultat pour terminer le service et valider vos gains.';
+
+  const resetPreview = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreviewUrl(null);
+    setCompressedBlob(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      resetPreview();
+      setErrorMsg(null);
+      setCompressing(false);
+      setUploading(false);
+      return;
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
+  if (!isOpen) return null;
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setErrorMsg(null);
+    setCompressing(true);
+    resetPreview();
+
+    try {
+      const { blob, previewUrl: nextPreview } = await compressImageToJpeg(file);
+      previewUrlRef.current = nextPreview;
+      setCompressedBlob(blob);
+      setPreviewUrl(nextPreview);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Impossible de traiter cette photo.');
+    } finally {
+      setCompressing(false);
+    }
+  };
+
+  const handleTriggerCamera = () => {
+    setErrorMsg(null);
+    fileInputRef.current?.click();
+  };
+
+  const handleUpload = async () => {
+    if (!compressedBlob || uploading) return;
+    setUploading(true);
+    setErrorMsg(null);
+
+    try {
+      const safeOrderId = encodeURIComponent(orderId).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const fileName = isBefore ? 'before.jpg' : 'after.jpg';
+      const storageRef = ref(storage, `photos/${safeOrderId}/${fileName}`);
+
+      await uploadBytes(storageRef, compressedBlob, {
+        contentType: 'image/jpeg',
+        customMetadata: {
+          orderId,
+          step
+        }
+      });
+
+      const downloadUrl = await getDownloadURL(storageRef);
+      await onUploaded(downloadUrl);
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'storage/unauthorized') {
+        setErrorMsg("Accès refusé par Firebase Storage. Vérifiez que votre session est active.");
+      } else {
+        setErrorMsg(err?.message || "Erreur lors de l'envoi de la photo.");
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-lg rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white px-5 py-4 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-mono uppercase tracking-wider text-blue-200">
+              Preuve photo obligatoire · {orderId}
+            </p>
+            <h3 className="text-base sm:text-lg font-extrabold mt-0.5">{title}</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={uploading}
+            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer disabled:opacity-50"
+            aria-label="Fermer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <p className="text-xs text-slate-600">{subtitle}</p>
+
+          {errorMsg && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-semibold text-rose-800 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {/* Hidden native camera input */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+
+          {/* Preview Box */}
+          <div className="relative rounded-2xl overflow-hidden bg-slate-900 aspect-[4/3] flex items-center justify-center border border-slate-200">
+            {compressing ? (
+              <div className="text-center text-white space-y-2 p-6">
+                <Loader2 className="w-8 h-8 animate-spin mx-auto text-blue-400" />
+                <p className="text-xs font-bold">Optimisation de la photo...</p>
+              </div>
+            ) : previewUrl ? (
+              <img
+                src={previewUrl}
+                alt={title}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={handleTriggerCamera}
+                className="w-full h-full flex flex-col items-center justify-center gap-3 text-slate-200 hover:text-white hover:bg-slate-800/80 transition-colors cursor-pointer p-6"
+              >
+                <div className="w-16 h-16 rounded-full bg-[#0052D4] text-white flex items-center justify-center shadow-lg">
+                  <Camera className="w-8 h-8" />
+                </div>
+                <div className="text-center">
+                  <p className="text-sm font-extrabold">Appuyez pour prendre une photo</p>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Caméra arrière activée · Compression automatique rapide
+                  </p>
+                </div>
+              </button>
+            )}
+
+            {previewUrl && compressedBlob && (
+              <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-slate-950/80 text-white text-[11px] font-mono font-bold flex items-center gap-1.5">
+                <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{Math.max(1, Math.round(compressedBlob.size / 1024))} Ko · Prête</span>
+              </span>
+            )}
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            {!previewUrl ? (
+              <button
+                type="button"
+                onClick={handleTriggerCamera}
+                disabled={compressing}
+                className="w-full min-h-[50px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Camera className="w-5 h-5" />
+                <span>Ouvrir la caméra</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleTriggerCamera}
+                  disabled={uploading || compressing}
+                  className="sm:w-1/3 min-h-[50px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Reprendre</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleUpload}
+                  disabled={uploading || compressing}
+                  className="sm:w-2/3 min-h-[50px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {uploading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Envoi en cours...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-4 h-4" />
+                      <span>Valider et envoyer la photo</span>
+                      <CheckCircle2 className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

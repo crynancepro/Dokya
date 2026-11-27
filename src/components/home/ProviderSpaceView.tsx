@@ -30,7 +30,7 @@ import {
   AlertCircle,
   X,
   Navigation,
-  Video,
+  Camera,
   AlertTriangle,
   Lock,
   Eye,
@@ -41,6 +41,7 @@ import {
   ServiceOrder,
   WithdrawalMethod,
   WithdrawalRequest,
+  formatDurationHMS,
   formatFCFA
 } from '../../types/homeServices';
 import {
@@ -136,7 +137,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   }, [account.uid, serviceType]);
 
   const activeMissions = useMemo(
-    () => assignedOrders.filter((o) => o.status === 'accepted' || o.status === 'in_progress'),
+    () =>
+      assignedOrders.filter(
+        (o) => o.status === 'accepted' || o.status === 'arrived' || o.status === 'in_progress'
+      ),
     [assignedOrders]
   );
   const completedMissions = useMemo(
@@ -147,7 +151,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   const filteredAssignedOrders = useMemo(() => {
     if (historyFilter === 'all') return assignedOrders;
     if (historyFilter === 'accepted') {
-      return assignedOrders.filter((o) => o.status === 'accepted' || o.status === 'in_progress');
+      return assignedOrders.filter(
+        (o) => o.status === 'accepted' || o.status === 'arrived' || o.status === 'in_progress'
+      );
     }
     if (historyFilter === 'completed') {
       return assignedOrders.filter((o) => o.status === 'completed');
@@ -300,7 +306,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
     () =>
       navigatingMissionId
         ? assignedOrders.find(
-            (m) => m.id === navigatingMissionId && (m.status === 'accepted' || m.status === 'in_progress')
+            (m) =>
+              m.id === navigatingMissionId &&
+              (m.status === 'accepted' || m.status === 'arrived' || m.status === 'in_progress')
           ) || null
         : null,
     [navigatingMissionId, assignedOrders]
@@ -814,8 +822,12 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   ) : (
                     <div className="space-y-4">
                       {filteredAssignedOrders.map((mission) => {
-                        const busy = busyOrderId === mission.id;
-                        const isActive = mission.status === 'accepted' || mission.status === 'in_progress';
+                        const isActive =
+                          mission.status === 'accepted' ||
+                          mission.status === 'arrived' ||
+                          mission.status === 'in_progress';
+                        const isPayoutDone = mission.payoutDone === true;
+                        const displayDate = mission.completedAt || mission.createdAt;
                         return (
                           <div
                             key={mission.id}
@@ -838,11 +850,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                   >
                                     {mission.status === 'accepted'
                                       ? 'Acceptée (En route)'
-                                      : mission.status === 'in_progress'
-                                        ? 'En cours sur place'
-                                        : mission.status === 'completed'
-                                          ? 'Terminée & Créditée'
-                                          : 'Annulée'}
+                                      : mission.status === 'arrived'
+                                        ? 'Arrivé sur place'
+                                        : mission.status === 'in_progress'
+                                          ? 'En cours sur place'
+                                          : mission.status === 'completed'
+                                            ? isPayoutDone
+                                              ? 'Terminée & Créditée'
+                                              : 'Terminée (Paiement en attente)'
+                                            : 'Annulée'}
                                   </span>
                                 </p>
                                 <h3 className="mt-1 text-base font-extrabold text-slate-900">
@@ -851,61 +867,80 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               </div>
 
                               <div className="text-right">
-                                <p className="text-xs text-slate-500">Gain net</p>
+                                <p className="text-xs text-slate-500">
+                                  {isPayoutDone ? 'Montant gagné' : 'Gain net'}
+                                </p>
                                 <p className="font-mono text-lg font-extrabold text-emerald-600 tabular-nums">
                                   +{formatFCFA(mission.providerShare)}
                                 </p>
                               </div>
                             </div>
 
-                            {/* Mission structured details */}
+                            {/* Mission structured details (Mask all sensitive PII once payoutDone === true) */}
                             <div className="rounded-xl bg-[#F5F7FA] p-4 space-y-2.5 text-xs">
                               <div className="flex items-start justify-between gap-3">
                                 <span className="text-slate-500 flex items-center gap-1.5">
                                   <ServiceIcon className="w-3.5 h-3.5 text-[#0052D4]" />
-                                  <span>{roleLabels.detailLabel}</span>
+                                  <span>Service effectué</span>
                                 </span>
                                 <span className="font-bold text-slate-900 text-right">
-                                  {mission.serviceDetail || catalog.name}
+                                  {mission.serviceName}
+                                  {mission.serviceDetail ? ` · ${mission.serviceDetail}` : ''}
                                 </span>
                               </div>
 
                               <div className="flex items-start justify-between gap-3">
                                 <span className="text-slate-500 flex items-center gap-1.5">
                                   <Calendar className="w-3.5 h-3.5 text-[#0052D4]" />
-                                  <span>Date / Heure</span>
+                                  <span>Date</span>
                                 </span>
                                 <span className="font-semibold text-slate-900 text-right">
-                                  {mission.scheduledAt ||
-                                    new Date(mission.createdAt).toLocaleString('fr-FR', {
-                                      day: '2-digit',
-                                      month: 'short',
-                                      hour: '2-digit',
-                                      minute: '2-digit'
-                                    })}
+                                  {new Date(displayDate).toLocaleString('fr-FR', {
+                                    day: '2-digit',
+                                    month: 'short',
+                                    year: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit'
+                                  })}
                                 </span>
                               </div>
 
-                              <div className="flex items-start justify-between gap-3">
-                                <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
-                                  <MapPin className="w-3.5 h-3.5 text-[#0052D4]" />
-                                  <span>Adresse</span>
-                                </span>
-                                <span className="font-semibold text-slate-900 text-right">
-                                  {mission.neighborhood} — {mission.address}
-                                </span>
-                              </div>
+                              {typeof mission.durationSeconds === 'number' && mission.durationSeconds > 0 && (
+                                <div className="flex items-start justify-between gap-3">
+                                  <span className="text-slate-500 flex items-center gap-1.5">
+                                    <Clock className="w-3.5 h-3.5 text-[#0052D4]" />
+                                    <span>Durée du service</span>
+                                  </span>
+                                  <span className="font-mono font-bold text-slate-900 text-right">
+                                    {formatDurationHMS(mission.durationSeconds)}
+                                  </span>
+                                </div>
+                              )}
 
-                              <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200/70">
-                                <span className="text-slate-500">Téléphone client</span>
-                                <a
-                                  href={`tel:${mission.clientPhone}`}
-                                  className="inline-flex items-center gap-1.5 font-mono font-bold text-[#0052D4] hover:underline"
-                                >
-                                  <Phone className="w-3.5 h-3.5" />
-                                  <span>{mission.clientPhone}</span>
-                                </a>
-                              </div>
+                              {!isPayoutDone && (mission.neighborhood || mission.address) && (
+                                <div className="flex items-start justify-between gap-3">
+                                  <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
+                                    <MapPin className="w-3.5 h-3.5 text-[#0052D4]" />
+                                    <span>Adresse</span>
+                                  </span>
+                                  <span className="font-semibold text-slate-900 text-right">
+                                    {mission.neighborhood} — {mission.address}
+                                  </span>
+                                </div>
+                              )}
+
+                              {!isPayoutDone && mission.clientPhone && (
+                                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200/70">
+                                  <span className="text-slate-500">Téléphone client</span>
+                                  <a
+                                    href={`tel:${mission.clientPhone}`}
+                                    className="inline-flex items-center gap-1.5 font-mono font-bold text-[#0052D4] hover:underline"
+                                  >
+                                    <Phone className="w-3.5 h-3.5" />
+                                    <span>{mission.clientPhone}</span>
+                                  </a>
+                                </div>
+                              )}
                             </div>
 
                             {/* Live Payment Status Banner */}
@@ -923,7 +958,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               )
                             )}
 
-                            {/* Action Steps -> Open GPS Navigation & 10s Video Flow */}
+                            {/* Action Steps -> Open GPS Navigation & 4-Step Photo Workflow */}
                             {isActive && (
                               <button
                                 type="button"
@@ -937,38 +972,42 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                 <Navigation className="w-4 h-4" />
                                 <span>
                                   {mission.status === 'accepted'
-                                    ? 'Ouvrir Navigation GPS & « Je suis arrivé »'
-                                    : 'Ouvrir Navigation & Vidéo de fin (10s)'}
+                                    ? 'Ouvrir Navigation & « Je suis arrivé »'
+                                    : mission.status === 'arrived'
+                                      ? 'Photo Avant & Démarrer le service'
+                                      : 'Chronomètre & Clôture (Photo Après)'}
                                 </span>
                               </button>
                             )}
 
-                            {mission.status === 'completed' && (mission.arrivalVideoUrl || mission.completionVideoUrl) && (
-                              <div className="flex flex-wrap gap-2 pt-1">
-                                {mission.arrivalVideoUrl && (
-                                  <a
-                                    href={mission.arrivalVideoUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5"
-                                  >
-                                    <Video className="w-3.5 h-3.5 text-[#0052D4]" />
-                                    <span>Vidéo arrivée (10s)</span>
-                                  </a>
-                                )}
-                                {mission.completionVideoUrl && (
-                                  <a
-                                    href={mission.completionVideoUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5"
-                                  >
-                                    <Video className="w-3.5 h-3.5 text-emerald-600" />
-                                    <span>Vidéo fin (10s)</span>
-                                  </a>
-                                )}
-                              </div>
-                            )}
+                            {!isPayoutDone &&
+                              mission.status === 'completed' &&
+                              (mission.beforePhotoUrl || mission.afterPhotoUrl) && (
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                  {mission.beforePhotoUrl && (
+                                    <a
+                                      href={mission.beforePhotoUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5"
+                                    >
+                                      <Camera className="w-3.5 h-3.5 text-[#0052D4]" />
+                                      <span>Photo Avant</span>
+                                    </a>
+                                  )}
+                                  {mission.afterPhotoUrl && (
+                                    <a
+                                      href={mission.afterPhotoUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5"
+                                    >
+                                      <Camera className="w-3.5 h-3.5 text-emerald-600" />
+                                      <span>Photo Après</span>
+                                    </a>
+                                  )}
+                                </div>
+                              )}
                           </div>
                         );
                       })}

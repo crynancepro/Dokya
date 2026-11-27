@@ -21,11 +21,11 @@ import {
   X,
   RotateCcw,
   Check,
-  Video,
+  Camera,
   Trash2,
   Star,
   ExternalLink,
-  Play,
+  Timer,
   ShieldAlert,
   Tag,
   Save
@@ -39,6 +39,7 @@ import {
   ServiceOrder,
   ServicePricingEntry,
   WithdrawalRequest,
+  formatDurationHMS,
   formatFCFA
 } from '../../types/homeServices';
 import {
@@ -80,6 +81,10 @@ const STATUS_LABELS: Record<ServiceOrder['status'], { label: string; colorClass:
   accepted: {
     label: 'Acceptée',
     colorClass: 'text-sky-700'
+  },
+  arrived: {
+    label: 'Arrivé sur place',
+    colorClass: 'text-blue-700'
   },
   in_progress: {
     label: 'En cours',
@@ -123,11 +128,12 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   });
   const [savingPricing, setSavingPricing] = useState(false);
 
-  // Integrated Video Proof Modal
-  const [activeVideo, setActiveVideo] = useState<{
+  // Integrated Photo/Media Proof Viewer Modal
+  const [activeMedia, setActiveMedia] = useState<{
     orderId: string;
     label: string;
     url: string;
+    mediaType: 'image' | 'video';
     recordedAt?: string;
     serviceName: string;
     providerName?: string | null;
@@ -283,7 +289,9 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
       return orders.filter((o) => o.status === 'paid_pending_dispatch');
     }
     if (orderFilter === 'in_progress') {
-      return orders.filter((o) => o.status === 'accepted' || o.status === 'in_progress');
+      return orders.filter(
+        (o) => o.status === 'accepted' || o.status === 'arrived' || o.status === 'in_progress'
+      );
     }
     if (orderFilter === 'completed') {
       return orders.filter((o) => o.status === 'completed');
@@ -1206,45 +1214,60 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           </span>
                           {' · '}
                           Paiement : {order.paymentMethod} ({order.paymentRef})
+                          {typeof order.durationSeconds === 'number' && order.durationSeconds > 0 && (
+                            <span className="inline-flex items-center gap-1 ml-2 font-mono font-bold text-slate-700">
+                              <Timer className="w-3 h-3 text-[#0052D4]" />
+                              {formatDurationHMS(order.durationSeconds)}
+                            </span>
+                          )}
                         </p>
-                        {(order.arrivalVideoUrl || order.completionVideoUrl) && (
+                        {(order.beforePhotoUrl ||
+                          order.afterPhotoUrl ||
+                          order.arrivalVideoUrl ||
+                          order.completionVideoUrl) && (
                           <div className="flex flex-wrap gap-2 pt-1.5">
-                            {order.arrivalVideoUrl && (
+                            {(order.beforePhotoUrl || order.arrivalVideoUrl) && (
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setActiveVideo({
+                                  setActiveMedia({
                                     orderId: order.id,
-                                    label: 'Vidéo Arrivée (Preuve initiale 10s)',
-                                    url: order.arrivalVideoUrl!,
-                                    recordedAt: order.arrivalRecordedAt,
+                                    label: order.beforePhotoUrl
+                                      ? 'Photo Avant le service'
+                                      : 'Vidéo Arrivée (Historique)',
+                                    url: (order.beforePhotoUrl || order.arrivalVideoUrl)!,
+                                    mediaType: order.beforePhotoUrl ? 'image' : 'video',
+                                    recordedAt: order.beforePhotoCapturedAt || order.arrivalRecordedAt,
                                     serviceName: order.serviceName,
                                     providerName: order.providerName
                                   })
                                 }
                                 className="min-h-[34px] px-3 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-[#0052D4] inline-flex items-center gap-1.5 cursor-pointer"
                               >
-                                <Play className="w-3.5 h-3.5" />
-                                <span>Vidéo Arrivée (10s)</span>
+                                <Camera className="w-3.5 h-3.5" />
+                                <span>{order.beforePhotoUrl ? 'Photo Avant' : 'Vidéo Arrivée'}</span>
                               </button>
                             )}
-                            {order.completionVideoUrl && (
+                            {(order.afterPhotoUrl || order.completionVideoUrl) && (
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setActiveVideo({
+                                  setActiveMedia({
                                     orderId: order.id,
-                                    label: 'Vidéo Clôture (Preuve finale 10s)',
-                                    url: order.completionVideoUrl!,
-                                    recordedAt: order.completionRecordedAt,
+                                    label: order.afterPhotoUrl
+                                      ? 'Photo Après le service'
+                                      : 'Vidéo Clôture (Historique)',
+                                    url: (order.afterPhotoUrl || order.completionVideoUrl)!,
+                                    mediaType: order.afterPhotoUrl ? 'image' : 'video',
+                                    recordedAt: order.afterPhotoCapturedAt || order.completionRecordedAt,
                                     serviceName: order.serviceName,
                                     providerName: order.providerName
                                   })
                                 }
                                 className="min-h-[34px] px-3 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5 cursor-pointer"
                               >
-                                <Video className="w-3.5 h-3.5" />
-                                <span>Vidéo Clôture (10s)</span>
+                                <Camera className="w-3.5 h-3.5" />
+                                <span>{order.afterPhotoUrl ? 'Photo Après' : 'Vidéo Clôture'}</span>
                               </button>
                             )}
                           </div>
@@ -1469,45 +1492,53 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
         )}
       </main>
 
-      {/* Integrated Video Proof Player Modal */}
-      {activeVideo && (
+      {/* Integrated Photo/Media Proof Viewer Modal */}
+      {activeMedia && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-2xl rounded-3xl bg-white border border-slate-200 shadow-2xl p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-mono text-slate-500">{activeVideo.orderId}</p>
-                <h3 className="text-lg font-extrabold text-slate-900">{activeVideo.label}</h3>
+                <p className="text-xs font-mono text-slate-500">{activeMedia.orderId}</p>
+                <h3 className="text-lg font-extrabold text-slate-900">{activeMedia.label}</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {activeVideo.serviceName}
-                  {activeVideo.providerName ? ` · Prestataire : ${activeVideo.providerName}` : ''}
-                  {activeVideo.recordedAt
-                    ? ` · Enregistrée le ${new Date(activeVideo.recordedAt).toLocaleString('fr-FR')}`
+                  {activeMedia.serviceName}
+                  {activeMedia.providerName ? ` · Prestataire : ${activeMedia.providerName}` : ''}
+                  {activeMedia.recordedAt
+                    ? ` · Enregistrée le ${new Date(activeMedia.recordedAt).toLocaleString('fr-FR')}`
                     : ''}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setActiveVideo(null)}
+                onClick={() => setActiveMedia(null)}
                 className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
-                aria-label="Fermer le lecteur vidéo"
+                aria-label="Fermer l’aperçu"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="rounded-2xl overflow-hidden bg-black border border-slate-200">
-              <video
-                src={activeVideo.url}
-                controls
-                autoPlay
-                playsInline
-                className="w-full max-h-[65vh] object-contain"
-              />
+            <div className="rounded-2xl overflow-hidden bg-black border border-slate-200 flex items-center justify-center">
+              {activeMedia.mediaType === 'video' ? (
+                <video
+                  src={activeMedia.url}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full max-h-[65vh] object-contain"
+                />
+              ) : (
+                <img
+                  src={activeMedia.url}
+                  alt={activeMedia.label}
+                  className="w-full max-h-[65vh] object-contain"
+                />
+              )}
             </div>
 
             <div className="flex items-center justify-between gap-3">
               <a
-                href={activeVideo.url}
+                href={activeMedia.url}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0052D4] hover:underline"
@@ -1517,7 +1548,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
               </a>
               <button
                 type="button"
-                onClick={() => setActiveVideo(null)}
+                onClick={() => setActiveMedia(null)}
                 className="min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
               >
                 Fermer

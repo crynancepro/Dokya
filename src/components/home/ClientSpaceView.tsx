@@ -26,7 +26,8 @@ import {
   Calendar,
   Save,
   X,
-  Video,
+  Camera,
+  Timer,
   LocateFixed,
   AlertTriangle
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import {
   HomeServiceType,
   HomeUserAccount,
   ServiceOrder,
+  formatDurationHMS,
   formatFCFA
 } from '../../types/homeServices';
 import {
@@ -139,7 +141,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const activeOrdersCount = useMemo(
     () =>
       orders.filter(
-        (o) => o.status === 'paid_pending_dispatch' || o.status === 'accepted' || o.status === 'in_progress'
+        (o) =>
+          o.status === 'paid_pending_dispatch' ||
+          o.status === 'accepted' ||
+          o.status === 'arrived' ||
+          o.status === 'in_progress'
       ).length,
     [orders]
   );
@@ -148,7 +154,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     if (bookingFilter === 'all') return orders;
     if (bookingFilter === 'active') {
       return orders.filter(
-        (o) => o.status === 'paid_pending_dispatch' || o.status === 'accepted' || o.status === 'in_progress'
+        (o) =>
+          o.status === 'paid_pending_dispatch' ||
+          o.status === 'accepted' ||
+          o.status === 'arrived' ||
+          o.status === 'in_progress'
       );
     }
     return orders.filter((o) => o.status === 'completed' || o.status === 'cancelled_refunded');
@@ -476,6 +486,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         return { label: 'Payée · Recherche prestataire', color: 'text-amber-600' };
       case 'accepted':
         return { label: 'Prestataire en route', color: 'text-[#0052D4]' };
+      case 'arrived':
+        return { label: 'Prestataire arrivé sur place', color: 'text-[#0052D4]' };
       case 'in_progress':
         return { label: 'Intervention en cours', color: 'text-orange-600' };
       case 'completed':
@@ -1101,18 +1113,47 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                           )
                         )}
 
-                        {/* Before / After 10s Proof Videos sent by Provider */}
-                        {(order.arrivalVideoUrl || order.completionVideoUrl) && (
+                        {/* Before / After Proof Photos sent by Provider */}
+                        {(order.beforePhotoUrl ||
+                          order.afterPhotoUrl ||
+                          order.arrivalVideoUrl ||
+                          order.completionVideoUrl ||
+                          (typeof order.durationSeconds === 'number' && order.durationSeconds > 0)) && (
                           <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200 p-4 space-y-3">
-                            <p className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
-                              <Video className="w-4 h-4 text-[#0052D4]" />
-                              <span>Preuves vidéo du prestataire (10s)</span>
-                            </p>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                                <Camera className="w-4 h-4 text-[#0052D4]" />
+                                <span>Preuves photo du prestataire</span>
+                              </p>
+                              {typeof order.durationSeconds === 'number' && order.durationSeconds > 0 && (
+                                <span className="inline-flex items-center gap-1 text-xs font-mono font-bold text-slate-700">
+                                  <Timer className="w-3.5 h-3.5 text-[#0052D4]" />
+                                  <span>Durée : {formatDurationHMS(order.durationSeconds)}</span>
+                                </span>
+                              )}
+                            </div>
+
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              {order.arrivalVideoUrl && (
+                              {order.beforePhotoUrl ? (
+                                <a
+                                  href={order.beforePhotoUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="space-y-1.5 block group"
+                                >
+                                  <p className="text-[11px] font-bold text-slate-600">
+                                    1. Photo Avant le service
+                                  </p>
+                                  <img
+                                    src={order.beforePhotoUrl}
+                                    alt="Preuve photo avant le service"
+                                    className="w-full rounded-xl bg-slate-200 aspect-[4/3] object-cover border border-slate-200 group-hover:opacity-95 transition-opacity"
+                                  />
+                                </a>
+                              ) : order.arrivalVideoUrl ? (
                                 <div className="space-y-1.5">
                                   <p className="text-[11px] font-bold text-slate-600">
-                                    1. Vidéo d’arrivée (Avant)
+                                    1. Preuve d’arrivée (Avant)
                                   </p>
                                   <video
                                     src={order.arrivalVideoUrl}
@@ -1121,11 +1162,28 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                     className="w-full rounded-xl bg-black aspect-video object-cover border border-slate-200"
                                   />
                                 </div>
-                              )}
-                              {order.completionVideoUrl && (
+                              ) : null}
+
+                              {order.afterPhotoUrl ? (
+                                <a
+                                  href={order.afterPhotoUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="space-y-1.5 block group"
+                                >
+                                  <p className="text-[11px] font-bold text-emerald-700">
+                                    2. Photo Après le service
+                                  </p>
+                                  <img
+                                    src={order.afterPhotoUrl}
+                                    alt="Preuve photo après le service"
+                                    className="w-full rounded-xl bg-slate-200 aspect-[4/3] object-cover border border-emerald-200 group-hover:opacity-95 transition-opacity"
+                                  />
+                                </a>
+                              ) : order.completionVideoUrl ? (
                                 <div className="space-y-1.5">
                                   <p className="text-[11px] font-bold text-emerald-700">
-                                    2. Vidéo de clôture (Après)
+                                    2. Preuve de clôture (Après)
                                   </p>
                                   <video
                                     src={order.completionVideoUrl}
@@ -1134,7 +1192,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                     className="w-full rounded-xl bg-black aspect-video object-cover border border-emerald-200"
                                   />
                                 </div>
-                              )}
+                              ) : null}
                             </div>
                           </div>
                         )}

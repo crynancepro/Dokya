@@ -49,7 +49,7 @@
         "commissionAmount": { "type": "number", "description": "Dokya platform commission in FCFA from settings/pricing" },
         "status": {
           "type": "string",
-          "enum": ["paid_pending_dispatch", "accepted", "in_progress", "completed", "cancelled_refunded"]
+          "enum": ["paid_pending_dispatch", "accepted", "arrived", "in_progress", "completed", "cancelled_refunded"]
         },
         "hasPaidOnline": { "type": "boolean", "description": "Whether online escrow payment is confirmed" },
         "paymentStatus": { "type": "string", "enum": ["pending", "paid", "refunded"] },
@@ -61,9 +61,15 @@
         "providerId": { "type": "string" },
         "providerName": { "type": "string" },
         "providerPhone": { "type": "string" },
-        "arrivalVideoUrl": { "type": "string", "description": "10s mandatory arrival proof video URL" },
+        "arrivedAt": { "type": "string", "format": "date-time" },
+        "beforePhotoUrl": { "type": "string", "description": "Mandatory before-service proof photo URL" },
+        "beforePhotoCapturedAt": { "type": "string", "format": "date-time" },
+        "afterPhotoUrl": { "type": "string", "description": "Mandatory after-service proof photo URL" },
+        "afterPhotoCapturedAt": { "type": "string", "format": "date-time" },
+        "durationSeconds": { "type": "number", "description": "Elapsed service execution time in seconds" },
+        "arrivalVideoUrl": { "type": "string", "description": "Legacy arrival proof video URL" },
         "arrivalRecordedAt": { "type": "string", "format": "date-time" },
-        "completionVideoUrl": { "type": "string", "description": "10s mandatory completion proof video URL" },
+        "completionVideoUrl": { "type": "string", "description": "Legacy completion proof video URL" },
         "completionRecordedAt": { "type": "string", "format": "date-time" },
         "submittedPin": { "type": "string" },
         "submittedPinHash": { "type": "string", "description": "Salted SHA-256 hash of client 4-digit secret PIN", "minLength": 71, "maxLength": 71 },
