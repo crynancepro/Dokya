@@ -3,7 +3,6 @@ import {
   Car,
   Sparkles,
   ShieldCheck,
-  KeyRound,
   Wallet,
   ArrowRight,
   Check,
@@ -65,13 +64,13 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({ onOpenAuth }) 
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-14 lg:pt-20 lg:pb-20">
         <div className="max-w-3xl">
           <p className="text-xs font-bold tracking-wide text-[#0052D4]">
-            Tarifs fixes · Séquestre en ligne · Validation par code PIN
+            Tarifs fixes · Séquestre en ligne · Preuves vidéo 10s
           </p>
           <h1 className="mt-3 text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-900 leading-[1.12]">
             Lavage auto mobile et nettoyage maison, commandés en 60 secondes.
           </h1>
           <p className="mt-5 text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
-            Tarifs transparents sans négociation. Payez en ligne en toute sécurité via Mobile Money ou Crypto : vos fonds restent protégés en séquestre jusqu’à la remise de votre code PIN à 4 chiffres en fin d’intervention.
+            Tarifs transparents sans négociation. Payez en ligne en toute sécurité via Mobile Money ou Crypto : vos fonds restent protégés en séquestre jusqu’à la clôture de l’intervention avec preuve vidéo.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -185,10 +184,10 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({ onOpenAuth }) 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl mb-10">
             <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-              Comment fonctionne le paiement sécurisé par code PIN ?
+              Comment fonctionne le paiement sécurisé par séquestre ?
             </h2>
             <p className="mt-2 text-sm text-slate-600">
-              Un processus inspiré des meilleures plateformes de mobilité pour protéger le client et garantir la rémunération du prestataire.
+              Un processus inspiré des meilleures plateformes de mobilité pour protéger le client et garantir la rémunération automatique du prestataire.
             </p>
           </div>
 
@@ -217,12 +216,12 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({ onOpenAuth }) 
 
             <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200">
               <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-900 mb-4">
-                <KeyRound className="w-5 h-5" />
+                <ShieldCheck className="w-5 h-5" />
               </div>
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Étape 03</p>
-              <h3 className="mt-1 text-base font-bold text-slate-900">Déblocage par code PIN 4 chiffres</h3>
+              <h3 className="mt-1 text-base font-bold text-slate-900">Clôture vidéo & paiement automatique</h3>
               <p className="mt-2 text-sm text-slate-600">
-                À la fin du travail, communiquez votre code PIN privé au prestataire pour clôturer la mission et libérer son gain.
+                À la fin du travail, le prestataire envoie la vidéo de clôture (10s) et termine la mission : ses gains sont libérés automatiquement.
               </p>
             </div>
           </div>
@@ -281,7 +280,7 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({ onOpenAuth }) 
           <div className="flex items-center gap-4">
             <span className="flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5" />
-              Validation par PIN client
+              Preuves vidéo Avant / Après
             </span>
             <span className="flex items-center gap-1">
               <Wallet className="w-3.5 h-3.5" />

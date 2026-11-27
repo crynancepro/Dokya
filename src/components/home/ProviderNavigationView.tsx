@@ -20,27 +20,22 @@ import {
   Car,
   Sparkles,
   Lock,
-  ExternalLink,
-  KeyRound,
-  Eye,
-  EyeOff,
-  X
+  ExternalLink
 } from 'lucide-react';
 import { HomeUserAccount, ServiceOrder, formatFCFA } from '../../types/homeServices';
 import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import {
-  completeMissionWithClientSecretPin,
+  completeMissionAndReleaseEscrow,
   markProviderArrivedWithVideo,
   saveProviderCompletionVideo
 } from '../../lib/homeServicesDb';
-import { PIN_REGEX } from '../../lib/secretPin';
 import { VideoCaptureModal } from './VideoCaptureModal';
 
 interface ProviderNavigationViewProps {
   mission: ServiceOrder;
   account: HomeUserAccount;
   onBack: () => void;
-  onMissionCompleted: (creditedAmount: number) => void;
+  onMissionCompleted: (creditedAmount: number, isPaidOnline: boolean, missionShare: number) => void;
 }
 
 interface LatLngPoint {
@@ -160,10 +155,6 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
   } | null>(null);
 
   const [videoModalStep, setVideoModalStep] = useState<'arrival' | 'completion' | null>(null);
-  const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [clientPinInput, setClientPinInput] = useState('');
-  const [showClientPin, setShowClientPin] = useState(false);
-  const [pinModalError, setPinModalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -248,7 +239,9 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destQuery)}&travelmode=driving`;
   }, [mission.address, mission.neighborhood, mission.clientLat, mission.clientLng]);
 
-  const isPaidOnline = mission.hasPaidOnline !== false;
+  const isPaidOnline =
+    mission.paymentStatus === 'paid' ||
+    (mission.hasPaidOnline !== false && mission.paymentStatus !== 'pending');
 
   const handleArrivalVideoUploaded = async (videoUrl: string) => {
     setVideoModalStep(null);
@@ -269,11 +262,6 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     setErrorMsg(null);
     try {
       await saveProviderCompletionVideo(mission.id, videoUrl);
-      if (isPaidOnline) {
-        setClientPinInput('');
-        setPinModalError(null);
-        setPinModalOpen(true);
-      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Erreur lors de la sauvegarde de la vidéo finale.');
     } finally {
@@ -281,44 +269,23 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     }
   };
 
-  const handleFinishWork = () => {
+  const handleFinishWork = async () => {
     setErrorMsg(null);
     if (!mission.completionVideoUrl) {
       setVideoModalStep('completion');
       return;
     }
-    if (!isPaidOnline) {
-      setErrorMsg('Paiement en attente du client : clôture bloquée jusqu’à confirmation en ligne.');
-      return;
-    }
-    setClientPinInput('');
-    setPinModalError(null);
-    setPinModalOpen(true);
-  };
-
-  const handleConfirmClientSecretPin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPinModalError(null);
-
-    if (!PIN_REGEX.test(clientPinInput)) {
-      setPinModalError('Le code secret du client doit contenir exactement 4 chiffres numériques.');
-      return;
-    }
 
     setSubmitting(true);
     try {
-      const { creditedAmount } = await completeMissionWithClientSecretPin(
+      const { creditedAmount, isPaidOnline: paid } = await completeMissionAndReleaseEscrow(
         mission.id,
         account.uid,
-        clientPinInput,
         mission.completionVideoUrl
       );
-      setPinModalOpen(false);
-      onMissionCompleted(creditedAmount);
+      onMissionCompleted(creditedAmount, paid, mission.providerShare);
     } catch (err: any) {
-      setPinModalError(
-        err?.message || 'Code secret incorrect. Demandez au client de vérifier son code à 4 chiffres.'
-      );
+      setErrorMsg(err?.message || 'Impossible de clôturer la mission pour le moment.');
     } finally {
       setSubmitting(false);
     }
@@ -326,16 +293,16 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F5F7FA] flex flex-col">
-      {/* LIVE PAYMENT STATUS BAR (Requirement 4) */}
+      {/* LIVE PAYMENT STATUS BAR */}
       {isPaidOnline ? (
         <div className="bg-emerald-600 text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm z-20">
           <ShieldCheck className="w-4 h-4 shrink-0" />
           <span>Paiement en ligne validé (Séquestre OK) · +{formatFCFA(mission.providerShare)}</span>
         </div>
       ) : (
-        <div className="bg-orange-500 text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm animate-pulse z-20">
+        <div className="bg-orange-500 text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm z-20">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>Paiement en attente du client · Clôture bloquée jusqu’au règlement en ligne</span>
+          <span>Paiement en attente du client · Gain +{formatFCFA(mission.providerShare)} crédité dès confirmation</span>
         </div>
       )}
 
@@ -540,19 +507,19 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 <>
                   {!isPaidOnline && (
                     <div className="rounded-xl bg-orange-50 border border-orange-300 p-3.5 text-xs font-semibold text-orange-900 flex items-start gap-2.5">
-                      <Lock className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                      <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
                       <span>
-                        Votre vidéo de fin a bien été envoyée au client ! Le bouton « Terminer le travail » et le crédit automatique de{' '}
-                        <strong className="font-mono">+{formatFCFA(mission.providerShare)}</strong> se débloqueront dès confirmation du paiement client.
+                        Votre vidéo de fin a bien été envoyée ! Vous pouvez terminer le travail maintenant : vos{' '}
+                        <strong className="font-mono">+{formatFCFA(mission.providerShare)}</strong> seront crédités automatiquement dès que le client validera son paiement en ligne.
                       </span>
                     </div>
                   )}
 
                   <button
                     type="button"
-                    disabled={submitting || !isPaidOnline}
+                    disabled={submitting}
                     onClick={handleFinishWork}
-                    className="w-full min-h-[54px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="w-full min-h-[54px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {submitting ? (
                       <Loader2 className="w-5 h-5 animate-spin" />
@@ -562,7 +529,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                         <span>
                           {isPaidOnline
                             ? `Terminer le travail (+${formatFCFA(mission.providerShare)})`
-                            : 'Paiement client en attente…'}
+                            : 'Terminer le travail (paiement en attente)'}
                         </span>
                       </>
                     )}
@@ -573,95 +540,6 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
           )}
         </div>
       </div>
-
-      {/* CLIENT 4-DIGIT SECRET PIN CONFIRMATION MODAL */}
-      {pinModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5">
-            <button
-              type="button"
-              onClick={() => !submitting && setPinModalOpen(false)}
-              aria-label="Fermer"
-              className="absolute top-4 right-4 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-start gap-3 pr-8">
-              <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                <KeyRound className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                  Confirmation client requise
-                </p>
-                <h3 className="mt-0.5 text-lg font-extrabold text-slate-900">
-                  Code secret à 4 chiffres du client
-                </h3>
-              </div>
-            </div>
-
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Demandez à <strong className="text-slate-900">{mission.clientName}</strong> de saisir{' '}
-              <strong className="text-slate-900">son code secret à 4 chiffres</strong> pour confirmer que le service est bien fait et transférer instantanément{' '}
-              <strong className="font-mono text-emerald-700">+{formatFCFA(mission.providerShare)}</strong> sur votre Wallet.
-            </p>
-
-            {pinModalError && (
-              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
-                {pinModalError}
-              </div>
-            )}
-
-            <form onSubmit={handleConfirmClientSecretPin} className="space-y-4">
-              <div>
-                <label htmlFor="client-secret-pin" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Code secret client (4 chiffres)
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="client-secret-pin"
-                    type={showClientPin ? 'text' : 'password'}
-                    inputMode="numeric"
-                    pattern="\d{4}"
-                    maxLength={4}
-                    required
-                    autoFocus
-                    value={clientPinInput}
-                    onChange={(e) => setClientPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="••••"
-                    className="w-full min-h-[54px] pl-10 pr-12 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono text-2xl font-extrabold tracking-[0.45em] text-center focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowClientPin((v) => !v)}
-                    aria-label={showClientPin ? 'Masquer le code' : 'Afficher le code'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
-                  >
-                    {showClientPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting || !PIN_REGEX.test(clientPinInput)}
-                className="w-full min-h-[50px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {submitting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Confirmer et transférer (+{formatFCFA(mission.providerShare)})</span>
-                  </>
-                )}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* MANDATORY 10-SECOND BEFORE/AFTER VIDEO CAPTURE MODAL */}
       {videoModalStep && (

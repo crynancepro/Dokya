@@ -163,6 +163,9 @@ export interface ServiceOrder {
   commissionAmount: number;
   status: ServiceOrderStatus;
   hasPaidOnline: boolean;
+  paymentStatus?: 'pending' | 'paid' | 'refunded';
+  escrowStatus?: 'pending' | 'held' | 'released' | 'refunded';
+  payoutDone?: boolean;
   paymentMethod: string;
   paymentRef: string;
   paidAt?: string;

@@ -418,7 +418,7 @@ export async function updateUserPhoneAndName(uid: string, displayName: string, p
 }
 
 // ============================================================================
-// CLIENT ORDERS & PRIVATE 4-DIGIT PIN CREATION
+// CLIENT ORDERS (NO MISSION PIN REQUIRED)
 // ============================================================================
 export async function createPaidServiceOrder(params: {
   clientId: string;
@@ -434,16 +434,14 @@ export async function createPaidServiceOrder(params: {
   hasPaidOnline?: boolean;
   paymentMethod: string;
   paymentRef: string;
-}): Promise<{ orderId: string; validationPin: string }> {
+}): Promise<{ orderId: string }> {
   const livePricing = await getLivePricingConfig();
   const catalog = buildDynamicServiceCatalog(livePricing)[params.serviceType];
   const orderId = `BOOK-${String(Date.now()).slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
-  const validationPin = String(Math.floor(1000 + Math.random() * 9000));
   const nowIso = new Date().toISOString();
   const paidOnline = params.hasPaidOnline !== false;
 
   const orderRef = doc(db, 'service_orders', orderId);
-  const pinRef = doc(db, 'service_orders', orderId, 'secrets', 'pin');
 
   const orderDoc: ServiceOrder = {
     id: orderId,
@@ -467,6 +465,9 @@ export async function createPaidServiceOrder(params: {
     commissionAmount: catalog.commissionAmount,
     status: 'paid_pending_dispatch',
     hasPaidOnline: paidOnline,
+    paymentStatus: paidOnline ? 'paid' : 'pending',
+    escrowStatus: paidOnline ? 'held' : 'pending',
+    payoutDone: false,
     paymentMethod: params.paymentMethod,
     paymentRef: params.paymentRef,
     ...(paidOnline ? { paidAt: nowIso } : {}),
@@ -478,15 +479,8 @@ export async function createPaidServiceOrder(params: {
   };
 
   try {
-    await runTransaction(db, async (tx) => {
-      tx.set(orderRef, orderDoc);
-      tx.set(pinRef, {
-        validationPin,
-        clientId: params.clientId,
-        createdAt: nowIso
-      });
-    });
-    return { orderId, validationPin };
+    await setDoc(orderRef, orderDoc);
+    return { orderId };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `service_orders/${orderId}`);
   }
@@ -496,29 +490,81 @@ export async function confirmPendingOrderOnlinePayment(
   orderId: string,
   params: { paymentMethod: string; paymentRef: string }
 ): Promise<void> {
+  const orderRef = doc(db, 'service_orders', orderId);
+  const revenueRef = doc(db, 'platform_revenues', orderId);
   const nowIso = new Date().toISOString();
+
   try {
-    await updateDoc(doc(db, 'service_orders', orderId), {
-      hasPaidOnline: true,
-      paymentMethod: params.paymentMethod,
-      paymentRef: params.paymentRef,
-      paidAt: nowIso,
-      updatedAt: nowIso
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      const order = orderSnap.data() as ServiceOrder;
+
+      // Idempotent exit if webhook already confirmed payment
+      if (order.hasPaidOnline === true && order.paymentStatus === 'paid') {
+        return;
+      }
+
+      if (order.status === 'completed' && order.payoutDone !== true) {
+        const revenueSnap = await tx.get(revenueRef);
+        let providerRef = null;
+        let providerSnap = null;
+        if (order.providerId) {
+          providerRef = doc(db, 'users', order.providerId);
+          providerSnap = await tx.get(providerRef);
+        }
+
+        tx.update(orderRef, {
+          hasPaidOnline: true,
+          paymentStatus: 'paid',
+          escrowStatus: 'released',
+          payoutDone: true,
+          paymentMethod: params.paymentMethod,
+          paymentRef: params.paymentRef,
+          paidAt: nowIso,
+          updatedAt: nowIso
+        });
+
+        if (providerRef && providerSnap && providerSnap.exists()) {
+          const pData = providerSnap.data() as Partial<HomeUserAccount>;
+          if (pData.lastCreditedOrderId !== orderId) {
+            const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
+            const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
+            tx.update(providerRef, {
+              walletBalance: prevBal + order.providerShare,
+              totalEarned: prevEarned + order.providerShare,
+              lastCreditedOrderId: orderId,
+              updatedAt: nowIso
+            });
+          }
+        }
+
+        if (!revenueSnap.exists()) {
+          const revenueDoc: PlatformRevenue = {
+            id: orderId,
+            orderId,
+            serviceType: order.serviceType,
+            amount: order.commissionAmount,
+            providerId: order.providerId || null,
+            createdAt: nowIso
+          };
+          tx.set(revenueRef, revenueDoc);
+        }
+        return;
+      }
+
+      tx.update(orderRef, {
+        hasPaidOnline: true,
+        paymentStatus: 'paid',
+        escrowStatus: order.status === 'completed' ? 'released' : 'held',
+        paymentMethod: params.paymentMethod,
+        paymentRef: params.paymentRef,
+        paidAt: nowIso,
+        updatedAt: nowIso
+      });
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
-  }
-}
-
-export async function getOrderSecretPin(orderId: string): Promise<string | null> {
-  try {
-    const snap = await getDoc(doc(db, 'service_orders', orderId, 'secrets', 'pin'));
-    if (snap.exists()) {
-      return String(snap.data().validationPin || '');
-    }
-    return null;
-  } catch {
-    return null;
   }
 }
 
@@ -651,17 +697,11 @@ export async function saveProviderCompletionVideo(
   }
 }
 
-export async function completeMissionWithClientSecretPin(
+export async function completeMissionAndReleaseEscrow(
   orderId: string,
   providerId: string,
-  clientSecretPin: string,
   completionVideoUrl?: string
-): Promise<{ creditedAmount: number }> {
-  const cleanPin = clientSecretPin.trim();
-  if (!isValidSecretPin(cleanPin)) {
-    throw new Error('Le code secret du client doit contenir exactement 4 chiffres.');
-  }
-
+): Promise<{ creditedAmount: number; isPaidOnline: boolean }> {
   const orderRef = doc(db, 'service_orders', orderId);
   const providerRef = doc(db, 'users', providerId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
@@ -679,9 +719,6 @@ export async function completeMissionWithClientSecretPin(
       if (order.providerId !== providerId) {
         throw new Error('Vous n’êtes pas le prestataire assigné à cette mission.');
       }
-      if (order.hasPaidOnline === false) {
-        throw new Error('Paiement en attente du client : impossible de clôturer tant que le règlement en ligne n’est pas confirmé.');
-      }
       if (!order.arrivalVideoUrl || order.arrivalVideoUrl.length < 10) {
         throw new Error('La vidéo d’arrivée (10s) est requise.');
       }
@@ -690,50 +727,69 @@ export async function completeMissionWithClientSecretPin(
         throw new Error('La vidéo de clôture (10s) envoyée au client est requise avant de terminer le travail.');
       }
 
-      const providerSnap = await tx.get(providerRef);
+      const isPaidOnline =
+        order.paymentStatus === 'paid' ||
+        (order.hasPaidOnline !== false && order.paymentStatus !== 'pending');
+
+      if (!isPaidOnline) {
+        tx.update(orderRef, {
+          status: 'completed',
+          paymentStatus: order.paymentStatus || 'pending',
+          escrowStatus: 'pending',
+          payoutDone: false,
+          completionVideoUrl: finalVideoUrl,
+          completionRecordedAt: order.completionRecordedAt || nowIso,
+          completedAt: nowIso,
+          updatedAt: nowIso
+        });
+        return { creditedAmount: 0, isPaidOnline: false };
+      }
+
+      const [providerSnap, revenueSnap] = await Promise.all([
+        tx.get(providerRef),
+        tx.get(revenueRef)
+      ]);
       if (!providerSnap.exists()) throw new Error('Compte prestataire introuvable.');
       const pData = providerSnap.data() as Partial<HomeUserAccount>;
       const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
       const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
 
-      const submittedPinHash = await hashSecretPin(order.clientId, cleanPin);
-
       tx.update(orderRef, {
         status: 'completed',
+        paymentStatus: 'paid',
+        escrowStatus: 'released',
+        payoutDone: true,
         completionVideoUrl: finalVideoUrl,
         completionRecordedAt: order.completionRecordedAt || nowIso,
-        submittedPinHash,
         completedAt: nowIso,
         updatedAt: nowIso
       });
 
-      tx.update(providerRef, {
-        walletBalance: prevBal + order.providerShare,
-        totalEarned: prevEarned + order.providerShare,
-        lastCreditedOrderId: orderId,
-        updatedAt: nowIso
-      });
+      if (pData.lastCreditedOrderId !== orderId) {
+        tx.update(providerRef, {
+          walletBalance: prevBal + order.providerShare,
+          totalEarned: prevEarned + order.providerShare,
+          lastCreditedOrderId: orderId,
+          updatedAt: nowIso
+        });
+      }
 
-      const revenueDoc: PlatformRevenue = {
-        id: orderId,
-        orderId,
-        serviceType: order.serviceType,
-        amount: order.commissionAmount,
-        providerId,
-        createdAt: nowIso
-      };
-      tx.set(revenueRef, revenueDoc);
+      if (!revenueSnap.exists()) {
+        const revenueDoc: PlatformRevenue = {
+          id: orderId,
+          orderId,
+          serviceType: order.serviceType,
+          amount: order.commissionAmount,
+          providerId,
+          createdAt: nowIso
+        };
+        tx.set(revenueRef, revenueDoc);
+      }
 
-      return { creditedAmount: order.providerShare };
+      return { creditedAmount: order.providerShare, isPaidOnline: true };
     });
   } catch (err: any) {
-    const msg = String(err?.message || '');
-    if (msg.includes('permission-denied') || err?.code === 'permission-denied') {
-      throw new Error(
-        'Code secret client incorrect. Demandez au client de saisir son code secret exact à 4 chiffres (créé lors de son inscription).'
-      );
-    }
-    throw err;
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
   }
 }
 
@@ -747,75 +803,6 @@ export async function startServiceOrder(orderId: string): Promise<void> {
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
-  }
-}
-
-export async function completeServiceOrderWithPin(
-  orderId: string,
-  providerId: string,
-  pinInput: string
-): Promise<{ creditedAmount: number }> {
-  const cleanPin = pinInput.trim();
-  if (!/^\d{4}$/.test(cleanPin)) {
-    throw new Error('Le code PIN doit contenir exactement 4 chiffres.');
-  }
-
-  const orderRef = doc(db, 'service_orders', orderId);
-  const providerRef = doc(db, 'users', providerId);
-  const revenueRef = doc(db, 'platform_revenues', orderId);
-  const nowIso = new Date().toISOString();
-
-  try {
-    return await runTransaction(db, async (tx) => {
-      const orderSnap = await tx.get(orderRef);
-      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
-      const order = orderSnap.data() as ServiceOrder;
-
-      if (order.status !== 'in_progress') {
-        throw new Error('La mission doit être démarrée avant de saisir le code PIN.');
-      }
-      if (order.providerId !== providerId) {
-        throw new Error('Vous n’êtes pas le prestataire assigné à cette mission.');
-      }
-
-      const providerSnap = await tx.get(providerRef);
-      if (!providerSnap.exists()) throw new Error('Compte prestataire introuvable.');
-      const pData = providerSnap.data() as Partial<HomeUserAccount>;
-      const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
-      const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
-
-      tx.update(orderRef, {
-        status: 'completed',
-        submittedPin: cleanPin,
-        completedAt: nowIso,
-        updatedAt: nowIso
-      });
-
-      tx.update(providerRef, {
-        walletBalance: prevBal + order.providerShare,
-        totalEarned: prevEarned + order.providerShare,
-        lastCreditedOrderId: orderId,
-        updatedAt: nowIso
-      });
-
-      const revenueDoc: PlatformRevenue = {
-        id: orderId,
-        orderId,
-        serviceType: order.serviceType,
-        amount: order.commissionAmount,
-        providerId,
-        createdAt: nowIso
-      };
-      tx.set(revenueRef, revenueDoc);
-
-      return { creditedAmount: order.providerShare };
-    });
-  } catch (err: any) {
-    const msg = String(err?.message || '');
-    if (msg.includes('permission-denied') || err?.code === 'permission-denied') {
-      throw new Error('Code PIN incorrect. Veuillez demander le code exact à 4 chiffres au client.');
-    }
-    throw err;
   }
 }
 

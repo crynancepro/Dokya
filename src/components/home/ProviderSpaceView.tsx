@@ -317,11 +317,13 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
         mission={navigatingMission}
         account={account}
         onBack={() => setNavigatingMissionId(null)}
-        onMissionCompleted={(creditedAmount) => {
+        onMissionCompleted={(creditedAmount, isPaidOnline, missionShare) => {
           setNavigatingMissionId(null);
           setActiveTab('home');
           setSuccessMsg(
-            `Mission terminée avec succès ! Votre portefeuille a été crédité de +${formatFCFA(creditedAmount)}.`
+            isPaidOnline
+              ? `Mission terminée avec succès ! Votre portefeuille a été crédité de +${formatFCFA(creditedAmount)}.`
+              : `Mission terminée ! Votre gain de +${formatFCFA(missionShare)} sera crédité automatiquement dès confirmation du paiement client.`
           );
         }}
       />
@@ -779,7 +781,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 </div>
               )}
 
-              {/* SUB-TAB 2: MES MISSIONS (FILTERS + PIN VALIDATION) */}
+              {/* SUB-TAB 2: MES MISSIONS (FILTERS + VIDEO CLOSURE) */}
               {missionsSubTab === 'history' && (
                 <div className="space-y-4">
                   {/* Filters */}
@@ -914,9 +916,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                   <span>Paiement en ligne validé (Séquestre OK)</span>
                                 </div>
                               ) : (
-                                <div className="rounded-xl bg-orange-500 text-white px-3.5 py-2.5 text-xs font-extrabold flex items-center gap-2 animate-pulse">
+                                <div className="rounded-xl bg-orange-500 text-white px-3.5 py-2.5 text-xs font-extrabold flex items-center gap-2">
                                   <AlertTriangle className="w-4 h-4 shrink-0" />
-                                  <span>Paiement en attente du client — Clôture bloquée jusqu’au paiement</span>
+                                  <span>Paiement en attente du client — Crédité dès validation du paiement</span>
                                 </div>
                               )
                             )}
@@ -1136,7 +1138,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   },
                   {
                     label: 'Aide & Support',
-                    sub: 'Assistance Dokya & questions PIN / séquestre',
+                    sub: 'Assistance Dokya & questions séquestre / retraits',
                     icon: HelpCircle,
                     onClick: () => setActiveModal('support')
                   }
@@ -1473,7 +1475,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               </div>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Chaque mission validée par code PIN client contribue automatiquement à votre réputation et votre taux de complétion sur Dokya.
+              Chaque mission clôturée avec preuve vidéo contribue automatiquement à votre réputation et votre taux de complétion sur Dokya.
             </p>
             <button
               type="button"
@@ -1531,7 +1533,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
             </div>
             <div className="space-y-3 text-sm text-slate-600">
               <p>
-                <strong>Comment être crédité ?</strong> À la fin de l’intervention, cliquez sur « Terminer le travail » et demandez au client de saisir son code secret personnel à 4 chiffres pour transférer instantanément les fonds sur votre Wallet.
+                <strong>Comment être crédité ?</strong> Envoyez la vidéo de fin (10s) puis cliquez directement sur « Terminer le travail ». Dès que le client a payé en ligne, vos gains sont immédiatement crédités sur votre Wallet.
               </p>
               <p>
                 <strong>Retrait minimum :</strong> 1 000 FCFA vers Wave, Orange Money ou Crypto (validé par votre code secret à 4 chiffres).

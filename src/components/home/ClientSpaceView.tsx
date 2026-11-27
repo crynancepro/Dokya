@@ -15,8 +15,6 @@ import {
   Loader2,
   AlertCircle,
   LogOut,
-  Eye,
-  EyeOff,
   Copy,
   Check,
   Smartphone,
@@ -41,7 +39,6 @@ import {
 import {
   confirmPendingOrderOnlinePayment,
   createPaidServiceOrder,
-  getOrderSecretPin,
   saveUserSecretPin,
   subscribeToClientOrders,
   updateUserPhoneAndName
@@ -94,9 +91,6 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const [cryptoNetwork, setCryptoNetwork] = useState('USDTTRC20');
 
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
-  const [orderPins, setOrderPins] = useState<Record<string, string>>({});
-  const [hiddenPins, setHiddenPins] = useState<Record<string, boolean>>({});
-  const [copiedPinOrderId, setCopiedPinOrderId] = useState<string | null>(null);
   const [copiedReferral, setCopiedReferral] = useState(false);
 
   // Profile editing
@@ -139,32 +133,6 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     });
     return () => unsub();
   }, [account.uid]);
-
-  useEffect(() => {
-    let active = true;
-    const missing = orders.filter((o) => !orderPins[o.id]);
-    if (missing.length === 0) return;
-
-    Promise.all(
-      missing.map(async (o) => {
-        const pin = await getOrderSecretPin(o.id);
-        return { id: o.id, pin };
-      })
-    ).then((results) => {
-      if (!active) return;
-      const updates: Record<string, string> = {};
-      results.forEach((r) => {
-        if (r.pin) updates[r.id] = r.pin;
-      });
-      if (Object.keys(updates).length > 0) {
-        setOrderPins((prev) => ({ ...prev, ...updates }));
-      }
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [orders, orderPins]);
 
   const { catalog: dynamicCatalog } = useDynamicPricing();
   const activeCatalog = dynamicCatalog[selectedService];
@@ -245,7 +213,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     if (payNowMode === 'on_site') {
       setIsInitiating(true);
       try {
-        const { orderId, validationPin } = await createPaidServiceOrder({
+        const { orderId } = await createPaidServiceOrder({
           clientId: account.uid,
           clientName: account.displayName,
           clientPhone: phone.trim(),
@@ -262,7 +230,6 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           paymentMethod: 'En attente de règlement en ligne',
           paymentRef: 'PENDING_ONLINE'
         });
-        setOrderPins((prev) => ({ ...prev, [orderId]: validationPin }));
         setNeighborhood('');
         setAddress('');
         setServiceDetail('');
@@ -270,7 +237,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         setActiveTab('bookings');
         setBookingFilter('all');
         setSuccessMsg(
-          `Demande ${orderId} diffusée ! Réglez en ligne depuis « Mes Réservations » pour débloquer la clôture.`
+          `Demande ${orderId} diffusée ! Réglez en ligne depuis « Mes Réservations » pour valider le paiement.`
         );
       } catch (err: any) {
         setErrorMsg(err?.message || 'Impossible de créer la commande.');
@@ -443,7 +410,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             })
           : 'Dès que possible';
 
-      const { orderId, validationPin } = await createPaidServiceOrder({
+      const { orderId } = await createPaidServiceOrder({
         clientId: account.uid,
         clientName: account.displayName,
         clientPhone: phone.trim(),
@@ -461,7 +428,6 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         paymentRef: verifyData.paymentRef
       });
 
-      setOrderPins((prev) => ({ ...prev, [orderId]: validationPin }));
       setCheckoutSession(null);
       setNeighborhood('');
       setAddress('');
@@ -496,12 +462,6 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     } finally {
       setSavingProfile(false);
     }
-  };
-
-  const handleCopyPin = (orderId: string, pin: string) => {
-    navigator.clipboard?.writeText(pin).catch(() => {});
-    setCopiedPinOrderId(orderId);
-    setTimeout(() => setCopiedPinOrderId(null), 2000);
   };
 
   const handleCopyReferral = () => {
@@ -679,7 +639,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       {activeOrdersCount} réservation{activeOrdersCount > 1 ? 's' : ''} active{activeOrdersCount > 1 ? 's' : ''}
                     </p>
                     <p className="text-sm font-bold text-slate-900">
-                      Consultez votre code PIN secret à 4 chiffres
+                      Suivez l’intervention et les preuves vidéo en direct
                     </p>
                   </div>
                   <button
@@ -687,7 +647,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                     onClick={() => setActiveTab('bookings')}
                     className="min-h-[42px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shrink-0 cursor-pointer"
                   >
-                    Voir PIN
+                    Suivre
                   </button>
                 </div>
               )}
@@ -1028,7 +988,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   <div>
                     <h1 className="text-lg sm:text-xl font-extrabold">Mes Réservations</h1>
                     <p className="text-xs text-blue-100">
-                      Suivi en temps réel et code PIN de validation à 4 chiffres
+                      Suivi en temps réel et preuves vidéo d’intervention
                     </p>
                   </div>
                   <span className="font-mono text-xs font-bold text-blue-100 tabular-nums">
@@ -1077,12 +1037,6 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 <div className="space-y-4">
                   {filteredOrders.map((order) => {
                     const statusMeta = renderStatusMeta(order.status);
-                    const pin = orderPins[order.id];
-                    const isHidden = Boolean(hiddenPins[order.id]);
-                    const isActiveEscrow =
-                      order.status === 'paid_pending_dispatch' ||
-                      order.status === 'accepted' ||
-                      order.status === 'in_progress';
 
                     return (
                       <div
@@ -1125,7 +1079,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                     Paiement en attente de confirmation en ligne
                                   </p>
                                   <p className="text-xs text-orange-700 mt-0.5">
-                                    Réglez en ligne pour valider le séquestre et permettre la clôture de la mission.
+                                    Réglez en ligne pour valider le séquestre et déclencher la rémunération du prestataire.
                                   </p>
                                 </div>
                               </div>
@@ -1180,53 +1134,6 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                     className="w-full rounded-xl bg-black aspect-video object-cover border border-emerald-200"
                                   />
                                 </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Active Mission Secret PIN Reminder + Order Tracking Code */}
-                        {isActiveEscrow && (
-                          <div className="rounded-2xl bg-gradient-to-r from-[#0F2758] to-[#1E3A8A] text-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                            <div>
-                              <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-bold">
-                                <KeyRound className="w-4 h-4" />
-                                <span>Validation par votre code secret (4 chiffres)</span>
-                              </div>
-                              <p className="mt-1 text-xs text-blue-100 leading-relaxed">
-                                À la fin de la prestation, saisissez <strong className="text-white">votre code secret personnel à 4 chiffres</strong> sur l’écran du prestataire pour libérer le paiement.
-                              </p>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="px-4 py-2 rounded-xl bg-white/15 border border-white/25 font-mono text-2xl font-extrabold tracking-[0.28em] text-white tabular-nums">
-                                {pin ? (isHidden ? '••••' : pin) : '••••'}
-                              </span>
-                              {pin && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setHiddenPins((prev) => ({ ...prev, [order.id]: !prev[order.id] }))
-                                    }
-                                    aria-label={isHidden ? 'Afficher le code PIN' : 'Masquer le code PIN'}
-                                    className="min-h-[44px] min-w-[44px] rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white cursor-pointer"
-                                  >
-                                    {isHidden ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyPin(order.id, pin)}
-                                    aria-label="Copier le code PIN"
-                                    className="min-h-[44px] min-w-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 flex items-center justify-center text-white cursor-pointer"
-                                  >
-                                    {copiedPinOrderId === order.id ? (
-                                      <Check className="w-4 h-4" />
-                                    ) : (
-                                      <Copy className="w-4 h-4" />
-                                    )}
-                                  </button>
-                                </>
                               )}
                             </div>
                           </div>
@@ -1336,7 +1243,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       {account.hasSecretPin ? 'Modifier mon code secret' : 'Créer mon code secret'}
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Ce code à 4 chiffres est exigé lorsque le prestataire clique sur « Terminer le travail » pour confirmer que le service est bien fait.
+                      Ce code personnel à 4 chiffres sécurise la connexion à votre compte Dokya.
                     </p>
                   </div>
                   {account.hasSecretPin && (
@@ -1393,7 +1300,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   <div>
                     <h3 className="text-sm font-extrabold text-slate-900">Support & Protection Séquestre</h3>
                     <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                      En cas d’annulation ou de litige avant validation du code PIN, l’équipe Dokya rembourse intégralement votre commande. Contact :{' '}
+                      En cas d’annulation ou de litige avant la fin de l’intervention, l’équipe Dokya rembourse intégralement votre commande. Contact :{' '}
                       <span className="font-mono font-bold text-slate-900">peter25ngouala@gmail.com</span>
                     </p>
                   </div>

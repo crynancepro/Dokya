@@ -52,6 +52,9 @@
           "enum": ["paid_pending_dispatch", "accepted", "in_progress", "completed", "cancelled_refunded"]
         },
         "hasPaidOnline": { "type": "boolean", "description": "Whether online escrow payment is confirmed" },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "refunded"] },
+        "escrowStatus": { "type": "string", "enum": ["pending", "held", "released", "refunded"] },
+        "payoutDone": { "type": "boolean", "description": "Whether provider payout and commission were released" },
         "paymentMethod": { "type": "string" },
         "paymentRef": { "type": "string" },
         "paidAt": { "type": "string", "format": "date-time" },

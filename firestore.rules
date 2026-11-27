@@ -137,21 +137,32 @@ service cloud.firestore {
         resource.data.get('isSuspended', false) != true &&
         resource.data.get('walletBalance', 0) == 0
       ) || (
-        // Case C: Atomic provider wallet credit upon completing a paid in_progress order
-        isOwner(userId) &&
-        isNotSuspended() &&
+        // Case C: Atomic provider wallet credit upon completing a paid order OR client paying after completion
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'walletBalance', 'totalEarned', 'lastCreditedOrderId', 'updatedAt'
         ]) &&
         request.resource.data.lastCreditedOrderId is string &&
         request.resource.data.lastCreditedOrderId != resource.data.get('lastCreditedOrderId', '') &&
         exists(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)) &&
-        get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.status == 'in_progress' &&
         get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.providerId == userId &&
-        get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.get('hasPaidOnline', true) == true &&
-        getAfter(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.status == 'completed' &&
         request.resource.data.walletBalance == resource.data.get('walletBalance', 0) + get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.providerShare &&
-        request.resource.data.totalEarned == resource.data.get('totalEarned', 0) + get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.providerShare
+        request.resource.data.totalEarned == resource.data.get('totalEarned', 0) + get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.providerShare && (
+          (
+            isOwner(userId) &&
+            isNotSuspended() &&
+            get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.status == 'in_progress' &&
+            get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.get('hasPaidOnline', true) == true &&
+            getAfter(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.status == 'completed'
+          ) || (
+            isSignedIn() &&
+            get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.status == 'completed' &&
+            get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.clientId == request.auth.uid &&
+            get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.get('hasPaidOnline', true) == false &&
+            get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.get('payoutDone', false) == false &&
+            getAfter(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.hasPaidOnline == true &&
+            getAfter(/databases/$(database)/documents/service_orders/$(request.resource.data.lastCreditedOrderId)).data.payoutDone == true
+          )
+        )
       ) || (
         // Case D: Atomic provider wallet debit upon submitting a pending withdrawal >= 1000 FCFA
         isOwner(userId) &&
@@ -196,6 +207,7 @@ service cloud.firestore {
         request.resource.data.clientId == request.auth.uid &&
         request.resource.data.status == 'paid_pending_dispatch' &&
         request.resource.data.get('hasPaidOnline', true) is bool &&
+        request.resource.data.get('payoutDone', false) == false &&
         request.resource.data.get('providerId', null) == null &&
         request.resource.data.neighborhood is string &&
         request.resource.data.neighborhood.size() >= 2 &&
@@ -205,22 +217,45 @@ service cloud.firestore {
         request.resource.data.clientPhone.size() >= 6 &&
         request.resource.data.paymentRef is string &&
         request.resource.data.paymentRef.size() >= 4 &&
-        isValidCatalogOrder(request.resource.data) &&
-        existsAfter(/databases/$(database)/documents/service_orders/$(orderId)/secrets/pin);
+        isValidCatalogOrder(request.resource.data);
 
       allow update: if isAdmin() || (
-        // Step 0: Client confirms delayed online payment (hasPaidOnline false -> true)
+        // Step 0: Client confirms delayed online payment on an active order (escrow held)
         isSignedIn() &&
         resource.data.clientId == request.auth.uid &&
         resource.data.get('hasPaidOnline', true) == false &&
         resource.data.status in ['paid_pending_dispatch', 'accepted', 'in_progress'] &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'hasPaidOnline', 'paymentMethod', 'paymentRef', 'paidAt', 'updatedAt'
+          'hasPaidOnline', 'paymentStatus', 'escrowStatus', 'paymentMethod', 'paymentRef', 'paidAt', 'updatedAt'
         ]) &&
         request.resource.data.hasPaidOnline == true &&
+        request.resource.data.get('paymentStatus', 'paid') == 'paid' &&
+        request.resource.data.get('escrowStatus', 'held') == 'held' &&
         request.resource.data.paymentMethod is string &&
         request.resource.data.paymentRef is string &&
         request.resource.data.paymentRef.size() >= 4
+      ) || (
+        // Step 0b: Client confirms delayed online payment AFTER mission completed (immediate payout release)
+        isSignedIn() &&
+        resource.data.clientId == request.auth.uid &&
+        resource.data.get('hasPaidOnline', true) == false &&
+        resource.data.get('payoutDone', false) == false &&
+        resource.data.status == 'completed' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'hasPaidOnline', 'paymentStatus', 'escrowStatus', 'payoutDone', 'paymentMethod', 'paymentRef', 'paidAt', 'updatedAt'
+        ]) &&
+        request.resource.data.hasPaidOnline == true &&
+        request.resource.data.get('paymentStatus', 'paid') == 'paid' &&
+        request.resource.data.get('escrowStatus', 'released') == 'released' &&
+        request.resource.data.get('payoutDone', true) == true &&
+        request.resource.data.paymentMethod is string &&
+        request.resource.data.paymentRef is string &&
+        request.resource.data.paymentRef.size() >= 4 &&
+        existsAfter(/databases/$(database)/documents/platform_revenues/$(orderId)) &&
+        (
+          resource.data.get('providerId', null) == null ||
+          getAfter(/databases/$(database)/documents/users/$(resource.data.providerId)).data.lastCreditedOrderId == orderId
+        )
       ) || (
         // Step 1: Eligible non-suspended provider accepts order
         isSignedIn() &&
@@ -246,7 +281,7 @@ service cloud.firestore {
         request.resource.data.arrivalVideoUrl is string &&
         request.resource.data.arrivalVideoUrl.size() >= 10
       ) || (
-        // Step 2b: Assigned provider saves 10s completion proof video while waiting for client payment or completion
+        // Step 2b: Assigned provider saves 10s completion proof video
         isSignedIn() &&
         isNotSuspended() &&
         resource.data.status == 'in_progress' &&
@@ -257,8 +292,9 @@ service cloud.firestore {
         request.resource.data.completionVideoUrl is string &&
         request.resource.data.completionVideoUrl.size() >= 10
       ) || (
-        // Step 3: Assigned provider closes mission after Before/After 10s videos, verified online payment, and client 4-digit secretPin
+        // Step 3a: Assigned provider closes paid mission directly after 10s videos (no PIN required) -> immediate wallet credit + commission
         isSignedIn() &&
+        isNotSuspended() &&
         resource.data.status == 'in_progress' &&
         resource.data.providerId == request.auth.uid &&
         resource.data.get('hasPaidOnline', true) == true &&
@@ -269,16 +305,34 @@ service cloud.firestore {
           (request.resource.data.get('completionVideoUrl', '') is string && request.resource.data.get('completionVideoUrl', '').size() >= 10)
         ) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'completionVideoUrl', 'completionRecordedAt', 'submittedPinHash', 'completedAt', 'updatedAt'
+          'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'completionVideoUrl', 'completionRecordedAt', 'completedAt', 'updatedAt'
         ]) &&
         request.resource.data.status == 'completed' &&
-        request.resource.data.submittedPinHash is string &&
-        request.resource.data.submittedPinHash.size() == 71 &&
-        isNotSuspended() &&
-        exists(/databases/$(database)/documents/users/$(resource.data.clientId)) &&
-        get(/databases/$(database)/documents/users/$(resource.data.clientId)).data.get('secretPin', '') == request.resource.data.submittedPinHash &&
+        request.resource.data.get('paymentStatus', 'paid') == 'paid' &&
+        request.resource.data.get('escrowStatus', 'released') == 'released' &&
+        request.resource.data.get('payoutDone', true) == true &&
         existsAfter(/databases/$(database)/documents/platform_revenues/$(orderId)) &&
         getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastCreditedOrderId == orderId
+      ) || (
+        // Step 3b: Assigned provider closes unpaid mission directly after 10s videos -> completed, payout waits for webhook/client payment
+        isSignedIn() &&
+        isNotSuspended() &&
+        resource.data.status == 'in_progress' &&
+        resource.data.providerId == request.auth.uid &&
+        resource.data.get('hasPaidOnline', true) == false &&
+        resource.data.get('arrivalVideoUrl', '') is string &&
+        resource.data.get('arrivalVideoUrl', '').size() >= 10 &&
+        (
+          (resource.data.get('completionVideoUrl', '') is string && resource.data.get('completionVideoUrl', '').size() >= 10) ||
+          (request.resource.data.get('completionVideoUrl', '') is string && request.resource.data.get('completionVideoUrl', '').size() >= 10)
+        ) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'completionVideoUrl', 'completionRecordedAt', 'completedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.status == 'completed' &&
+        request.resource.data.get('paymentStatus', 'pending') == 'pending' &&
+        request.resource.data.get('escrowStatus', 'pending') == 'pending' &&
+        request.resource.data.get('payoutDone', false) == false
       );
 
       allow delete: if isAdmin();
@@ -335,16 +389,28 @@ service cloud.firestore {
       allow get, list: if isAdmin();
 
       allow create: if isSignedIn() &&
-        isNotSuspended() &&
         request.resource.data.id == revenueId &&
         request.resource.data.orderId == revenueId &&
-        request.resource.data.providerId == request.auth.uid &&
         exists(/databases/$(database)/documents/service_orders/$(revenueId)) &&
-        get(/databases/$(database)/documents/service_orders/$(revenueId)).data.status == 'in_progress' &&
-        get(/databases/$(database)/documents/service_orders/$(revenueId)).data.providerId == request.auth.uid &&
-        getAfter(/databases/$(database)/documents/service_orders/$(revenueId)).data.status == 'completed' &&
         request.resource.data.amount == get(/databases/$(database)/documents/service_orders/$(revenueId)).data.commissionAmount &&
-        request.resource.data.serviceType == get(/databases/$(database)/documents/service_orders/$(revenueId)).data.serviceType;
+        request.resource.data.serviceType == get(/databases/$(database)/documents/service_orders/$(revenueId)).data.serviceType && (
+          (
+            isNotSuspended() &&
+            request.resource.data.providerId == request.auth.uid &&
+            get(/databases/$(database)/documents/service_orders/$(revenueId)).data.status == 'in_progress' &&
+            get(/databases/$(database)/documents/service_orders/$(revenueId)).data.providerId == request.auth.uid &&
+            get(/databases/$(database)/documents/service_orders/$(revenueId)).data.get('hasPaidOnline', true) == true &&
+            getAfter(/databases/$(database)/documents/service_orders/$(revenueId)).data.status == 'completed'
+          ) || (
+            request.resource.data.providerId == get(/databases/$(database)/documents/service_orders/$(revenueId)).data.providerId &&
+            get(/databases/$(database)/documents/service_orders/$(revenueId)).data.status == 'completed' &&
+            get(/databases/$(database)/documents/service_orders/$(revenueId)).data.clientId == request.auth.uid &&
+            get(/databases/$(database)/documents/service_orders/$(revenueId)).data.get('hasPaidOnline', true) == false &&
+            get(/databases/$(database)/documents/service_orders/$(revenueId)).data.get('payoutDone', false) == false &&
+            getAfter(/databases/$(database)/documents/service_orders/$(revenueId)).data.hasPaidOnline == true &&
+            getAfter(/databases/$(database)/documents/service_orders/$(revenueId)).data.payoutDone == true
+          )
+        );
 
       allow update, delete: if isAdmin();
     }

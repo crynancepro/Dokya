@@ -12,7 +12,6 @@ import {
   Ban,
   BadgeCheck,
   SlidersHorizontal,
-  KeyRound,
   LogOut,
   Car,
   Sparkles,
@@ -20,7 +19,6 @@ import {
   Loader2,
   AlertCircle,
   X,
-  Eye,
   RotateCcw,
   Check,
   Video,
@@ -54,7 +52,6 @@ import {
   adminToggleProviderSuspension,
   adminUpdatePricingConfig,
   ensureDefaultPricingConfig,
-  getOrderSecretPin,
   subscribeToAllOrders,
   subscribeToAllUsers,
   subscribeToAllWithdrawals,
@@ -117,7 +114,6 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   const [orderFilter, setOrderFilter] = useState<OrderTabFilter>('all');
 
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [revealedPins, setRevealedPins] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const { pricing: livePricing, catalog: dynamicCatalog } = useDynamicPricing();
@@ -377,20 +373,6 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     }
   };
 
-  const handleRevealOrderPin = async (orderId: string) => {
-    setBusyId(`pin-${orderId}`);
-    try {
-      const pin = await getOrderSecretPin(orderId);
-      if (pin) {
-        setRevealedPins((prev) => ({ ...prev, [orderId]: pin }));
-      } else {
-        notify('error', 'Code PIN introuvable pour cette commande.');
-      }
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const handleConfirmActionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!confirmAction) return;
@@ -644,7 +626,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                   {formatFCFA(stats.escrowAmount)}
                 </p>
                 <p className="mt-1.5 text-xs text-slate-500">
-                  {stats.escrowCount} mission{stats.escrowCount > 1 ? 's' : ''} en attente de code PIN
+                  {stats.escrowCount} mission{stats.escrowCount > 1 ? 's' : ''} payée{stats.escrowCount > 1 ? 's' : ''} en cours
                 </p>
               </div>
 
@@ -766,7 +748,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                   <div>
                     <h2 className="text-base font-bold text-slate-900">Journal des commissions Dokya</h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Généré automatiquement à chaque validation PIN ou validation admin
+                      Généré automatiquement à chaque clôture de mission payée ou validation admin
                     </p>
                   </div>
                 </div>
@@ -1192,7 +1174,6 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                 {filteredOrders.map((order) => {
                   const statusMeta = STATUS_LABELS[order.status];
                   const isFinalized = order.status === 'completed' || order.status === 'cancelled_refunded';
-                  const revealedPin = revealedPins[order.id];
 
                   return (
                     <div
@@ -1282,27 +1263,6 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                             Prest. {formatFCFA(order.providerShare)} · Dokya {formatFCFA(order.commissionAmount)}
                           </p>
                         </div>
-
-                        {revealedPin ? (
-                          <div className="min-h-[42px] px-3 rounded-xl bg-slate-900 text-white text-xs font-mono font-bold inline-flex items-center gap-1.5">
-                            <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>PIN : {revealedPin}</span>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={busyId === `pin-${order.id}`}
-                            onClick={() => handleRevealOrderPin(order.id)}
-                            className="min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            {busyId === `pin-${order.id}` ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Eye className="w-3.5 h-3.5" />
-                            )}
-                            <span>Voir PIN</span>
-                          </button>
-                        )}
 
                         {!isFinalized && (
                           <>
