@@ -35,7 +35,6 @@ import {
 import {
   HomeServiceType,
   HomeUserAccount,
-  SERVICE_CATALOG,
   ServiceOrder,
   formatFCFA
 } from '../../types/homeServices';
@@ -47,6 +46,7 @@ import {
   subscribeToClientOrders,
   updateUserPhoneAndName
 } from '../../lib/homeServicesDb';
+import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { SecretPinSetupForm } from './SecretPinSetupForm';
@@ -166,7 +166,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     };
   }, [orders, orderPins]);
 
-  const activeCatalog = SERVICE_CATALOG[selectedService];
+  const { catalog: dynamicCatalog } = useDynamicPricing();
+  const activeCatalog = dynamicCatalog[selectedService];
   const activeOrdersCount = useMemo(
     () =>
       orders.filter(
@@ -399,6 +400,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
           mode: checkoutSession.mode,
+          bookingId: checkoutSession.existingOrderId || undefined,
           transactionId: checkoutSession.transactionId,
           token: checkoutSession.token,
           serverToken: checkoutSession.serverToken,
@@ -693,7 +695,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
               {/* 2 Quick Booking Service Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {(['car_wash', 'home_cleaning'] as HomeServiceType[]).map((sKey) => {
-                  const item = SERVICE_CATALOG[sKey];
+                  const item = dynamicCatalog[sKey];
                   const selected = selectedService === sKey;
                   const Icon = sKey === 'car_wash' ? Car : Sparkles;
                   return (
@@ -1470,7 +1472,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
               <div className="flex justify-between">
                 <span className="text-slate-600">Service</span>
                 <span className="font-bold text-slate-900">
-                  {SERVICE_CATALOG[checkoutSession.serviceType].name}
+                  {dynamicCatalog[checkoutSession.serviceType].name}
                 </span>
               </div>
               <div className="flex justify-between">

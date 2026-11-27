@@ -11,7 +11,8 @@ import {
   Lock,
   Smartphone
 } from 'lucide-react';
-import { SERVICE_CATALOG, formatFCFA, HomeServiceRole } from '../../types/homeServices';
+import { formatFCFA, HomeServiceRole } from '../../types/homeServices';
+import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 
 interface LandingHomeViewProps {
@@ -19,8 +20,9 @@ interface LandingHomeViewProps {
 }
 
 export const LandingHomeView: React.FC<LandingHomeViewProps> = ({ onOpenAuth }) => {
-  const carWash = SERVICE_CATALOG.car_wash;
-  const homeCleaning = SERVICE_CATALOG.home_cleaning;
+  const { catalog } = useDynamicPricing();
+  const carWash = catalog.car_wash;
+  const homeCleaning = catalog.home_cleaning;
 
   return (
     <div className="min-h-screen bg-[#F5F7FA] text-slate-900">
@@ -252,7 +254,7 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({ onOpenAuth }) 
                 <Car className="w-5 h-5 text-sky-600" />
                 <span>Espace Opérateur Lavage Auto</span>
               </span>
-              <span className="font-mono text-xs text-slate-600">1 250 FCFA/mission</span>
+              <span className="font-mono text-xs text-slate-600">{formatFCFA(carWash.providerShare)}/mission</span>
             </button>
 
             <button
@@ -264,7 +266,7 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({ onOpenAuth }) 
                 <Sparkles className="w-5 h-5 text-emerald-100" />
                 <span>Espace Agent d’Entretien</span>
               </span>
-              <span className="font-mono text-xs text-emerald-100">3 000 FCFA/mission</span>
+              <span className="font-mono text-xs text-emerald-100">{formatFCFA(homeCleaning.providerShare)}/mission</span>
             </button>
           </div>
         </div>

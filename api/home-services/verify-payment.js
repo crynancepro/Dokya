@@ -1,9 +1,65 @@
 import crypto from 'node:crypto';
 
-const HOME_SERVICE_CATALOG = {
+const DEFAULT_PROJECT_ID = 'gen-lang-client-0865957742';
+const DEFAULT_DATABASE_ID = 'ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976';
+
+const DEFAULT_HOME_SERVICE_CATALOG = {
   car_wash: { clientPrice: 1750 },
   home_cleaning: { clientPrice: 5000 }
 };
+
+function extractFirestoreNumber(field, fallback) {
+  if (!field || typeof field !== 'object') return fallback;
+  const raw = field.integerValue ?? field.doubleValue;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : fallback;
+}
+
+async function fetchLiveHomeServiceCatalog() {
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    DEFAULT_PROJECT_ID
+  ).trim();
+  const databaseId = (
+    process.env.FIREBASE_DATABASE_ID ||
+    process.env.FIRESTORE_DATABASE_ID ||
+    DEFAULT_DATABASE_ID
+  ).trim();
+
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/${encodeURIComponent(databaseId)}/documents/settings/pricing`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(2500)
+    });
+    if (!res.ok) return DEFAULT_HOME_SERVICE_CATALOG;
+    const json = await res.json();
+    const fields = json?.fields || {};
+    const carFields = fields.car_wash?.mapValue?.fields || {};
+    const cleanFields = fields.home_cleaning?.mapValue?.fields || {};
+    return {
+      car_wash: {
+        clientPrice: extractFirestoreNumber(
+          carFields.clientPrice,
+          DEFAULT_HOME_SERVICE_CATALOG.car_wash.clientPrice
+        )
+      },
+      home_cleaning: {
+        clientPrice: extractFirestoreNumber(
+          cleanFields.clientPrice,
+          DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.clientPrice
+        )
+      }
+    };
+  } catch {
+    return DEFAULT_HOME_SERVICE_CATALOG;
+  }
+}
 
 function sendJson(res, status, payload) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -92,9 +148,17 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { mode, transactionId, token, serverToken, serviceType, userId, amount } = body || {};
-    const catalogItem = HOME_SERVICE_CATALOG[String(serviceType || '')];
-    const resolvedAmount = catalogItem ? catalogItem.clientPrice : Math.round(Number(amount) || 0);
+    const { mode, bookingId, transactionId, token, serverToken, serviceType, userId, amount } = body || {};
+    const cleanBookingId = String(bookingId || '').trim();
+    const liveCatalog = await fetchLiveHomeServiceCatalog();
+    const catalogItem = liveCatalog[String(serviceType || '')];
+    const passedAmount = Math.round(Number(amount) || 0);
+    const resolvedAmount =
+      cleanBookingId && passedAmount > 0
+        ? passedAmount
+        : catalogItem
+          ? catalogItem.clientPrice
+          : passedAmount;
 
     if ((!catalogItem && resolvedAmount <= 0) || !transactionId || !userId) {
       return sendJson(res, 400, {

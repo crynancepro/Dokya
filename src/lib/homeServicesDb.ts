@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -28,14 +29,18 @@ import {
   isValidSecretPin
 } from './secretPin';
 import {
+  DEFAULT_PRICING_CONFIG,
+  DynamicPricingConfig,
   HomeServiceRole,
   HomeServiceType,
   HomeUserAccount,
   PlatformRevenue,
   SERVICE_CATALOG,
   ServiceOrder,
+  ServicePricingEntry,
   WithdrawalMethod,
-  WithdrawalRequest
+  WithdrawalRequest,
+  buildDynamicServiceCatalog
 } from '../types/homeServices';
 
 export enum OperationType {
@@ -197,11 +202,11 @@ export async function ensureHomeUserAccount(
     }
 
     const data = snap.data() as Partial<HomeUserAccount> & { role?: string; secretPin?: string };
-    const resolvedRole: HomeServiceRole = isAdmin
-      ? 'admin'
-      : isValidHomeRole(data.role)
+    const storedNonAdminRole: HomeServiceRole =
+      isValidHomeRole(data.role) && data.role !== 'admin'
         ? data.role
         : options?.preferredRole || 'client';
+    const resolvedRole: HomeServiceRole = isAdmin ? 'admin' : storedNonAdminRole;
 
     const resolvedName =
       options?.displayName?.trim() ||
@@ -212,8 +217,17 @@ export async function ensureHomeUserAccount(
       'Utilisateur Dokya';
     const resolvedPhone = options?.phone?.trim() || data.phoneNumber || data.phone || firebaseUser.phoneNumber || '';
 
-    // Migrate legacy user role or missing secretPin if provided
-    if (!isValidHomeRole(data.role) && options?.preferredRole && !isAdmin) {
+    // Force role: 'admin' in Firestore for the sole authorized Super-Admin email
+    if (isAdmin && (data.role !== 'admin' || !data.isApproved)) {
+      await updateDoc(userRef, {
+        role: 'admin',
+        isApproved: true,
+        isSuspended: false,
+        email: firebaseUser.email || data.email || '',
+        updatedAt: nowIso
+      });
+    } else if (!isValidHomeRole(data.role) && options?.preferredRole && !isAdmin) {
+      // Migrate legacy user role or missing secretPin if provided
       try {
         await updateDoc(userRef, {
           role: options.preferredRole,
@@ -421,7 +435,8 @@ export async function createPaidServiceOrder(params: {
   paymentMethod: string;
   paymentRef: string;
 }): Promise<{ orderId: string; validationPin: string }> {
-  const catalog = SERVICE_CATALOG[params.serviceType];
+  const livePricing = await getLivePricingConfig();
+  const catalog = buildDynamicServiceCatalog(livePricing)[params.serviceType];
   const orderId = `BOOK-${String(Date.now()).slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
   const validationPin = String(Math.floor(1000 + Math.random() * 9000));
   const nowIso = new Date().toISOString();
@@ -909,6 +924,43 @@ export function subscribeToProviderWithdrawals(
 // ============================================================================
 // ADMIN REALTIME SUBSCRIPTIONS & CONTROL ACTIONS
 // ============================================================================
+export function subscribeToAllUsers(onData: (users: HomeUserAccount[]) => void): () => void {
+  const q = query(collection(db, 'users'), limit(500));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: HomeUserAccount[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as Partial<HomeUserAccount>;
+        const rawRole = data.role;
+        const role: HomeServiceRole = isValidHomeRole(rawRole) ? rawRole : 'client';
+        if (role === 'admin') return;
+        list.push({
+          uid: d.id,
+          email: data.email || '',
+          fullName: data.fullName || data.displayName || 'Utilisateur Dokya',
+          displayName: data.fullName || data.displayName || 'Utilisateur Dokya',
+          phoneNumber: data.phoneNumber || data.phone || '',
+          phone: data.phoneNumber || data.phone || '',
+          role,
+          hasSecretPin: Boolean((data as any).secretPin || data.hasSecretPin),
+          isOnline: Boolean(data.isOnline),
+          isApproved: Boolean(data.isApproved),
+          isSuspended: Boolean(data.isSuspended),
+          walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
+          totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
+          referralCode: data.referralCode,
+          createdAt: toIsoDate(data.createdAt, new Date().toISOString()),
+          updatedAt: toIsoDate(data.updatedAt, new Date().toISOString())
+        });
+      });
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToAllUsers warn]:', err)
+  );
+}
+
 export function subscribeToAllProviders(onData: (providers: HomeUserAccount[]) => void): () => void {
   const q = query(collection(db, 'users'), where('role', 'in', ['operator', 'cleaner']));
   return onSnapshot(
@@ -1103,6 +1155,18 @@ export async function adminRejectWithdrawalAndRefund(
   }
 }
 
+export async function adminDeleteUserAccount(userId: string): Promise<void> {
+  if (!userId) throw new Error('Identifiant utilisateur invalide.');
+  if (auth.currentUser?.uid === userId) {
+    throw new Error('Impossible de supprimer votre propre compte administrateur.');
+  }
+  try {
+    await deleteDoc(doc(db, 'users', userId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${userId}`);
+  }
+}
+
 export async function adminForceValidateOrder(orderId: string, adminEmail: string): Promise<void> {
   const orderRef = doc(db, 'service_orders', orderId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
@@ -1117,6 +1181,8 @@ export async function adminForceValidateOrder(orderId: string, adminEmail: strin
         throw new Error('Cette commande est déjà clôturée.');
       }
 
+      const revenueSnap = await tx.get(revenueRef);
+
       let providerSnap = null;
       let providerRef = null;
       if (order.providerId) {
@@ -1126,6 +1192,10 @@ export async function adminForceValidateOrder(orderId: string, adminEmail: strin
 
       tx.update(orderRef, {
         status: 'completed',
+        hasPaidOnline: true,
+        paymentStatus: 'paid',
+        escrowStatus: 'released',
+        payoutDone: true,
         forceValidatedByAdmin: true,
         completedAt: nowIso,
         updatedAt: nowIso
@@ -1133,25 +1203,29 @@ export async function adminForceValidateOrder(orderId: string, adminEmail: strin
 
       if (providerRef && providerSnap && providerSnap.exists()) {
         const pData = providerSnap.data() as Partial<HomeUserAccount>;
-        const prevBal = Number(pData.walletBalance || 0);
-        const prevEarned = Number(pData.totalEarned || 0);
-        tx.update(providerRef, {
-          walletBalance: prevBal + order.providerShare,
-          totalEarned: prevEarned + order.providerShare,
-          lastCreditedOrderId: orderId,
-          updatedAt: nowIso
-        });
+        if (pData.lastCreditedOrderId !== orderId) {
+          const prevBal = Number(pData.walletBalance || 0);
+          const prevEarned = Number(pData.totalEarned || 0);
+          tx.update(providerRef, {
+            walletBalance: prevBal + order.providerShare,
+            totalEarned: prevEarned + order.providerShare,
+            lastCreditedOrderId: orderId,
+            updatedAt: nowIso
+          });
+        }
       }
 
-      tx.set(revenueRef, {
-        id: orderId,
-        orderId,
-        serviceType: order.serviceType,
-        amount: order.commissionAmount,
-        providerId: order.providerId || null,
-        forcedByAdmin: adminEmail,
-        createdAt: nowIso
-      });
+      if (!revenueSnap.exists()) {
+        tx.set(revenueRef, {
+          id: orderId,
+          orderId,
+          serviceType: order.serviceType,
+          amount: order.commissionAmount,
+          providerId: order.providerId || null,
+          forcedByAdmin: adminEmail,
+          createdAt: nowIso
+        });
+      }
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
@@ -1176,6 +1250,8 @@ export async function adminCancelAndRefundOrder(
 
       tx.update(orderRef, {
         status: 'cancelled_refunded',
+        escrowStatus: 'refunded',
+        paymentStatus: 'refunded',
         refundedAt: nowIso,
         refundReason: `${reason} (${adminEmail})`,
         updatedAt: nowIso
@@ -1183,5 +1259,134 @@ export async function adminCancelAndRefundOrder(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+// ============================================================================
+// DYNAMIC PRICING CONFIGURATION (settings/pricing)
+// ============================================================================
+function normalizePricingEntry(
+  raw: Partial<ServicePricingEntry> | undefined,
+  fallback: ServicePricingEntry
+): ServicePricingEntry {
+  const clientPrice = Math.round(Number(raw?.clientPrice));
+  const providerShare = Math.round(Number(raw?.providerShare));
+  const commissionAmount = Math.round(Number(raw?.commissionAmount));
+
+  if (
+    Number.isFinite(clientPrice) &&
+    clientPrice >= 100 &&
+    Number.isFinite(providerShare) &&
+    providerShare >= 0 &&
+    Number.isFinite(commissionAmount) &&
+    commissionAmount >= 0 &&
+    providerShare + commissionAmount === clientPrice
+  ) {
+    return { clientPrice, providerShare, commissionAmount };
+  }
+  return { ...fallback };
+}
+
+export function normalizePricingConfig(raw?: Record<string, any> | null): DynamicPricingConfig {
+  return {
+    car_wash: normalizePricingEntry(raw?.car_wash, DEFAULT_PRICING_CONFIG.car_wash),
+    home_cleaning: normalizePricingEntry(raw?.home_cleaning, DEFAULT_PRICING_CONFIG.home_cleaning),
+    updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt : undefined,
+    updatedBy: typeof raw?.updatedBy === 'string' ? raw.updatedBy : undefined
+  };
+}
+
+export async function getLivePricingConfig(): Promise<DynamicPricingConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'pricing'));
+    if (snap.exists()) {
+      return normalizePricingConfig(snap.data() as Record<string, any>);
+    }
+  } catch (err) {
+    console.warn('[getLivePricingConfig warn]:', err);
+  }
+  return {
+    car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+    home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
+  };
+}
+
+export function subscribeToPricingConfig(
+  onData: (config: DynamicPricingConfig) => void
+): () => void {
+  const ref = doc(db, 'settings', 'pricing');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData({
+          car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+          home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
+        });
+        return;
+      }
+      onData(normalizePricingConfig(snap.data() as Record<string, any>));
+    },
+    (err) => {
+      console.warn('[subscribeToPricingConfig warn]:', err);
+    }
+  );
+}
+
+export async function ensureDefaultPricingConfig(adminEmail: string): Promise<void> {
+  const ref = doc(db, 'settings', 'pricing');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+        home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning },
+        updatedAt: new Date().toISOString(),
+        updatedBy: adminEmail
+      });
+    }
+  } catch (err) {
+    console.warn('[ensureDefaultPricingConfig warn]:', err);
+  }
+}
+
+export async function adminUpdatePricingConfig(
+  config: Pick<DynamicPricingConfig, 'car_wash' | 'home_cleaning'>,
+  adminEmail: string
+): Promise<DynamicPricingConfig> {
+  const validateEntry = (label: string, entry: ServicePricingEntry): ServicePricingEntry => {
+    const clientPrice = Math.round(Number(entry.clientPrice));
+    const providerShare = Math.round(Number(entry.providerShare));
+    const commissionAmount = Math.round(Number(entry.commissionAmount));
+
+    if (!Number.isFinite(clientPrice) || clientPrice < 100) {
+      throw new Error(`${label} : le prix client doit être d’au moins 100 FCFA.`);
+    }
+    if (!Number.isFinite(providerShare) || providerShare < 0) {
+      throw new Error(`${label} : la part prestataire doit être positive ou nulle.`);
+    }
+    if (!Number.isFinite(commissionAmount) || commissionAmount < 0) {
+      throw new Error(`${label} : la commission Dokya doit être positive ou nulle.`);
+    }
+    if (providerShare + commissionAmount !== clientPrice) {
+      throw new Error(
+        `${label} : la part prestataire (${providerShare} FCFA) + la commission (${commissionAmount} FCFA) doivent égaler le prix client (${clientPrice} FCFA).`
+      );
+    }
+    return { clientPrice, providerShare, commissionAmount };
+  };
+
+  const payload: DynamicPricingConfig = {
+    car_wash: validateEntry('Lavage Auto Mobile', config.car_wash),
+    home_cleaning: validateEntry('Nettoyage Maison', config.home_cleaning),
+    updatedAt: new Date().toISOString(),
+    updatedBy: adminEmail
+  };
+
+  try {
+    await setDoc(doc(db, 'settings', 'pricing'), payload);
+    return payload;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/pricing');
   }
 }

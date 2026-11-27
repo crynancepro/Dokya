@@ -8,11 +8,12 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (
-        (request.auth.token.email == 'peter25ngouala@gmail.com' && request.auth.token.email_verified == true) ||
-        request.auth.token.admin == true ||
-        request.auth.token.role == 'admin'
-      );
+      return isSignedIn() &&
+        request.auth.token.email == 'peter25ngouala@gmail.com' &&
+        (
+          request.auth.token.email_verified == true ||
+          request.auth.token.firebase.sign_in_provider == 'password'
+        );
     }
 
     function isOwner(userId) {
@@ -35,18 +36,54 @@ service cloud.firestore {
       return !userExists() || currentUserData().get('isSuspended', false) != true;
     }
 
+    function pricingDocExists() {
+      return exists(/databases/$(database)/documents/settings/pricing);
+    }
+
+    function pricingDoc() {
+      return get(/databases/$(database)/documents/settings/pricing).data;
+    }
+
+    function matchesPricingEntry(data, entry) {
+      return data.totalAmount == entry.clientPrice &&
+        data.providerShare == entry.providerShare &&
+        data.commissionAmount == entry.commissionAmount;
+    }
+
     function isValidCatalogOrder(data) {
       return (
-        data.serviceType == 'car_wash' &&
-        data.totalAmount == 1750 &&
-        data.providerShare == 1250 &&
-        data.commissionAmount == 500
+        data.serviceType == 'car_wash' && (
+          (pricingDocExists() && matchesPricingEntry(data, pricingDoc().car_wash)) ||
+          (!pricingDocExists() && data.totalAmount == 1750 && data.providerShare == 1250 && data.commissionAmount == 500)
+        )
       ) || (
-        data.serviceType == 'home_cleaning' &&
-        data.totalAmount == 5000 &&
-        data.providerShare == 3000 &&
-        data.commissionAmount == 2000
+        data.serviceType == 'home_cleaning' && (
+          (pricingDocExists() && matchesPricingEntry(data, pricingDoc().home_cleaning)) ||
+          (!pricingDocExists() && data.totalAmount == 5000 && data.providerShare == 3000 && data.commissionAmount == 2000)
+        )
       );
+    }
+
+    function isValidPricingEntry(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['clientPrice', 'providerShare', 'commissionAmount']) &&
+        entry.keys().hasOnly(['clientPrice', 'providerShare', 'commissionAmount']) &&
+        entry.clientPrice is number &&
+        entry.providerShare is number &&
+        entry.commissionAmount is number &&
+        entry.clientPrice >= 100 &&
+        entry.providerShare >= 0 &&
+        entry.commissionAmount >= 0 &&
+        entry.providerShare + entry.commissionAmount == entry.clientPrice;
+    }
+
+    function isValidPricingConfig(data) {
+      return data.keys().hasAll(['car_wash', 'home_cleaning']) &&
+        data.keys().hasOnly(['car_wash', 'home_cleaning', 'updatedAt', 'updatedBy']) &&
+        isValidPricingEntry(data.car_wash) &&
+        isValidPricingEntry(data.home_cleaning) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 160));
     }
 
     function canProviderViewServiceType(serviceType) {
@@ -315,6 +352,16 @@ service cloud.firestore {
     // 5. Admin Wallet Adjustments Audit Log
     match /wallet_adjustments/{adjustmentId} {
       allow read, write: if isAdmin();
+    }
+
+    // 6. Dynamic Pricing & Commission Configuration (settings/pricing)
+    match /settings/{settingId} {
+      allow get: if settingId == 'pricing' || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        settingId == 'pricing' &&
+        isValidPricingConfig(request.resource.data);
+      allow delete: if false;
     }
   }
 }

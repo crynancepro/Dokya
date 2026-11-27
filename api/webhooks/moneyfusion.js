@@ -170,6 +170,20 @@ async function findHomeServiceBookingId(db, candidates) {
 }
 
 function resolvePayoutAmounts(orderData, providerData) {
+  const storedShare = Math.round(Number(orderData?.providerShare || 0));
+  const rawStoredCommission = orderData?.commissionAmount;
+  const storedCommission =
+    rawStoredCommission !== undefined && rawStoredCommission !== null
+      ? Math.round(Number(rawStoredCommission))
+      : NaN;
+
+  if (storedShare > 0 && Number.isFinite(storedCommission) && storedCommission >= 0) {
+    return {
+      providerShare: storedShare,
+      commissionAmount: storedCommission
+    };
+  }
+
   const serviceKey = String(orderData?.serviceType || '').trim();
   if (CATALOG_SHARES[serviceKey]) {
     return CATALOG_SHARES[serviceKey];
@@ -178,11 +192,9 @@ function resolvePayoutAmounts(orderData, providerData) {
   if (providerRole === 'cleaner') return CATALOG_SHARES.home_cleaning;
   if (providerRole === 'operator') return CATALOG_SHARES.car_wash;
 
-  const storedShare = Math.round(Number(orderData?.providerShare || 0));
-  const storedCommission = Math.round(Number(orderData?.commissionAmount || 0));
   return {
     providerShare: storedShare > 0 ? storedShare : 1250,
-    commissionAmount: storedCommission > 0 ? storedCommission : 500
+    commissionAmount: Number.isFinite(storedCommission) && storedCommission >= 0 ? storedCommission : 500
   };
 }
 

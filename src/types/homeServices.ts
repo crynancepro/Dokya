@@ -65,6 +65,65 @@ export const SERVICE_CATALOG: Record<HomeServiceType, ServiceCatalogItem> = {
   }
 };
 
+export interface ServicePricingEntry {
+  clientPrice: number;
+  providerShare: number;
+  commissionAmount: number;
+}
+
+export interface DynamicPricingConfig {
+  car_wash: ServicePricingEntry;
+  home_cleaning: ServicePricingEntry;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export const DEFAULT_PRICING_CONFIG: DynamicPricingConfig = {
+  car_wash: {
+    clientPrice: SERVICE_CATALOG.car_wash.clientPrice,
+    providerShare: SERVICE_CATALOG.car_wash.providerShare,
+    commissionAmount: SERVICE_CATALOG.car_wash.commissionAmount
+  },
+  home_cleaning: {
+    clientPrice: SERVICE_CATALOG.home_cleaning.clientPrice,
+    providerShare: SERVICE_CATALOG.home_cleaning.providerShare,
+    commissionAmount: SERVICE_CATALOG.home_cleaning.commissionAmount
+  }
+};
+
+export function buildDynamicServiceCatalog(
+  pricing?: DynamicPricingConfig | null
+): Record<HomeServiceType, ServiceCatalogItem> {
+  const carWashPricing = pricing?.car_wash || DEFAULT_PRICING_CONFIG.car_wash;
+  const homeCleaningPricing = pricing?.home_cleaning || DEFAULT_PRICING_CONFIG.home_cleaning;
+  return {
+    car_wash: {
+      ...SERVICE_CATALOG.car_wash,
+      clientPrice: Number(carWashPricing.clientPrice) || DEFAULT_PRICING_CONFIG.car_wash.clientPrice,
+      providerShare:
+        typeof carWashPricing.providerShare === 'number'
+          ? carWashPricing.providerShare
+          : DEFAULT_PRICING_CONFIG.car_wash.providerShare,
+      commissionAmount:
+        typeof carWashPricing.commissionAmount === 'number'
+          ? carWashPricing.commissionAmount
+          : DEFAULT_PRICING_CONFIG.car_wash.commissionAmount
+    },
+    home_cleaning: {
+      ...SERVICE_CATALOG.home_cleaning,
+      clientPrice: Number(homeCleaningPricing.clientPrice) || DEFAULT_PRICING_CONFIG.home_cleaning.clientPrice,
+      providerShare:
+        typeof homeCleaningPricing.providerShare === 'number'
+          ? homeCleaningPricing.providerShare
+          : DEFAULT_PRICING_CONFIG.home_cleaning.providerShare,
+      commissionAmount:
+        typeof homeCleaningPricing.commissionAmount === 'number'
+          ? homeCleaningPricing.commissionAmount
+          : DEFAULT_PRICING_CONFIG.home_cleaning.commissionAmount
+    }
+  };
+}
+
 export interface HomeUserAccount {
   uid: string;
   email: string;

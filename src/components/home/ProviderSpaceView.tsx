@@ -38,7 +38,6 @@ import {
 } from 'lucide-react';
 import {
   HomeUserAccount,
-  SERVICE_CATALOG,
   ServiceOrder,
   WithdrawalMethod,
   WithdrawalRequest,
@@ -53,6 +52,7 @@ import {
   subscribeToProviderWithdrawals,
   toggleProviderOnlineStatus
 } from '../../lib/homeServicesDb';
+import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { PIN_REGEX, isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { ProviderNavigationView } from './ProviderNavigationView';
@@ -78,7 +78,8 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
 }) => {
   const isOperator = providerRole === 'operator';
   const serviceType = isOperator ? 'car_wash' : 'home_cleaning';
-  const catalog = SERVICE_CATALOG[serviceType];
+  const { catalog: dynamicCatalog } = useDynamicPricing();
+  const catalog = dynamicCatalog[serviceType];
   const ServiceIcon = isOperator ? Car : Sparkles;
 
   const roleLabels = {

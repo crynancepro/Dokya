@@ -116,6 +116,18 @@ export const RootApp: React.FC = () => {
       async (docAccount) => {
         if (!mounted) return;
         if (docAccount) {
+          if (isAdminEmail(user.email) && docAccount.role !== 'admin') {
+            try {
+              const synced = await ensureHomeUserAccount(user);
+              if (mounted) {
+                setAccount(synced);
+                setLoadingAccount(false);
+              }
+              return;
+            } catch {
+              // Fall through to docAccount
+            }
+          }
           setAccount(docAccount);
           setLoadingAccount(false);
         } else if (!authModalOpen) {
@@ -170,7 +182,7 @@ export const RootApp: React.FC = () => {
 
   const resolvedTargetPath: AppRoute | null = React.useMemo(() => {
     if (!authReady || !user || !account) return null;
-    const isAdmin = account.role === 'admin' || isAdminEmail(user.email);
+    const isAdmin = account.role === 'admin' && isAdminEmail(user.email);
     if (isAdmin) {
       if (adminPreviewRole === 'client') return '/app/client';
       if (adminPreviewRole === 'operator') return '/app/operator';
@@ -220,7 +232,7 @@ export const RootApp: React.FC = () => {
       );
     }
 
-    const isAdmin = account.role === 'admin' || isAdminEmail(user.email);
+    const isAdmin = account.role === 'admin' && isAdminEmail(user.email);
 
     // Enforce 4-digit secret PIN setup for existing non-admin users who haven't created one yet
     if (!isAdmin && !account.hasSecretPin) {

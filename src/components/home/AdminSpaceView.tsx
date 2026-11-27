@@ -23,32 +23,47 @@ import {
   Eye,
   RotateCcw,
   Check,
-  Video
+  Video,
+  Trash2,
+  Star,
+  ExternalLink,
+  Play,
+  ShieldAlert,
+  Tag,
+  Save
 } from 'lucide-react';
 import {
+  DEFAULT_PRICING_CONFIG,
+  DynamicPricingConfig,
+  HomeServiceType,
   HomeUserAccount,
   PlatformRevenue,
-  SERVICE_CATALOG,
   ServiceOrder,
+  ServicePricingEntry,
   WithdrawalRequest,
   formatFCFA
 } from '../../types/homeServices';
 import {
   adminAdjustProviderBalance,
   adminCancelAndRefundOrder,
+  adminDeleteUserAccount,
   adminForceValidateOrder,
   adminMarkWithdrawalPaid,
   adminRejectWithdrawalAndRefund,
   adminToggleProviderApproval,
   adminToggleProviderSuspension,
+  adminUpdatePricingConfig,
+  ensureDefaultPricingConfig,
   getOrderSecretPin,
   subscribeToAllOrders,
-  subscribeToAllProviders,
+  subscribeToAllUsers,
   subscribeToAllWithdrawals,
   subscribeToPlatformRevenues
 } from '../../lib/homeServicesDb';
+import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { isPhoneAuthEmail } from '../../lib/secretPin';
+import { isAdminEmail } from '../../lib/adminAuth';
 
 interface AdminSpaceViewProps {
   account: HomeUserAccount;
@@ -56,7 +71,9 @@ interface AdminSpaceViewProps {
   onPreviewRole: (role: 'client' | 'operator' | 'cleaner') => void;
 }
 
-type AdminTab = 'overview' | 'providers' | 'withdrawals' | 'orders';
+type AdminTab = 'overview' | 'withdrawals' | 'users' | 'orders' | 'pricing';
+type UserRoleFilter = 'all' | 'client' | 'operator' | 'cleaner';
+type OrderTabFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'disputes';
 
 const STATUS_LABELS: Record<ServiceOrder['status'], { label: string; colorClass: string }> = {
   paid_pending_dispatch: {
@@ -86,31 +103,50 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   onSignOut,
   onPreviewRole
 }) => {
+  const isAuthorizedAdmin = account.role === 'admin' && isAdminEmail(account.email);
+
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
-  const [providers, setProviders] = useState<HomeUserAccount[]>([]);
+  const [users, setUsers] = useState<HomeUserAccount[]>([]);
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [revenues, setRevenues] = useState<PlatformRevenue[]>([]);
 
-  const [providerFilter, setProviderFilter] = useState<'all' | 'operator' | 'cleaner'>('all');
-  const [providerSearch, setProviderSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<UserRoleFilter>('all');
+  const [userSearch, setUserSearch] = useState('');
   const [withdrawalFilter, setWithdrawalFilter] = useState<'all' | 'pending' | 'paid' | 'rejected'>('all');
-  const [orderFilter, setOrderFilter] = useState<'all' | 'active' | 'completed' | 'cancelled'>('all');
+  const [orderFilter, setOrderFilter] = useState<OrderTabFilter>('all');
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [revealedPins, setRevealedPins] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const { pricing: livePricing, catalog: dynamicCatalog } = useDynamicPricing();
+  const [pricingForm, setPricingForm] = useState<Pick<DynamicPricingConfig, 'car_wash' | 'home_cleaning'>>({
+    car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+    home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
+  });
+  const [savingPricing, setSavingPricing] = useState(false);
+
+  // Integrated Video Proof Modal
+  const [activeVideo, setActiveVideo] = useState<{
+    orderId: string;
+    label: string;
+    url: string;
+    recordedAt?: string;
+    serviceName: string;
+    providerName?: string | null;
+  } | null>(null);
+
   // Manual Balance Adjustment Modal
-  const [adjustModalProvider, setAdjustModalProvider] = useState<HomeUserAccount | null>(null);
+  const [adjustModalUser, setAdjustModalUser] = useState<HomeUserAccount | null>(null);
   const [adjustType, setAdjustType] = useState<'credit' | 'debit'>('credit');
   const [adjustAmount, setAdjustAmount] = useState<string>('1000');
   const [adjustReason, setAdjustReason] = useState<string>('');
   const [adjustingBalance, setAdjustingBalance] = useState(false);
 
-  // Dispute / Cancel Reason Modal
+  // Dispute / Cancel / Delete Reason Modal
   const [confirmAction, setConfirmAction] = useState<{
-    type: 'force_validate' | 'cancel_refund' | 'reject_withdrawal';
+    type: 'force_validate' | 'cancel_refund' | 'reject_withdrawal' | 'delete_user';
     targetId: string;
     title: string;
     subtitle: string;
@@ -118,17 +154,62 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   } | null>(null);
 
   useEffect(() => {
-    const unsubProviders = subscribeToAllProviders(setProviders);
+    setPricingForm({
+      car_wash: { ...livePricing.car_wash },
+      home_cleaning: { ...livePricing.home_cleaning }
+    });
+  }, [
+    livePricing.car_wash.clientPrice,
+    livePricing.car_wash.providerShare,
+    livePricing.car_wash.commissionAmount,
+    livePricing.home_cleaning.clientPrice,
+    livePricing.home_cleaning.providerShare,
+    livePricing.home_cleaning.commissionAmount
+  ]);
+
+  useEffect(() => {
+    if (!isAuthorizedAdmin) return;
+    ensureDefaultPricingConfig(account.email);
+    const unsubUsers = subscribeToAllUsers(setUsers);
     const unsubOrders = subscribeToAllOrders(setOrders);
     const unsubWithdrawals = subscribeToAllWithdrawals(setWithdrawals);
     const unsubRevenues = subscribeToPlatformRevenues(setRevenues);
     return () => {
-      unsubProviders();
+      unsubUsers();
       unsubOrders();
       unsubWithdrawals();
       unsubRevenues();
     };
-  }, []);
+  }, [isAuthorizedAdmin, account.email]);
+
+  const providers = useMemo(
+    () => users.filter((u) => u.role === 'operator' || u.role === 'cleaner'),
+    [users]
+  );
+
+  const userMissionStats = useMemo(() => {
+    const map: Record<string, { missionsCount: number; ratingSum: number; ratingCount: number }> = {};
+    const ensure = (uid: string) => {
+      if (!map[uid]) map[uid] = { missionsCount: 0, ratingSum: 0, ratingCount: 0 };
+      return map[uid];
+    };
+    orders.forEach((o) => {
+      if (o.clientId) {
+        const entry = ensure(o.clientId);
+        entry.missionsCount += 1;
+      }
+      if (o.providerId) {
+        const entry = ensure(o.providerId);
+        entry.missionsCount += 1;
+        const rawRating = Number((o as any).clientRating ?? (o as any).rating);
+        if (Number.isFinite(rawRating) && rawRating > 0 && rawRating <= 5) {
+          entry.ratingSum += rawRating;
+          entry.ratingCount += 1;
+        }
+      }
+    });
+    return map;
+  }, [orders]);
 
   const stats = useMemo(() => {
     const validOrders = orders.filter((o) => o.status !== 'cancelled_refunded' && o.hasPaidOnline !== false);
@@ -148,12 +229,17 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
             .filter((o) => o.status === 'completed')
             .reduce((acc, o) => acc + (Number(o.commissionAmount) || 0), 0);
 
+    const paidWithdrawals = withdrawals.filter((w) => w.status === 'paid');
+    const paidWithdrawalsAmount = paidWithdrawals.reduce((acc, w) => acc + (Number(w.amount) || 0), 0);
     const pendingWithdrawals = withdrawals.filter((w) => w.status === 'pending');
     const pendingWithdrawalsAmount = pendingWithdrawals.reduce((acc, w) => acc + (Number(w.amount) || 0), 0);
     const totalProviderWallets = providers.reduce((acc, p) => acc + (Number(p.walletBalance) || 0), 0);
 
     const carWashOrders = validOrders.filter((o) => o.serviceType === 'car_wash');
     const homeCleaningOrders = validOrders.filter((o) => o.serviceType === 'home_cleaning');
+    const disputesCount = orders.filter(
+      (o) => o.status === 'cancelled_refunded' || o.hasPaidOnline === false || Boolean(o.refundReason)
+    ).length;
 
     return {
       totalCollectedClients,
@@ -161,6 +247,8 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
       escrowCount: escrowOrders.length,
       netDokyaRevenue,
       completedCount: orders.filter((o) => o.status === 'completed').length,
+      paidWithdrawalsCount: paidWithdrawals.length,
+      paidWithdrawalsAmount,
       pendingWithdrawalsCount: pendingWithdrawals.length,
       pendingWithdrawalsAmount,
       totalProviderWallets,
@@ -168,24 +256,25 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
       carWashCount: carWashOrders.length,
       carWashVolume: carWashOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0),
       homeCleaningCount: homeCleaningOrders.length,
-      homeCleaningVolume: homeCleaningOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0)
+      homeCleaningVolume: homeCleaningOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0),
+      disputesCount
     };
   }, [orders, revenues, withdrawals, providers]);
 
-  const filteredProviders = useMemo(() => {
-    return providers.filter((p) => {
-      if (providerFilter !== 'all' && p.role !== providerFilter) return false;
-      if (providerSearch.trim()) {
-        const q = providerSearch.toLowerCase();
+  const filteredUsers = useMemo(() => {
+    return users.filter((u) => {
+      if (userFilter !== 'all' && u.role !== userFilter) return false;
+      if (userSearch.trim()) {
+        const q = userSearch.toLowerCase();
         return (
-          p.displayName.toLowerCase().includes(q) ||
-          p.email.toLowerCase().includes(q) ||
-          p.phone.toLowerCase().includes(q)
+          u.displayName.toLowerCase().includes(q) ||
+          u.email.toLowerCase().includes(q) ||
+          u.phone.toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [providers, providerFilter, providerSearch]);
+  }, [users, userFilter, userSearch]);
 
   const filteredWithdrawals = useMemo(() => {
     if (withdrawalFilter === 'all') return withdrawals;
@@ -194,13 +283,18 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
 
   const filteredOrders = useMemo(() => {
     if (orderFilter === 'all') return orders;
-    if (orderFilter === 'active') {
-      return orders.filter(
-        (o) => o.status === 'paid_pending_dispatch' || o.status === 'accepted' || o.status === 'in_progress'
-      );
+    if (orderFilter === 'pending') {
+      return orders.filter((o) => o.status === 'paid_pending_dispatch');
     }
-    if (orderFilter === 'completed') return orders.filter((o) => o.status === 'completed');
-    return orders.filter((o) => o.status === 'cancelled_refunded');
+    if (orderFilter === 'in_progress') {
+      return orders.filter((o) => o.status === 'accepted' || o.status === 'in_progress');
+    }
+    if (orderFilter === 'completed') {
+      return orders.filter((o) => o.status === 'completed');
+    }
+    return orders.filter(
+      (o) => o.status === 'cancelled_refunded' || o.hasPaidOnline === false || Boolean(o.refundReason)
+    );
   }, [orders, orderFilter]);
 
   const notify = (type: 'success' | 'error', text: string) => {
@@ -243,7 +337,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
 
   const handleAdjustBalanceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adjustModalProvider) return;
+    if (!adjustModalUser) return;
     const numeric = Math.round(Number(adjustAmount) || 0);
     if (numeric <= 0) {
       notify('error', 'Veuillez saisir un montant valide supérieur à 0 FCFA.');
@@ -252,7 +346,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     setAdjustingBalance(true);
     try {
       const nextBal = await adminAdjustProviderBalance({
-        providerId: adjustModalProvider.uid,
+        providerId: adjustModalUser.uid,
         amount: numeric,
         type: adjustType,
         reason: adjustReason || 'Ajustement manuel administrateur',
@@ -260,9 +354,9 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
       });
       notify(
         'success',
-        `Solde de ${adjustModalProvider.displayName} mis à jour : ${formatFCFA(nextBal)}.`
+        `Solde de ${adjustModalUser.displayName} mis à jour : ${formatFCFA(nextBal)}.`
       );
-      setAdjustModalProvider(null);
+      setAdjustModalUser(null);
       setAdjustReason('');
     } catch (err: any) {
       notify('error', err?.message || 'Erreur lors de l’ajustement du solde.');
@@ -275,7 +369,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     setBusyId(`w-pay-${w.id}`);
     try {
       await adminMarkWithdrawalPaid(w.id, account.email);
-      notify('success', `Retrait ${w.id} (${formatFCFA(w.amount)}) marqué comme payé.`);
+      notify('success', `Retrait ${w.id} (${formatFCFA(w.amount)}) validé et marqué comme payé.`);
     } catch (err: any) {
       notify('error', err?.message || 'Erreur lors du traitement.');
     } finally {
@@ -304,21 +398,24 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     try {
       if (confirmAction.type === 'force_validate') {
         await adminForceValidateOrder(confirmAction.targetId, account.email);
-        notify('success', `Commande ${confirmAction.targetId} validée manuellement et créditée.`);
+        notify('success', `Commande ${confirmAction.targetId} validée manuellement et prestataire payé.`);
       } else if (confirmAction.type === 'cancel_refund') {
         await adminCancelAndRefundOrder(
           confirmAction.targetId,
           account.email,
           confirmAction.reason || 'Annulation & remboursement administrateur'
         );
-        notify('success', `Commande ${confirmAction.targetId} annulée et remboursée.`);
+        notify('success', `Commande ${confirmAction.targetId} annulée et remboursée au client.`);
       } else if (confirmAction.type === 'reject_withdrawal') {
         await adminRejectWithdrawalAndRefund(
           confirmAction.targetId,
           account.email,
           confirmAction.reason || 'Rejet administrateur et recrédit du solde'
         );
-        notify('success', `Retrait ${confirmAction.targetId} rejeté et recrédité au prestataire.`);
+        notify('success', `Retrait ${confirmAction.targetId} rejeté et recrédité sur le Wallet.`);
+      } else if (confirmAction.type === 'delete_user') {
+        await adminDeleteUserAccount(confirmAction.targetId);
+        notify('success', 'Compte utilisateur supprimé définitivement.');
       }
       setConfirmAction(null);
     } catch (err: any) {
@@ -328,16 +425,87 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     }
   };
 
+  if (!isAuthorizedAdmin) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-3xl bg-white border border-rose-200 p-8 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-extrabold text-slate-900">Accès strictement refusé</h1>
+          <p className="text-sm text-slate-600">
+            Ce tableau de bord est réservé exclusivement au compte Super-Administrateur autorisé.
+          </p>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="w-full min-h-[46px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold cursor-pointer"
+          >
+            Se déconnecter
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const handleUpdatePricingField = (
+    serviceKey: HomeServiceType,
+    field: keyof ServicePricingEntry,
+    rawValue: string
+  ) => {
+    const parsed = Math.max(0, Math.round(Number(rawValue) || 0));
+    setPricingForm((prev) => {
+      const current = prev[serviceKey];
+      let next: ServicePricingEntry = { ...current };
+      if (field === 'clientPrice') {
+        next.clientPrice = parsed;
+        next.commissionAmount = Math.max(0, parsed - current.providerShare);
+      } else if (field === 'providerShare') {
+        next.providerShare = parsed;
+        next.commissionAmount = Math.max(0, current.clientPrice - parsed);
+      } else if (field === 'commissionAmount') {
+        next.commissionAmount = parsed;
+        next.clientPrice = current.providerShare + parsed;
+      }
+      return {
+        ...prev,
+        [serviceKey]: next
+      };
+    });
+  };
+
+  const handleSavePricingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPricing(true);
+    try {
+      await adminUpdatePricingConfig(pricingForm, account.email);
+      notify(
+        'success',
+        'Nouveaux tarifs enregistrés et appliqués en direct côté Clients & Prestataires.'
+      );
+    } catch (err: any) {
+      notify('error', err?.message || 'Impossible d’enregistrer les nouveaux tarifs.');
+    } finally {
+      setSavingPricing(false);
+    }
+  };
+
   const navTabs: Array<{ id: AdminTab; label: string; badge?: number; icon: React.FC<{ className?: string }> }> = [
-    { id: 'overview', label: 'Finances & Revenus', icon: TrendingUp },
-    { id: 'providers', label: 'Prestataires', badge: providers.length, icon: Users },
+    { id: 'overview', label: 'Vue Financière & Revenus', icon: TrendingUp },
     {
       id: 'withdrawals',
-      label: 'Retraits',
+      label: 'Demandes de Retrait',
       badge: stats.pendingWithdrawalsCount > 0 ? stats.pendingWithdrawalsCount : undefined,
       icon: ArrowDownToLine
     },
-    { id: 'orders', label: 'Commandes & Litiges', badge: stats.escrowCount > 0 ? stats.escrowCount : undefined, icon: ClipboardList }
+    { id: 'users', label: 'Contrôle Utilisateurs', badge: users.length, icon: Users },
+    {
+      id: 'orders',
+      label: 'Commandes, Vidéos & Litiges',
+      badge: stats.escrowCount > 0 ? stats.escrowCount : undefined,
+      icon: ClipboardList
+    },
+    { id: 'pricing', label: 'Tarifs & Commissions', icon: Tag }
   ];
 
   return (
@@ -489,22 +657,24 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                   {formatFCFA(stats.netDokyaRevenue)}
                 </p>
                 <p className="mt-1.5 text-xs text-slate-300">
-                  Commissions validées ({stats.completedCount} missions · 500 / 2 000 FCFA)
+                  Commissions validées ({stats.completedCount} missions ·{' '}
+                  {formatFCFA(dynamicCatalog.car_wash.commissionAmount)} /{' '}
+                  {formatFCFA(dynamicCatalog.home_cleaning.commissionAmount)})
                 </p>
               </div>
 
               <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs">
                 <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-xs font-bold uppercase tracking-wider">Retraits à traiter</span>
+                  <span className="text-xs font-bold uppercase tracking-wider">Retraits versés</span>
                   <ArrowDownToLine className="w-4 h-4 text-slate-400" />
                 </div>
                 <p className="mt-3 text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tabular-nums">
-                  {formatFCFA(stats.pendingWithdrawalsAmount)}
+                  {formatFCFA(stats.paidWithdrawalsAmount)}
                 </p>
                 <p className="mt-1.5 text-xs text-slate-500">
-                  {stats.pendingWithdrawalsCount} demande{stats.pendingWithdrawalsCount > 1 ? 's' : ''} · Wallets :{' '}
-                  <span className="font-mono font-semibold text-slate-700">
-                    {formatFCFA(stats.totalProviderWallets)}
+                  {stats.paidWithdrawalsCount} payé{stats.paidWithdrawalsCount > 1 ? 's' : ''} · En attente :{' '}
+                  <span className="font-mono font-semibold text-amber-700">
+                    {formatFCFA(stats.pendingWithdrawalsAmount)}
                   </span>
                 </p>
               </div>
@@ -513,11 +683,20 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
             {/* Service Breakdown + Recent Commissions Ledger */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <div className="lg:col-span-5 rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">Répartition par service fixe</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Tarifs catalogue et commissions plateforme fixes
-                  </p>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">Répartition par service</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Tarifs dynamiques et commissions en vigueur
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('pricing')}
+                    className="min-h-[34px] px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
+                  >
+                    Modifier tarifs
+                  </button>
                 </div>
 
                 <div className="space-y-4">
@@ -528,9 +707,10 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           <Car className="w-4 h-4" />
                         </div>
                         <div>
-                          <p className="text-sm font-bold text-slate-900">{SERVICE_CATALOG.car_wash.name}</p>
+                          <p className="text-sm font-bold text-slate-900">{dynamicCatalog.car_wash.name}</p>
                           <p className="text-xs text-slate-500">
-                            {stats.carWashCount} commande{stats.carWashCount > 1 ? 's' : ''} · Commission 500 FCFA
+                            {stats.carWashCount} commande{stats.carWashCount > 1 ? 's' : ''} · Commission{' '}
+                            {formatFCFA(dynamicCatalog.car_wash.commissionAmount)}
                           </p>
                         </div>
                       </div>
@@ -547,9 +727,10 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           <Sparkles className="w-4 h-4" />
                         </div>
                         <div>
-                          <p className="text-sm font-bold text-slate-900">{SERVICE_CATALOG.home_cleaning.name}</p>
+                          <p className="text-sm font-bold text-slate-900">{dynamicCatalog.home_cleaning.name}</p>
                           <p className="text-xs text-slate-500">
-                            {stats.homeCleaningCount} commande{stats.homeCleaningCount > 1 ? 's' : ''} · Commission 2 000 FCFA
+                            {stats.homeCleaningCount} commande{stats.homeCleaningCount > 1 ? 's' : ''} · Commission{' '}
+                            {formatFCFA(dynamicCatalog.home_cleaning.commissionAmount)}
                           </p>
                         </div>
                       </div>
@@ -562,16 +743,16 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                   <div className="rounded-2xl border border-slate-200 p-4 flex items-center justify-between">
                     <div>
                       <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Prestataires actifs en ligne
+                        Prestataires & Comptes actifs
                       </p>
                       <p className="text-sm font-semibold text-slate-900 mt-0.5">
-                        {stats.onlineProvidersCount} connecté{stats.onlineProvidersCount > 1 ? 's' : ''} sur{' '}
-                        {providers.length} inscrits
+                        {stats.onlineProvidersCount} en ligne · {users.length} comptes · Wallets :{' '}
+                        <span className="font-mono font-bold">{formatFCFA(stats.totalProviderWallets)}</span>
                       </p>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('providers')}
+                      onClick={() => setActiveTab('users')}
                       className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
                     >
                       Gérer
@@ -634,172 +815,16 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
           </div>
         )}
 
-        {/* TAB 2: PROVIDERS MANAGEMENT */}
-        {activeTab === 'providers' && (
-          <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  Gestion des Prestataires ({filteredProviders.length})
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Vérifiez, approuvez, suspendez en 1 clic ou ajustez manuellement les soldes Wallet.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={providerSearch}
-                    onChange={(e) => setProviderSearch(e.target.value)}
-                    placeholder="Rechercher nom, email, tél..."
-                    className="h-11 pl-9 pr-3.5 rounded-xl border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-                  />
-                </div>
-                <div className="inline-flex rounded-xl border border-slate-200 p-1 bg-slate-50">
-                  {[
-                    { id: 'all', label: 'Tous' },
-                    { id: 'operator', label: 'Lavage Auto' },
-                    { id: 'cleaner', label: 'Nettoyage' }
-                  ].map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setProviderFilter(item.id as 'all' | 'operator' | 'cleaner')}
-                      className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                        providerFilter === item.id
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {filteredProviders.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-200 p-10 text-center text-sm text-slate-500">
-                Aucun prestataire trouvé pour ces critères.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-200 border border-slate-200 rounded-2xl overflow-hidden">
-                {filteredProviders.map((provider) => {
-                  const isOperator = provider.role === 'operator';
-                  return (
-                    <div
-                      key={provider.uid}
-                      className="p-4 sm:p-5 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-slate-900">{provider.displayName}</span>
-                          <span className="text-xs font-semibold text-slate-500">
-                            · {isOperator ? 'Opérateur Lavage Auto' : "Agent d'Entretien"}
-                          </span>
-                          {provider.isOnline && !provider.isSuspended && (
-                            <span className="text-xs font-bold text-emerald-700 inline-flex items-center gap-1">
-                              · <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> En ligne
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-500">
-                          {isPhoneAuthEmail(provider.email)
-                            ? provider.phone || 'Téléphone non renseigné'
-                            : `${provider.email} · ${provider.phone || 'Téléphone non renseigné'}`}
-                        </p>
-                        <p className="text-xs font-medium">
-                          <span className={provider.isApproved ? 'text-emerald-700' : 'text-amber-700'}>
-                            {provider.isApproved ? 'Compte vérifié' : 'En attente d’approbation'}
-                          </span>
-                          {' · '}
-                          <span className={provider.isSuspended ? 'text-rose-700 font-bold' : 'text-slate-500'}>
-                            {provider.isSuspended ? 'SUSPENDU' : 'Actif'}
-                          </span>
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-3">
-                        <div className="mr-2 text-left lg:text-right">
-                          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                            Solde Wallet
-                          </p>
-                          <p className="text-base font-extrabold font-mono tabular-nums text-slate-900">
-                            {formatFCFA(provider.walletBalance)}
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled={busyId === `approve-${provider.uid}`}
-                          onClick={() => handleToggleApprove(provider)}
-                          className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                            provider.isApproved
-                              ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                              : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                          }`}
-                        >
-                          {busyId === `approve-${provider.uid}` ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <BadgeCheck className="w-3.5 h-3.5" />
-                          )}
-                          <span>{provider.isApproved ? 'Retirer vérif.' : 'Approuver'}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAdjustModalProvider(provider);
-                            setAdjustType('credit');
-                            setAdjustAmount('1000');
-                            setAdjustReason('');
-                          }}
-                          className="min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <SlidersHorizontal className="w-3.5 h-3.5" />
-                          <span>Ajuster solde</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={busyId === `suspend-${provider.uid}`}
-                          onClick={() => handleToggleSuspend(provider)}
-                          className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                            provider.isSuspended
-                              ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
-                              : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                          }`}
-                        >
-                          {busyId === `suspend-${provider.uid}` ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Ban className="w-3.5 h-3.5" />
-                          )}
-                          <span>{provider.isSuspended ? 'Réactiver' : 'Suspendre'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: WITHDRAWALS MANAGEMENT */}
+        {/* TAB 2: WITHDRAWALS MANAGEMENT */}
         {activeTab === 'withdrawals' && (
           <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  Demandes de Retrait Prestataires (min. 1 000 FCFA)
+                  Gestion des Demandes de Retrait (seuil ≥ 1 000 FCFA)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Effectuez le virement Wave, Orange Money ou Crypto puis marquez la demande comme payée, ou rejetez pour recréditer automatiquement le Wallet.
+                  Effectuez le virement Wave, Orange Money ou Crypto puis validez la demande, ou rejetez pour recréditer le Wallet.
                 </p>
               </div>
 
@@ -841,12 +866,12 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs text-slate-500">{w.id}</span>
                         <span className="font-bold text-slate-900">{w.providerName}</span>
-                        <span className="text-xs text-slate-500">
-                          · {w.providerRole === 'operator' ? 'Opérateur Lavage Auto' : "Agent d'Entretien"}
+                        <span className="text-xs font-semibold text-slate-500">
+                          · {w.providerRole === 'operator' ? 'Opérateur Lavage Auto (operator)' : "Agent d'Entretien (cleaner)"}
                         </span>
                       </div>
                       <p className="text-sm text-slate-700">
-                        Moyen : <span className="font-bold">{w.paymentMethod}</span> · Destination :{' '}
+                        Méthode : <span className="font-bold">{w.paymentMethod}</span> · Réception :{' '}
                         <span className="font-mono font-semibold text-slate-900">{w.destination}</span>
                       </p>
                       <p className="text-xs text-slate-500">
@@ -854,6 +879,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                         {new Date(w.createdAt).toLocaleString('fr-FR', {
                           day: '2-digit',
                           month: 'short',
+                          year: 'numeric',
                           hour: '2-digit',
                           minute: '2-digit'
                         })}
@@ -878,7 +904,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           {w.status === 'paid'
                             ? 'Payé'
                             : w.status === 'rejected'
-                              ? 'Rejeté & Recrédité'
+                              ? 'Rejeté & Remboursé'
                               : 'En attente de paiement'}
                         </p>
                       </div>
@@ -896,7 +922,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                             ) : (
                               <Check className="w-4 h-4" />
                             )}
-                            <span>Marquer comme Payé</span>
+                            <span>Valider & Marquer Payé</span>
                           </button>
                           <button
                             type="button"
@@ -905,14 +931,14 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                                 type: 'reject_withdrawal',
                                 targetId: w.id,
                                 title: `Rejeter le retrait ${w.id} ?`,
-                                subtitle: `Le montant de ${formatFCFA(w.amount)} sera immédiatement recrédité sur le Wallet de ${w.providerName}.`,
+                                subtitle: `Le montant de ${formatFCFA(w.amount)} sera immédiatement remboursé sur le Wallet de ${w.providerName}.`,
                                 reason: 'Numéro / adresse invalide ou vérification requise'
                               })
                             }
                             className="min-h-[44px] px-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <RotateCcw className="w-4 h-4" />
-                            <span>Rejeter et Recréditer</span>
+                            <span>Rejeter & Rembourser le Wallet</span>
                           </button>
                         </>
                       )}
@@ -924,30 +950,227 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
           </div>
         )}
 
-        {/* TAB 4: ORDERS & DISPUTES MANAGEMENT */}
+        {/* TAB 3: FULL USERS CONTROL (CLIENTS, OPERATORS, CLEANERS) */}
+        {activeTab === 'users' && (
+          <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Contrôle des Utilisateurs ({filteredUsers.length})
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Gérez les Clients, Opérateurs Lavage et Agents d’Entretien : certification, suspension, solde Wallet et suppression.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Rechercher nom, tél, email..."
+                    className="h-11 pl-9 pr-3.5 rounded-xl border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                  />
+                </div>
+                <div className="inline-flex flex-wrap rounded-xl border border-slate-200 p-1 bg-slate-50">
+                  {[
+                    { id: 'all', label: 'Tout' },
+                    { id: 'client', label: 'Clients' },
+                    { id: 'operator', label: 'Opérateurs Lavage' },
+                    { id: 'cleaner', label: "Agents d'Entretien" }
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setUserFilter(item.id as UserRoleFilter)}
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                        userFilter === item.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {filteredUsers.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-200 p-10 text-center text-sm text-slate-500">
+                Aucun utilisateur trouvé pour ces critères.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200 border border-slate-200 rounded-2xl overflow-hidden">
+                {filteredUsers.map((user) => {
+                  const isProvider = user.role === 'operator' || user.role === 'cleaner';
+                  const roleLabel =
+                    user.role === 'operator'
+                      ? 'Opérateur Lavage Auto'
+                      : user.role === 'cleaner'
+                        ? "Agent d'Entretien"
+                        : 'Client';
+                  const mStats = userMissionStats[user.uid] || { missionsCount: 0, ratingSum: 0, ratingCount: 0 };
+                  const avgRating =
+                    mStats.ratingCount > 0 ? (mStats.ratingSum / mStats.ratingCount).toFixed(1) : null;
+
+                  return (
+                    <div
+                      key={user.uid}
+                      className="p-4 sm:p-5 bg-white flex flex-col xl:flex-row xl:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900">{user.displayName}</span>
+                          <span className="text-xs font-semibold text-slate-500">· {roleLabel}</span>
+                          {isProvider && user.isOnline && !user.isSuspended && (
+                            <span className="text-xs font-bold text-emerald-700 inline-flex items-center gap-1">
+                              · <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> En ligne
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          Tél : <span className="font-mono font-semibold text-slate-700">{user.phone || 'Non renseigné'}</span>
+                          {!isPhoneAuthEmail(user.email) && user.email ? ` · ${user.email}` : ''}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-600">
+                          <span className="inline-flex items-center gap-1">
+                            <Star className="w-3.5 h-3.5 text-amber-500" />
+                            <span>Note : {avgRating ? `${avgRating} / 5` : '—'}</span>
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Missions : <strong className="text-slate-900">{mStats.missionsCount}</strong>
+                          </span>
+                          <span>·</span>
+                          {isProvider && (
+                            <>
+                              <span className={user.isApproved ? 'text-emerald-700' : 'text-amber-700'}>
+                                {user.isApproved ? 'Certifié' : 'Non certifié'}
+                              </span>
+                              <span>·</span>
+                            </>
+                          )}
+                          <span className={user.isSuspended ? 'text-rose-700 font-bold' : 'text-emerald-700 font-semibold'}>
+                            {user.isSuspended ? 'Suspendu' : 'Actif'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="mr-2 text-left xl:text-right">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                            Solde Wallet
+                          </p>
+                          <p className="text-base font-extrabold font-mono tabular-nums text-slate-900">
+                            {formatFCFA(user.walletBalance)}
+                          </p>
+                        </div>
+
+                        {isProvider && (
+                          <button
+                            type="button"
+                            disabled={busyId === `approve-${user.uid}`}
+                            onClick={() => handleToggleApprove(user)}
+                            className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                              user.isApproved
+                                ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                                : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {busyId === `approve-${user.uid}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <BadgeCheck className="w-3.5 h-3.5" />
+                            )}
+                            <span>{user.isApproved ? 'Certifié ✓' : 'Approuver / Certifier'}</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdjustModalUser(user);
+                            setAdjustType('credit');
+                            setAdjustAmount('1000');
+                            setAdjustReason('');
+                          }}
+                          className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>Ajuster le solde</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={busyId === `suspend-${user.uid}`}
+                          onClick={() => handleToggleSuspend(user)}
+                          className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                            user.isSuspended
+                              ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                              : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          }`}
+                        >
+                          {busyId === `suspend-${user.uid}` ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Ban className="w-3.5 h-3.5" />
+                          )}
+                          <span>{user.isSuspended ? 'Réactiver' : 'Suspendre'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmAction({
+                              type: 'delete_user',
+                              targetId: user.uid,
+                              title: `Supprimer le compte de ${user.displayName} ?`,
+                              subtitle: `Le profil Firestore (${roleLabel} · ${user.phone || user.email}) sera supprimé définitivement.`,
+                              reason: ''
+                            })
+                          }
+                          className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Supprimer</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: ORDERS, VIDEO PROOFS & DISPUTES SUPERVISION */}
         {activeTab === 'orders' && (
           <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  Suivi des Commandes & Gestion des Litiges ({filteredOrders.length})
+                  Supervision des Commandes, Vidéos & Litiges ({filteredOrders.length})
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Supervision en temps réel : consultez le PIN secret si besoin, forcez une validation ou annulez avec remboursement.
+                  Consultez les vidéos d’arrivée/clôture (10s) dans le lecteur intégré, débloquez ou annulez une mission en urgence.
                 </p>
               </div>
 
-              <div className="inline-flex rounded-xl border border-slate-200 p-1 bg-slate-50">
+              <div className="inline-flex flex-wrap rounded-xl border border-slate-200 p-1 bg-slate-50">
                 {[
                   { id: 'all', label: 'Toutes' },
-                  { id: 'active', label: 'Actives / Séquestre' },
+                  { id: 'pending', label: 'En attente' },
+                  { id: 'in_progress', label: 'En cours' },
                   { id: 'completed', label: 'Terminées' },
-                  { id: 'cancelled', label: 'Remboursées' }
+                  { id: 'disputes', label: `Litiges${stats.disputesCount > 0 ? ` (${stats.disputesCount})` : ''}` }
                 ].map((f) => (
                   <button
                     key={f.id}
                     type="button"
-                    onClick={() => setOrderFilter(f.id as 'all' | 'active' | 'completed' | 'cancelled')}
+                    onClick={() => setOrderFilter(f.id as OrderTabFilter)}
                     className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                       orderFilter === f.id
                         ? 'bg-white text-slate-900 shadow-xs'
@@ -1004,33 +1227,49 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           Paiement : {order.paymentMethod} ({order.paymentRef})
                         </p>
                         {(order.arrivalVideoUrl || order.completionVideoUrl) && (
-                          <div className="flex flex-wrap gap-2 pt-1">
+                          <div className="flex flex-wrap gap-2 pt-1.5">
                             {order.arrivalVideoUrl && (
-                              <a
-                                href={order.arrivalVideoUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-xs font-bold text-[#0052D4] hover:underline"
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveVideo({
+                                    orderId: order.id,
+                                    label: 'Vidéo Arrivée (Preuve initiale 10s)',
+                                    url: order.arrivalVideoUrl!,
+                                    recordedAt: order.arrivalRecordedAt,
+                                    serviceName: order.serviceName,
+                                    providerName: order.providerName
+                                  })
+                                }
+                                className="min-h-[34px] px-3 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-[#0052D4] inline-flex items-center gap-1.5 cursor-pointer"
                               >
-                                <Video className="w-3.5 h-3.5" />
-                                <span>Vidéo arrivée (10s)</span>
-                              </a>
+                                <Play className="w-3.5 h-3.5" />
+                                <span>Vidéo Arrivée (10s)</span>
+                              </button>
                             )}
                             {order.completionVideoUrl && (
-                              <a
-                                href={order.completionVideoUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline"
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveVideo({
+                                    orderId: order.id,
+                                    label: 'Vidéo Clôture (Preuve finale 10s)',
+                                    url: order.completionVideoUrl!,
+                                    recordedAt: order.completionRecordedAt,
+                                    serviceName: order.serviceName,
+                                    providerName: order.providerName
+                                  })
+                                }
+                                className="min-h-[34px] px-3 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5 cursor-pointer"
                               >
                                 <Video className="w-3.5 h-3.5" />
-                                <span>Vidéo clôture (10s)</span>
-                              </a>
+                                <span>Vidéo Clôture (10s)</span>
+                              </button>
                             )}
                           </div>
                         )}
                         {order.refundReason && (
-                          <p className="text-xs text-rose-700 font-medium">Motif : {order.refundReason}</p>
+                          <p className="text-xs text-rose-700 font-medium">Motif litige : {order.refundReason}</p>
                         )}
                       </div>
 
@@ -1083,7 +1322,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                               className="min-h-[42px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Forcer la validation</span>
+                              <span>Forcer la validation & Payer le prestataire</span>
                             </button>
 
                             <button
@@ -1100,7 +1339,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                               className="min-h-[42px] px-3.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <XCircle className="w-3.5 h-3.5" />
-                              <span>Annuler & Rembourser</span>
+                              <span>Annuler la mission & Rembourser le client</span>
                             </button>
                           </>
                         )}
@@ -1112,25 +1351,239 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
             )}
           </div>
         )}
+
+        {/* TAB 5: DYNAMIC PRICING & COMMISSIONS */}
+        {activeTab === 'pricing' && (
+          <form onSubmit={handleSavePricingSubmit} className="space-y-6">
+            <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Tarifs & Commissions Dynamiques (<span className="font-mono text-sm">settings/pricing</span>)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Les tarifs enregistrés ici mettent à jour instantanément les écrans Client, Opérateur Lavage et Agent d’Entretien ainsi que le checkout en ligne.
+                  </p>
+                </div>
+                {livePricing.updatedAt && (
+                  <p className="text-xs text-slate-500">
+                    Dernière mise à jour :{' '}
+                    <span className="font-semibold text-slate-700">
+                      {new Date(livePricing.updatedAt).toLocaleString('fr-FR')}
+                    </span>
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {([
+                {
+                  key: 'car_wash' as HomeServiceType,
+                  title: 'Lavage Auto Mobile',
+                  roleBadge: 'Prestataire : Opérateur (operator)',
+                  icon: Car,
+                  accentClass: 'bg-sky-100 text-sky-700'
+                },
+                {
+                  key: 'home_cleaning' as HomeServiceType,
+                  title: 'Nettoyage Maison',
+                  roleBadge: 'Prestataire : Agent d’Entretien (cleaner)',
+                  icon: Sparkles,
+                  accentClass: 'bg-emerald-100 text-emerald-700'
+                }
+              ]).map((service) => {
+                const entry = pricingForm[service.key];
+                const Icon = service.icon;
+                const invalidBalance =
+                  entry.clientPrice < 100 ||
+                  entry.providerShare < 0 ||
+                  entry.commissionAmount < 0 ||
+                  entry.providerShare + entry.commissionAmount !== entry.clientPrice;
+
+                return (
+                  <div
+                    key={service.key}
+                    className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5"
+                  >
+                    <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                      <div className="flex items-center gap-3">
+                        <div className={`w-11 h-11 rounded-2xl flex items-center justify-center ${service.accentClass}`}>
+                          <Icon className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-base font-extrabold text-slate-900">{service.title}</h3>
+                          <p className="text-xs text-slate-500">{service.roleBadge}</p>
+                        </div>
+                      </div>
+                      <span className="font-mono text-sm font-extrabold text-slate-900">
+                        {formatFCFA(entry.clientPrice)}
+                      </span>
+                    </div>
+
+                    <div className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Prix total payé par le client (FCFA)
+                        </label>
+                        <input
+                          type="number"
+                          min={100}
+                          step={50}
+                          required
+                          value={entry.clientPrice}
+                          onChange={(e) =>
+                            handleUpdatePricingField(service.key, 'clientPrice', e.target.value)
+                          }
+                          className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Part reversée au prestataire (FCFA)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={50}
+                          required
+                          value={entry.providerShare}
+                          onChange={(e) =>
+                            handleUpdatePricingField(service.key, 'providerShare', e.target.value)
+                          }
+                          className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Commission Dokya (FCFA) — calculée automatiquement ou modifiable
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={50}
+                          required
+                          value={entry.commissionAmount}
+                          onChange={(e) =>
+                            handleUpdatePricingField(service.key, 'commissionAmount', e.target.value)
+                          }
+                          className="w-full h-11 px-3.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                        />
+                        <p className="mt-1.5 text-[11px] text-slate-500">
+                          Équilibre : Part Prestataire ({formatFCFA(entry.providerShare)}) + Commission Dokya (
+                          {formatFCFA(entry.commissionAmount)}) = Total Client ({formatFCFA(entry.clientPrice)}).
+                        </p>
+                      </div>
+
+                      {invalidBalance && (
+                        <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                          La part prestataire ne peut pas dépasser le prix total client (minimum 100 FCFA).
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <p className="text-xs text-slate-600">
+                Les commandes déjà en cours conservent leur tarif initial afin de préserver la cohérence du séquestre.
+              </p>
+              <button
+                type="submit"
+                disabled={savingPricing}
+                className="min-h-[48px] px-6 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {savingPricing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4 text-emerald-400" />
+                )}
+                <span>Enregistrer les nouveaux tarifs</span>
+              </button>
+            </div>
+          </form>
+        )}
       </main>
 
+      {/* Integrated Video Proof Player Modal */}
+      {activeVideo && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl rounded-3xl bg-white border border-slate-200 shadow-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-mono text-slate-500">{activeVideo.orderId}</p>
+                <h3 className="text-lg font-extrabold text-slate-900">{activeVideo.label}</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {activeVideo.serviceName}
+                  {activeVideo.providerName ? ` · Prestataire : ${activeVideo.providerName}` : ''}
+                  {activeVideo.recordedAt
+                    ? ` · Enregistrée le ${new Date(activeVideo.recordedAt).toLocaleString('fr-FR')}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveVideo(null)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
+                aria-label="Fermer le lecteur vidéo"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl overflow-hidden bg-black border border-slate-200">
+              <video
+                src={activeVideo.url}
+                controls
+                autoPlay
+                playsInline
+                className="w-full max-h-[65vh] object-contain"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <a
+                href={activeVideo.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0052D4] hover:underline"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Ouvrir dans un nouvel onglet</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setActiveVideo(null)}
+                className="min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Manual Balance Adjustment Modal */}
-      {adjustModalProvider && (
+      {adjustModalUser && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 space-y-5">
             <div className="flex items-start justify-between">
               <div>
                 <h3 className="text-lg font-extrabold text-slate-900">Ajuster le solde Wallet</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {adjustModalProvider.displayName} · Actuel :{' '}
+                  {adjustModalUser.displayName} · Actuel :{' '}
                   <span className="font-mono font-bold text-slate-900">
-                    {formatFCFA(adjustModalProvider.walletBalance)}
+                    {formatFCFA(adjustModalUser.walletBalance)}
                   </span>
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setAdjustModalProvider(null)}
+                onClick={() => setAdjustModalUser(null)}
                 className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1200,7 +1653,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
         </div>
       )}
 
-      {/* Confirmation / Dispute Modal */}
+      {/* Confirmation / Dispute / Delete Modal */}
       {confirmAction && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 space-y-4">
@@ -1219,7 +1672,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
             </div>
 
             <form onSubmit={handleConfirmActionSubmit} className="space-y-4">
-              {confirmAction.type !== 'force_validate' && (
+              {(confirmAction.type === 'cancel_refund' || confirmAction.type === 'reject_withdrawal') && (
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Motif (enregistré dans l’historique)

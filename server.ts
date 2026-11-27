@@ -3777,6 +3777,75 @@ const HOME_SERVICE_FIXED_PRICES: Record<string, { name: string; clientPrice: num
   }
 };
 
+function extractFirestorePricingNumber(field: any, fallback: number): number {
+  if (!field || typeof field !== 'object') return fallback;
+  const raw = field.integerValue ?? field.doubleValue;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : fallback;
+}
+
+async function fetchLiveHomePricing(): Promise<Record<string, { name: string; clientPrice: number; providerShare: number; commissionAmount: number }>> {
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    'gen-lang-client-0865957742'
+  ).trim();
+  const databaseId = (
+    process.env.FIREBASE_DATABASE_ID ||
+    process.env.FIRESTORE_DATABASE_ID ||
+    'ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976'
+  ).trim();
+
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/${encodeURIComponent(databaseId)}/documents/settings/pricing`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(2500)
+    });
+    if (!res.ok) return HOME_SERVICE_FIXED_PRICES;
+    const json: any = await res.json();
+    const fields = json?.fields || {};
+    const carFields = fields.car_wash?.mapValue?.fields || {};
+    const cleanFields = fields.home_cleaning?.mapValue?.fields || {};
+    return {
+      car_wash: {
+        name: 'Lavage Auto Mobile',
+        clientPrice:
+          extractFirestorePricingNumber(carFields.clientPrice, HOME_SERVICE_FIXED_PRICES.car_wash.clientPrice) ||
+          HOME_SERVICE_FIXED_PRICES.car_wash.clientPrice,
+        providerShare: extractFirestorePricingNumber(
+          carFields.providerShare,
+          HOME_SERVICE_FIXED_PRICES.car_wash.providerShare
+        ),
+        commissionAmount: extractFirestorePricingNumber(
+          carFields.commissionAmount,
+          HOME_SERVICE_FIXED_PRICES.car_wash.commissionAmount
+        )
+      },
+      home_cleaning: {
+        name: 'Nettoyage Maison',
+        clientPrice:
+          extractFirestorePricingNumber(cleanFields.clientPrice, HOME_SERVICE_FIXED_PRICES.home_cleaning.clientPrice) ||
+          HOME_SERVICE_FIXED_PRICES.home_cleaning.clientPrice,
+        providerShare: extractFirestorePricingNumber(
+          cleanFields.providerShare,
+          HOME_SERVICE_FIXED_PRICES.home_cleaning.providerShare
+        ),
+        commissionAmount: extractFirestorePricingNumber(
+          cleanFields.commissionAmount,
+          HOME_SERVICE_FIXED_PRICES.home_cleaning.commissionAmount
+        )
+      }
+    };
+  } catch {
+    return HOME_SERVICE_FIXED_PRICES;
+  }
+}
+
 const HOME_SERVICES_HMAC_SECRET = process.env.MONEYFUSION_API_KEY || process.env.SESSION_SECRET || 'dokya-home-services-escrow-hmac-key';
 
 function signHomeServicePaymentToken(payload: { transactionId: string; serviceType: string; amount: number; userId: string }): string {
@@ -3803,16 +3872,22 @@ app.post('/api/home-services/checkout', async (req, res) => {
       cryptoNetwork = 'USDTTRC20'
     } = req.body || {};
 
+    const cleanBookingId = String(bookingId || '').trim();
     const cleanServiceType = String(serviceType || '').trim();
-    const catalogItem = HOME_SERVICE_FIXED_PRICES[cleanServiceType];
-    const resolvedAmount = catalogItem ? catalogItem.clientPrice : Math.round(Number(amount) || 0);
+    const liveCatalog = await fetchLiveHomePricing();
+    const catalogItem = liveCatalog[cleanServiceType];
+    const passedAmount = Math.round(Number(amount) || 0);
+    const resolvedAmount =
+      cleanBookingId && passedAmount > 0
+        ? passedAmount
+        : catalogItem
+          ? catalogItem.clientPrice
+          : passedAmount;
     const resolvedServiceName = catalogItem ? catalogItem.name : cleanServiceType || 'Service Dokya';
 
     if (!catalogItem && resolvedAmount <= 0) {
       return res.status(400).json({ success: false, error: 'Service ou montant invalide. Choisissez Lavage Auto Mobile ou Nettoyage Maison.' });
     }
-
-    const cleanBookingId = String(bookingId || '').trim();
     const cleanPhone = String(customerPhone || phoneNumber || '').trim();
     const cleanNeighborhood = String(neighborhood || '').trim();
     const cleanAddress = String(address || '').trim();
@@ -3938,9 +4013,19 @@ app.post('/api/home-services/checkout', async (req, res) => {
 
 app.post('/api/home-services/verify-payment', async (req, res) => {
   try {
-    const { mode, transactionId, token, serverToken, serviceType, userId } = req.body || {};
-    const catalogItem = HOME_SERVICE_FIXED_PRICES[String(serviceType || '')];
-    if (!catalogItem || !transactionId || !userId) {
+    const { mode, bookingId, transactionId, token, serverToken, serviceType, userId, amount } = req.body || {};
+    const cleanBookingId = String(bookingId || '').trim();
+    const liveCatalog = await fetchLiveHomePricing();
+    const catalogItem = liveCatalog[String(serviceType || '')];
+    const passedAmount = Math.round(Number(amount) || 0);
+    const resolvedAmount =
+      cleanBookingId && passedAmount > 0
+        ? passedAmount
+        : catalogItem
+          ? catalogItem.clientPrice
+          : passedAmount;
+
+    if ((!catalogItem && resolvedAmount <= 0) || !transactionId || !userId) {
       return res.status(400).json({ paid: false, error: 'Paramètres de vérification invalides.' });
     }
 
@@ -3956,7 +4041,7 @@ app.post('/api/home-services/verify-payment', async (req, res) => {
       return res.json({
         paid: true,
         paymentRef: String(mfCheck.transactionNumber || mfCheck.token || transactionId),
-        amount: catalogItem.clientPrice,
+        amount: resolvedAmount,
         serviceType,
         verifiedAt: new Date().toISOString()
       });
@@ -3970,7 +4055,7 @@ app.post('/api/home-services/verify-payment', async (req, res) => {
     const expectedSig = signHomeServicePaymentToken({
       transactionId: String(transactionId),
       serviceType: String(serviceType),
-      amount: catalogItem.clientPrice,
+      amount: resolvedAmount,
       userId: String(userId)
     });
 
@@ -3981,7 +4066,7 @@ app.post('/api/home-services/verify-payment', async (req, res) => {
     return res.json({
       paid: true,
       paymentRef: String(transactionId),
-      amount: catalogItem.clientPrice,
+      amount: resolvedAmount,
       serviceType,
       verifiedAt: new Date().toISOString()
     });

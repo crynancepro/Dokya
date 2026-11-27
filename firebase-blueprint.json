@@ -44,9 +44,9 @@
         "serviceName": { "type": "string" },
         "serviceDetail": { "type": "string", "description": "Vehicle model or housing size" },
         "scheduledAt": { "type": "string", "description": "Preferred date and time" },
-        "totalAmount": { "type": "number", "description": "1750 or 5000 FCFA" },
-        "providerShare": { "type": "number", "description": "1250 or 3000 FCFA" },
-        "commissionAmount": { "type": "number", "description": "500 or 2000 FCFA" },
+        "totalAmount": { "type": "number", "description": "Total client amount in FCFA from settings/pricing" },
+        "providerShare": { "type": "number", "description": "Provider net payout in FCFA from settings/pricing" },
+        "commissionAmount": { "type": "number", "description": "Dokya platform commission in FCFA from settings/pricing" },
         "status": {
           "type": "string",
           "enum": ["paid_pending_dispatch", "accepted", "in_progress", "completed", "cancelled_refunded"]
@@ -135,6 +135,18 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "providerId", "amount", "type", "reason", "adminEmail", "createdAt"]
+    },
+    "PricingSettings": {
+      "title": "PricingSettings",
+      "description": "Dynamic service pricing & commission configuration managed by Super-Admin",
+      "type": "object",
+      "properties": {
+        "car_wash": { "type": "object", "description": "Car wash clientPrice, providerShare, commissionAmount" },
+        "home_cleaning": { "type": "object", "description": "Home cleaning clientPrice, providerShare, commissionAmount" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["car_wash", "home_cleaning"]
     }
   },
   "firestore": {
@@ -161,6 +173,10 @@
     "/wallet_adjustments/{adjustmentId}": {
       "schema": { "$ref": "#/entities/WalletAdjustment" },
       "description": "Admin manual wallet adjustment audit trail"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PricingSettings" },
+      "description": "Platform configuration documents including settings/pricing"
     }
   }
 }

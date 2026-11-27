@@ -26,7 +26,8 @@ import {
   EyeOff,
   X
 } from 'lucide-react';
-import { HomeUserAccount, SERVICE_CATALOG, ServiceOrder, formatFCFA } from '../../types/homeServices';
+import { HomeUserAccount, ServiceOrder, formatFCFA } from '../../types/homeServices';
+import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import {
   completeMissionWithClientSecretPin,
   markProviderArrivedWithVideo,
@@ -136,7 +137,8 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
   onBack,
   onMissionCompleted
 }) => {
-  const catalog = SERVICE_CATALOG[mission.serviceType];
+  const { catalog: dynamicCatalog } = useDynamicPricing();
+  const catalog = dynamicCatalog[mission.serviceType];
   const ServiceIcon = mission.serviceType === 'car_wash' ? Car : Sparkles;
 
   const [mapsApiKey, setMapsApiKey] = useState<string>(() => {
