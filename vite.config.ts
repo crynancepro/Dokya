@@ -125,7 +125,15 @@ export default defineConfig(() => {
             return {
               code: code
                 .replace('transport.connect(createHMRHandler(handleMessage));', '/* HMR disabled */')
+                .replace('throw new Error("send was called before connect");', 'return;')
+                .replace('throw new Error("invoke was called before connect");', 'return;')
                 .replace('ws.send(JSON.stringify(data));', 'ws?.send(JSON.stringify(data));'),
+              map: null
+            };
+          }
+          if (id.includes('pwa-entry-point-loaded')) {
+            return {
+              code: 'export default function registerDevSW() {}',
               map: null
             };
           }
