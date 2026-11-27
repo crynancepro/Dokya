@@ -44,6 +44,22 @@
       "destination": "/api/webhooks/moneyfusion"
     },
     {
+      "source": "/api/home-services/checkout",
+      "destination": "/api/home-services/checkout"
+    },
+    {
+      "source": "/api/home-services/verify-payment",
+      "destination": "/api/home-services/verify-payment"
+    },
+    {
+      "source": "/api/home-services/maps-config",
+      "destination": "/api/home-services/maps-config"
+    },
+    {
+      "source": "/api/home-services/geocode",
+      "destination": "/api/home-services/geocode"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

@@ -283,9 +283,12 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     try {
       const res = await fetch('/api/home-services/checkout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
           serviceType: selectedService,
+          amount: activeCatalog.clientPrice,
+          customerName: account.displayName,
+          customerPhone: phone.trim(),
           neighborhood: neighborhood.trim(),
           address: address.trim(),
           phoneNumber: phone.trim(),
@@ -297,17 +300,24 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           cryptoNetwork
         })
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(`Réponse serveur invalide (HTTP ${res.status}). Vérifiez le endpoint /api/home-services/checkout.`);
+      }
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Impossible de préparer le paiement en ligne.');
       }
 
+      const resolvedCheckoutUrl = data.paymentUrl || data.checkoutUrl || undefined;
       setCheckoutSession({
         mode: data.mode,
         transactionId: data.transactionId,
         token: data.token,
         serverToken: data.serverToken,
-        checkoutUrl: data.checkoutUrl,
+        checkoutUrl: resolvedCheckoutUrl,
         amount: data.amount,
         serviceType: selectedService,
         paymentMethodLabel:
@@ -328,9 +338,13 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     try {
       const res = await fetch('/api/home-services/checkout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
+          bookingId: order.id,
+          amount: order.totalAmount,
           serviceType: order.serviceType,
+          customerName: order.clientName || account.displayName,
+          customerPhone: order.clientPhone,
           neighborhood: order.neighborhood,
           address: order.address,
           phoneNumber: order.clientPhone,
@@ -342,17 +356,24 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           cryptoNetwork
         })
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(`Réponse serveur invalide (HTTP ${res.status}).`);
+      }
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Impossible de lancer le règlement en ligne.');
       }
 
+      const resolvedCheckoutUrl = data.paymentUrl || data.checkoutUrl || undefined;
       setCheckoutSession({
         mode: data.mode,
         transactionId: data.transactionId,
         token: data.token,
         serverToken: data.serverToken,
-        checkoutUrl: data.checkoutUrl,
+        checkoutUrl: resolvedCheckoutUrl,
         amount: data.amount,
         serviceType: order.serviceType,
         paymentMethodLabel:
@@ -375,17 +396,24 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     try {
       const verifyRes = await fetch('/api/home-services/verify-payment', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
           mode: checkoutSession.mode,
           transactionId: checkoutSession.transactionId,
           token: checkoutSession.token,
           serverToken: checkoutSession.serverToken,
           serviceType: checkoutSession.serviceType,
+          amount: checkoutSession.amount,
           userId: account.uid
         })
       });
-      const verifyData = await verifyRes.json();
+      const verifyRaw = await verifyRes.text();
+      let verifyData: any = {};
+      try {
+        verifyData = verifyRaw ? JSON.parse(verifyRaw) : {};
+      } catch {
+        throw new Error(`Réponse de vérification invalide (HTTP ${verifyRes.status}).`);
+      }
       if (!verifyRes.ok || !verifyData.paid) {
         throw new Error(verifyData.error || 'Le paiement n’a pas encore été confirmé par l’opérateur.');
       }

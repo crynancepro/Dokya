@@ -10,6 +10,8 @@ import {
   X,
   Clock
 } from 'lucide-react';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { storage } from '../../lib/firebase';
 
 interface VideoCaptureModalProps {
   isOpen: boolean;
@@ -143,8 +145,8 @@ export const VideoCaptureModal: React.FC<VideoCaptureModalProps> = ({
       'video/webm',
       'video/mp4'
     ];
-    const selectedMime = mimeCandidates.find((m) =>
-      typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)
+    const selectedMime = mimeCandidates.find(
+      (m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)
     );
 
     try {
@@ -204,35 +206,36 @@ export const VideoCaptureModal: React.FC<VideoCaptureModalProps> = ({
     setUploading(true);
     setErrorMsg(null);
     try {
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          if (typeof reader.result === 'string') resolve(reader.result);
-          else reject(new Error('Échec de lecture du fichier vidéo.'));
-        };
-        reader.onerror = () => reject(new Error('Échec de conversion vidéo.'));
-        reader.readAsDataURL(recordedBlob);
+      const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+      if (!safeOrderId) {
+        throw new Error('Identifiant de réservation invalide pour le stockage vidéo.');
+      }
+
+      const fileName = step === 'arrival' ? 'arrival.webm' : 'completion.webm';
+      const storageRef = ref(storage, `videos/${safeOrderId}/${fileName}`);
+
+      await uploadBytes(storageRef, recordedBlob, {
+        contentType: recordedMime || 'video/webm'
       });
 
-      const res = await fetch('/api/home-services/upload-video', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderId,
-          step,
-          mimeType: recordedMime,
-          dataBase64
-        })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success || !data.url) {
-        throw new Error(data.error || 'Échec du téléversement vidéo.');
+      const downloadUrl = await getDownloadURL(storageRef);
+      if (!downloadUrl) {
+        throw new Error('Impossible de récupérer le lien public de la vidéo.');
       }
 
       stopCamera();
-      await onUploaded(data.url);
+      await onUploaded(downloadUrl);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Impossible d’envoyer la vidéo.');
+      const code = err?.code || '';
+      if (code === 'storage/unauthorized') {
+        setErrorMsg(
+          'Accès refusé à Firebase Storage. Vérifiez que les règles Storage autorisent l’écriture dans videos/{bookingId}/.'
+        );
+      } else if (code === 'storage/quota-exceeded') {
+        setErrorMsg('Quota Firebase Storage dépassé.');
+      } else {
+        setErrorMsg(err?.message || 'Impossible d’envoyer la vidéo vers Firebase Storage.');
+      }
     } finally {
       setUploading(false);
     }
@@ -380,7 +383,7 @@ export const VideoCaptureModal: React.FC<VideoCaptureModalProps> = ({
                   {uploading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Envoi en cours…</span>
+                      <span>Envoi Firebase…</span>
                     </>
                   ) : (
                     <>

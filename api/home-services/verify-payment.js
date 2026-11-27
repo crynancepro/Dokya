@@ -1,0 +1,161 @@
+import crypto from 'node:crypto';
+
+const HOME_SERVICE_CATALOG = {
+  car_wash: { clientPrice: 1750 },
+  home_cleaning: { clientPrice: 5000 }
+};
+
+function sendJson(res, status, payload) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  return res.status(status).json(payload);
+}
+
+function parseBody(req) {
+  if (!req || req.body === undefined || req.body === null) return {};
+  if (typeof req.body === 'string') {
+    if (!req.body.trim()) return {};
+    return JSON.parse(req.body);
+  }
+  return typeof req.body === 'object' ? req.body : {};
+}
+
+function signHomeServicePaymentToken({ transactionId, serviceType, amount, userId }) {
+  const secret =
+    process.env.MONEYFUSION_API_KEY ||
+    process.env.SESSION_SECRET ||
+    'dokya-home-services-escrow-hmac-key';
+  const raw = `${transactionId}|${serviceType}|${amount}|${userId}`;
+  return crypto.createHmac('sha256', secret).update(raw).digest('hex');
+}
+
+async function verifyMoneyFusionStatus(tokenOrTxId) {
+  const cleanId = String(tokenOrTxId || '').trim();
+  if (!cleanId) {
+    return { isPaid: false, status: 'EMPTY_ID' };
+  }
+
+  try {
+    const mfRes = await fetch(
+      `https://pay.moneyfusion.net/paiementNotif/${encodeURIComponent(cleanId)}`,
+      { method: 'GET', headers: { Accept: 'application/json' } }
+    );
+    if (!mfRes.ok) {
+      return { isPaid: false, status: 'PENDING' };
+    }
+    const rawText = await mfRes.text();
+    const json = rawText ? JSON.parse(rawText) : {};
+    const pData = json.data || json;
+    const rawStatut = String(pData.statut ?? json.statut ?? '')
+      .trim()
+      .toLowerCase();
+    const montant = Number(pData.Montant ?? pData.amount ?? pData.totalPrice ?? 0);
+    const numeroTransaction = String(
+      pData.numeroTransaction || pData.transactionNumber || ''
+    ).trim();
+
+    const isPaid =
+      (rawStatut === 'paid' || rawStatut === 'success' || rawStatut === 'completed') &&
+      (montant > 0 || Boolean(numeroTransaction));
+
+    return {
+      isPaid,
+      status: isPaid ? 'SUCCESS' : 'PENDING',
+      transactionNumber: numeroTransaction,
+      token: pData.tokenPay || pData._id || cleanId
+    };
+  } catch {
+    return { isPaid: false, status: 'PENDING' };
+  }
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+
+  if (req.method !== 'POST') {
+    return sendJson(res, 405, {
+      paid: false,
+      error: 'Méthode HTTP non autorisée.'
+    });
+  }
+
+  let body;
+  try {
+    body = parseBody(req);
+  } catch {
+    return sendJson(res, 400, { paid: false, error: 'Corps JSON invalide.' });
+  }
+
+  try {
+    const { mode, transactionId, token, serverToken, serviceType, userId, amount } = body || {};
+    const catalogItem = HOME_SERVICE_CATALOG[String(serviceType || '')];
+    const resolvedAmount = catalogItem ? catalogItem.clientPrice : Math.round(Number(amount) || 0);
+
+    if ((!catalogItem && resolvedAmount <= 0) || !transactionId || !userId) {
+      return sendJson(res, 400, {
+        paid: false,
+        error: 'Paramètres de vérification invalides.'
+      });
+    }
+
+    if (mode === 'moneyfusion') {
+      const mfCheck = await verifyMoneyFusionStatus(String(token || transactionId));
+      if (!mfCheck.isPaid) {
+        return sendJson(res, 402, {
+          paid: false,
+          status: mfCheck.status,
+          error: 'Paiement non confirmé par Money Fusion.'
+        });
+      }
+
+      return sendJson(res, 200, {
+        paid: true,
+        paymentRef: String(mfCheck.transactionNumber || mfCheck.token || transactionId),
+        amount: resolvedAmount,
+        serviceType,
+        verifiedAt: new Date().toISOString()
+      });
+    }
+
+    const activeMfKey = String(process.env.MONEYFUSION_API_KEY || '').trim();
+    if (activeMfKey) {
+      return sendJson(res, 403, {
+        paid: false,
+        error: 'Mode sandbox désactivé lorsque Money Fusion est configuré.'
+      });
+    }
+
+    const expectedSig = signHomeServicePaymentToken({
+      transactionId: String(transactionId),
+      serviceType: String(serviceType || ''),
+      amount: resolvedAmount,
+      userId: String(userId)
+    });
+
+    if (!serverToken || String(serverToken) !== expectedSig) {
+      return sendJson(res, 403, {
+        paid: false,
+        error: 'Signature de paiement invalide.'
+      });
+    }
+
+    return sendJson(res, 200, {
+      paid: true,
+      paymentRef: String(transactionId),
+      amount: resolvedAmount,
+      serviceType,
+      verifiedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    console.error('[Vercel Home Services Verify Payment Error]:', err);
+    return sendJson(res, 500, {
+      paid: false,
+      error: err?.message || 'Erreur de vérification du paiement.'
+    });
+  }
+}

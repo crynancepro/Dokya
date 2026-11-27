@@ -169,7 +169,10 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
   useEffect(() => {
     if (mapsApiKey) return;
     fetch('/api/home-services/maps-config')
-      .then((r) => r.json())
+      .then(async (r) => {
+        const text = await r.text();
+        return text ? JSON.parse(text) : {};
+      })
       .then((d) => {
         if (d?.apiKey) setMapsApiKey(String(d.apiKey).trim());
       })
@@ -193,7 +196,13 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
       })
     })
       .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
+        const text = await res.text();
+        let data: any = {};
+        try {
+          data = text ? JSON.parse(text) : {};
+        } catch {
+          data = {};
+        }
         if (res.status === 429 || data?.error?.status === 'RESOURCE_EXHAUSTED') {
           window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
           return;

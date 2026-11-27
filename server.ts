@@ -3787,7 +3787,11 @@ function signHomeServicePaymentToken(payload: { transactionId: string; serviceTy
 app.post('/api/home-services/checkout', async (req, res) => {
   try {
     const {
+      bookingId = '',
+      amount,
       serviceType,
+      customerName = '',
+      customerPhone = '',
       phoneNumber = '',
       neighborhood = '',
       address = '',
@@ -3799,57 +3803,64 @@ app.post('/api/home-services/checkout', async (req, res) => {
       cryptoNetwork = 'USDTTRC20'
     } = req.body || {};
 
-    const catalogItem = HOME_SERVICE_FIXED_PRICES[String(serviceType || '')];
-    if (!catalogItem) {
-      return res.status(400).json({ success: false, error: 'Service invalide. Choisissez Lavage Auto Mobile ou Nettoyage Maison.' });
+    const cleanServiceType = String(serviceType || '').trim();
+    const catalogItem = HOME_SERVICE_FIXED_PRICES[cleanServiceType];
+    const resolvedAmount = catalogItem ? catalogItem.clientPrice : Math.round(Number(amount) || 0);
+    const resolvedServiceName = catalogItem ? catalogItem.name : cleanServiceType || 'Service Dokya';
+
+    if (!catalogItem && resolvedAmount <= 0) {
+      return res.status(400).json({ success: false, error: 'Service ou montant invalide. Choisissez Lavage Auto Mobile ou Nettoyage Maison.' });
     }
 
-    const cleanPhone = String(phoneNumber || '').trim();
+    const cleanBookingId = String(bookingId || '').trim();
+    const cleanPhone = String(customerPhone || phoneNumber || '').trim();
     const cleanNeighborhood = String(neighborhood || '').trim();
     const cleanAddress = String(address || '').trim();
     const cleanUserId = String(userId || '').trim();
+    const cleanCustomerName = String(customerName || userName || 'Client Dokya').trim() || 'Client Dokya';
 
-    if (!cleanUserId) {
-      return res.status(401).json({ success: false, error: 'Authentification requise pour commander un service.' });
+    if (!cleanUserId && !cleanBookingId) {
+      return res.status(401).json({ success: false, error: 'Authentification ou identifiant de réservation requis.' });
     }
-    if (cleanNeighborhood.length < 2 || cleanAddress.length < 3) {
+    if (!cleanBookingId && (cleanNeighborhood.length < 2 || cleanAddress.length < 3)) {
       return res.status(400).json({ success: false, error: 'Veuillez renseigner votre quartier et votre adresse complète.' });
     }
     if (paymentMethodType !== 'crypto' && cleanPhone.length < 6) {
       return res.status(400).json({ success: false, error: 'Veuillez renseigner un numéro de téléphone valide.' });
     }
 
-    const fixedAmount = catalogItem.clientPrice;
     const transactionId = `HS-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const apiKey = process.env.MONEYFUSION_API_KEY;
-    const customMfUrl = process.env.MONEYFUSION_API_URL;
+    const apiKey = String(process.env.MONEYFUSION_API_KEY || '').trim();
+    const explicitPaymentUrl = String(process.env.MONEYFUSION_PAYMENT_URL || '').trim();
+    const customMfUrl = String(process.env.MONEYFUSION_API_URL || '').trim();
 
-    if (apiKey || customMfUrl) {
-      let targetEndpoint = (customMfUrl || 'https://api.moneyfusion.net/api/v1/payments').trim();
+    if (apiKey || explicitPaymentUrl) {
+      let targetEndpoint = (explicitPaymentUrl || customMfUrl || 'https://api.moneyfusion.net/api/v1/payments').trim();
       if (targetEndpoint === 'https://api.moneyfusion.net' || targetEndpoint === 'https://api.moneyfusion.net/') {
         targetEndpoint = 'https://api.moneyfusion.net/api/v1/payments';
       }
       const appBaseUrl = (process.env.NEXT_PUBLIC_APP_URL || process.env.VITE_APP_URL || 'http://localhost:3000').replace(/\/$/, '');
-      const returnUrl = `${appBaseUrl}/app/client?hs_payment=return&tx=${transactionId}&serviceType=${serviceType}`;
+      const returnUrl = `${appBaseUrl}/app/client?hs_payment=return&tx=${encodeURIComponent(transactionId)}&serviceType=${encodeURIComponent(cleanServiceType)}${cleanBookingId ? `&bookingId=${encodeURIComponent(cleanBookingId)}` : ''}`;
       const webhookUrl = `${appBaseUrl}/api/webhooks/moneyfusion`;
 
       const paymentPayload = {
-        amount: fixedAmount,
-        totalPrice: fixedAmount,
+        amount: resolvedAmount,
+        totalPrice: resolvedAmount,
         fee_take_over: true,
         moyen_paiement: paymentMethodType === 'crypto' ? 'crypto' : 'mobile_money',
         payment_method: paymentMethodType === 'crypto' ? 'crypto' : operator,
         crypto_currency: paymentMethodType === 'crypto' ? cryptoNetwork : undefined,
-        article: [{ [catalogItem.name]: fixedAmount }],
+        article: [{ [resolvedServiceName]: resolvedAmount }],
         personal_Info: [{
-          userId: cleanUserId,
+          userId: cleanUserId || cleanBookingId,
+          bookingId: cleanBookingId || undefined,
           userEmail,
-          serviceType,
+          serviceType: cleanServiceType,
           transactionId,
-          amount: fixedAmount
+          amount: resolvedAmount
         }],
         numeroSend: cleanPhone || '00000000',
-        nomclient: userName || 'Client Dokya',
+        nomclient: cleanCustomerName,
         return_url: returnUrl,
         webhook_url: webhookUrl
       };
@@ -3864,40 +3875,59 @@ app.post('/api/home-services/checkout', async (req, res) => {
           },
           body: JSON.stringify(paymentPayload)
         });
-        const mfData: any = await mfRes.json().catch(() => ({}));
-        const checkoutUrl = mfData.url || (mfData.token ? `https://pay.moneyfusion.net/checkout/${mfData.token}` : null);
-        if (mfRes.ok && checkoutUrl) {
+        const mfRawText = await mfRes.text();
+        let mfData: any = {};
+        try {
+          mfData = mfRawText ? JSON.parse(mfRawText) : {};
+        } catch {
+          mfData = { message: mfRawText.slice(0, 200) };
+        }
+        const paymentUrl = mfData.url || mfData.paymentUrl || (mfData.token ? `https://pay.moneyfusion.net/checkout/${mfData.token}` : null);
+        if (mfRes.ok && paymentUrl) {
           return res.json({
             success: true,
             mode: 'moneyfusion',
-            checkoutUrl,
+            paymentUrl,
+            checkoutUrl: paymentUrl,
             token: mfData.token || transactionId,
             transactionId,
-            amount: fixedAmount,
-            serviceType
+            bookingId: cleanBookingId || null,
+            amount: resolvedAmount,
+            serviceType: cleanServiceType,
+            serviceName: resolvedServiceName
           });
         }
+        return res.status(mfRes.status >= 400 ? mfRes.status : 502).json({
+          success: false,
+          error: mfData.message || mfData.error || 'Impossible de générer le lien de paiement Money Fusion.'
+        });
       } catch (mfErr: any) {
-        console.warn('[Home Services MoneyFusion Checkout Warn]:', mfErr?.message);
+        return res.status(502).json({
+          success: false,
+          error: mfErr?.message || 'Erreur de communication avec Money Fusion.'
+        });
       }
     }
 
     // Preview / Sandbox checkout session when Money Fusion merchant key is not configured
     const serverToken = signHomeServicePaymentToken({
       transactionId,
-      serviceType: String(serviceType),
-      amount: fixedAmount,
-      userId: cleanUserId
+      serviceType: cleanServiceType,
+      amount: resolvedAmount,
+      userId: cleanUserId || cleanBookingId
     });
 
     return res.json({
       success: true,
       mode: 'sandbox',
+      paymentUrl: null,
+      checkoutUrl: null,
       transactionId,
+      bookingId: cleanBookingId || null,
       serverToken,
-      amount: fixedAmount,
-      serviceType,
-      serviceName: catalogItem.name,
+      amount: resolvedAmount,
+      serviceType: cleanServiceType,
+      serviceName: resolvedServiceName,
       paymentMethodLabel: paymentMethodType === 'crypto' ? `Crypto (${cryptoNetwork})` : `Mobile Money (${operator})`
     });
   } catch (err: any) {
