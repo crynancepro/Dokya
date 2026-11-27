@@ -16,6 +16,7 @@ interface PhotoCaptureModalProps {
   isOpen: boolean;
   orderId: string;
   step: 'before' | 'after';
+  initialFile?: File | null;
   onClose: () => void;
   onUploaded: (photoUrl: string) => Promise<void> | void;
 }
@@ -71,6 +72,7 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
   isOpen,
   orderId,
   step,
+  initialFile,
   onClose,
   onUploaded
 }) => {
@@ -86,8 +88,8 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
   const isBefore = step === 'before';
   const title = isBefore ? 'Photo AVANT le service' : 'Photo APRÈS le service';
   const subtitle = isBefore
-    ? 'Prenez une photo claire de l’état initial avant de démarrer le chronomètre.'
-    : 'Prenez une photo finale du résultat pour terminer le service et valider vos gains.';
+    ? 'Vérifiez la photo prise avec votre appareil puis validez pour débloquer le démarrage du service.'
+    : 'Vérifiez la photo finale prise avec votre appareil puis validez pour terminer le service.';
 
   const resetPreview = () => {
     if (previewUrlRef.current) {
@@ -101,30 +103,7 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
     }
   };
 
-  useEffect(() => {
-    if (!isOpen) {
-      resetPreview();
-      setErrorMsg(null);
-      setCompressing(false);
-      setUploading(false);
-      return;
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-      }
-    };
-  }, []);
-
-  if (!isOpen) return null;
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const processSelectedFile = async (file: File) => {
     setErrorMsg(null);
     setCompressing(true);
     resetPreview();
@@ -141,9 +120,34 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
     }
   };
 
-  const handleTriggerCamera = () => {
-    setErrorMsg(null);
-    fileInputRef.current?.click();
+  useEffect(() => {
+    if (!isOpen) {
+      resetPreview();
+      setErrorMsg(null);
+      setCompressing(false);
+      setUploading(false);
+      return;
+    }
+    if (initialFile) {
+      void processSelectedFile(initialFile);
+    }
+  }, [isOpen, initialFile]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
+  if (!isOpen) return null;
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void processSelectedFile(file);
   };
 
   const handleUpload = async () => {
@@ -210,22 +214,12 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
             </div>
           )}
 
-          {/* Hidden native camera input */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handleFileChange}
-            className="hidden"
-          />
-
           {/* Preview Box */}
           <div className="relative rounded-2xl overflow-hidden bg-slate-900 aspect-[4/3] flex items-center justify-center border border-slate-200">
             {compressing ? (
               <div className="text-center text-white space-y-2 p-6">
                 <Loader2 className="w-8 h-8 animate-spin mx-auto text-blue-400" />
-                <p className="text-xs font-bold">Optimisation de la photo...</p>
+                <p className="text-xs font-bold">Préparation de la photo...</p>
               </div>
             ) : previewUrl ? (
               <img
@@ -234,21 +228,26 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
                 className="w-full h-full object-cover"
               />
             ) : (
-              <button
-                type="button"
-                onClick={handleTriggerCamera}
-                className="w-full h-full flex flex-col items-center justify-center gap-3 text-slate-200 hover:text-white hover:bg-slate-800/80 transition-colors cursor-pointer p-6"
-              >
+              <label className="relative overflow-hidden w-full h-full flex flex-col items-center justify-center gap-3 text-slate-200 hover:text-white hover:bg-slate-800/80 transition-colors cursor-pointer p-6">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  disabled={uploading || compressing}
+                  onChange={handleFileChange}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
                 <div className="w-16 h-16 rounded-full bg-[#0052D4] text-white flex items-center justify-center shadow-lg">
                   <Camera className="w-8 h-8" />
                 </div>
                 <div className="text-center">
-                  <p className="text-sm font-extrabold">Appuyez pour prendre une photo</p>
+                  <p className="text-sm font-extrabold">Ouvrir la caméra du téléphone</p>
                   <p className="text-xs text-slate-400 mt-0.5">
                     Caméra arrière activée · Compression automatique rapide
                   </p>
                 </div>
-              </button>
+              </label>
             )}
 
             {previewUrl && compressedBlob && (
@@ -262,26 +261,40 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row gap-2.5">
             {!previewUrl ? (
-              <button
-                type="button"
-                onClick={handleTriggerCamera}
-                disabled={compressing}
-                className="w-full min-h-[50px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              <label
+                className={`relative overflow-hidden w-full min-h-[50px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  compressing ? 'opacity-60 pointer-events-none' : ''
+                }`}
               >
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  disabled={uploading || compressing}
+                  onChange={handleFileChange}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
                 <Camera className="w-5 h-5" />
                 <span>Ouvrir la caméra</span>
-              </button>
+              </label>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={handleTriggerCamera}
-                  disabled={uploading || compressing}
-                  className="sm:w-1/3 min-h-[50px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                <label
+                  className={`relative overflow-hidden sm:w-1/3 min-h-[50px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    uploading || compressing ? 'opacity-50 pointer-events-none' : ''
+                  }`}
                 >
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    disabled={uploading || compressing}
+                    onChange={handleFileChange}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  />
                   <RotateCcw className="w-4 h-4" />
                   <span>Reprendre</span>
-                </button>
+                </label>
 
                 <button
                   type="button"

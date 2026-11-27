@@ -166,7 +166,10 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     durationText: string;
   } | null>(null);
 
-  const [photoModalStep, setPhotoModalStep] = useState<'before' | 'after' | null>(null);
+  const [photoModalState, setPhotoModalState] = useState<{
+    step: 'before' | 'after';
+    file: File | null;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(() => {
@@ -313,7 +316,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
 
   // ÉTAPE 2 : Photo Avant sauvegardée
   const handleBeforePhotoUploaded = async (photoUrl: string) => {
-    setPhotoModalStep(null);
+    setPhotoModalState(null);
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -329,7 +332,6 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
   const handleStartService = async () => {
     if (!hasBeforePhoto) {
       setErrorMsg('Prenez et validez d’abord la photo avant le début du travail.');
-      setPhotoModalStep('before');
       return;
     }
     setErrorMsg(null);
@@ -345,7 +347,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
 
   // ÉTAPE 4a : Photo Après sauvegardée
   const handleAfterPhotoUploaded = async (photoUrl: string) => {
-    setPhotoModalStep(null);
+    setPhotoModalState(null);
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -361,7 +363,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
   const handleFinishWork = async () => {
     setErrorMsg(null);
     if (!hasAfterPhoto) {
-      setPhotoModalStep('after');
+      setErrorMsg('Prenez d’abord la photo après service avec votre caméra.');
       return;
     }
     setSubmitting(true);
@@ -377,6 +379,17 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleDirectCameraCapture = (
+    step: 'before' | 'after',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg(null);
+    setPhotoModalState({ step, file });
   };
 
   return (
@@ -602,14 +615,18 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                       <span>Photo Avant validée</span>
                     </p>
                     {mission.status === 'arrived' && (
-                      <button
-                        type="button"
-                        onClick={() => setPhotoModalStep('before')}
-                        className="mt-1 text-[11px] font-bold text-[#0052D4] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                      >
+                      <label className="relative overflow-hidden mt-1 text-[11px] font-bold text-[#0052D4] hover:underline inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          disabled={submitting}
+                          onChange={(e) => handleDirectCameraCapture('before', e)}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        />
                         <RotateCcw className="w-3 h-3" />
                         <span>Reprendre</span>
-                      </button>
+                      </label>
                     )}
                   </div>
                 </div>
@@ -628,14 +645,18 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                       <span>Photo Après validée</span>
                     </p>
                     {mission.status === 'in_progress' && (
-                      <button
-                        type="button"
-                        onClick={() => setPhotoModalStep('after')}
-                        className="mt-1 text-[11px] font-bold text-[#0052D4] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                      >
+                      <label className="relative overflow-hidden mt-1 text-[11px] font-bold text-[#0052D4] hover:underline inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          disabled={submitting}
+                          onChange={(e) => handleDirectCameraCapture('after', e)}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        />
                         <RotateCcw className="w-3 h-3" />
                         <span>Reprendre</span>
-                      </button>
+                      </label>
                     )}
                   </div>
                 </div>
@@ -674,26 +695,33 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs font-semibold text-amber-900 flex items-start gap-2.5">
                   <Camera className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
-                    Étape 2 obligatoire : prenez 1 photo avant le début du travail pour débloquer le démarrage du service.
+                    Étape 2 obligatoire : prenez 1 photo avec la caméra de votre téléphone avant le début du travail pour débloquer le démarrage du service.
                   </span>
                 </div>
               )}
 
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => setPhotoModalStep('before')}
-                className={`w-full min-h-[52px] rounded-2xl text-sm sm:text-base font-extrabold flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60 ${
+              <label
+                className={`relative overflow-hidden w-full min-h-[52px] rounded-2xl text-sm sm:text-base font-extrabold flex items-center justify-center gap-2.5 transition-colors cursor-pointer ${
+                  submitting ? 'opacity-60 pointer-events-none' : ''
+                } ${
                   hasBeforePhoto
                     ? 'bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300'
                     : 'bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] hover:opacity-95 text-white shadow-md'
                 }`}
               >
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  disabled={submitting}
+                  onChange={(e) => handleDirectCameraCapture('before', e)}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
                 <Camera className="w-5 h-5" />
                 <span>
                   {hasBeforePhoto ? 'Photo avant enregistrée (Reprendre)' : 'Prendre la photo avant'}
                 </span>
-              </button>
+              </label>
 
               <button
                 type="button"
@@ -725,7 +753,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5 text-xs font-semibold text-blue-900 flex items-start gap-2.5">
                   <Camera className="w-4 h-4 text-[#0052D4] shrink-0 mt-0.5" />
                   <span>
-                    Étape 4 : lorsque votre travail est terminé, prenez 1 photo après le service pour pouvoir clôturer et recevoir vos gains.
+                    Étape 4 : lorsque votre travail est terminé, prenez 1 photo après le service avec la caméra de votre téléphone pour clôturer et recevoir vos gains.
                   </span>
                 </div>
               )}
@@ -740,21 +768,28 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 </div>
               )}
 
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => setPhotoModalStep('after')}
-                className={`w-full min-h-[52px] rounded-2xl text-sm sm:text-base font-extrabold flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60 ${
+              <label
+                className={`relative overflow-hidden w-full min-h-[52px] rounded-2xl text-sm sm:text-base font-extrabold flex items-center justify-center gap-2.5 transition-colors cursor-pointer ${
+                  submitting ? 'opacity-60 pointer-events-none' : ''
+                } ${
                   hasAfterPhoto
                     ? 'bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300'
                     : 'bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] hover:opacity-95 text-white shadow-md'
                 }`}
               >
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  disabled={submitting}
+                  onChange={(e) => handleDirectCameraCapture('after', e)}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
                 <Camera className="w-5 h-5" />
                 <span>
                   {hasAfterPhoto ? 'Photo après enregistrée (Reprendre)' : 'Prendre la photo après'}
                 </span>
-              </button>
+              </label>
 
               <button
                 type="button"
@@ -785,15 +820,16 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
         </div>
       </div>
 
-      {/* BEFORE / AFTER PHOTO CAPTURE MODAL */}
-      {photoModalStep && (
+      {/* BEFORE / AFTER PHOTO CONFIRMATION MODAL */}
+      {photoModalState && (
         <PhotoCaptureModal
-          isOpen={Boolean(photoModalStep)}
+          isOpen={Boolean(photoModalState)}
           orderId={mission.id}
-          step={photoModalStep}
-          onClose={() => setPhotoModalStep(null)}
+          step={photoModalState.step}
+          initialFile={photoModalState.file}
+          onClose={() => setPhotoModalState(null)}
           onUploaded={(url) =>
-            photoModalStep === 'before'
+            photoModalState.step === 'before'
               ? handleBeforePhotoUploaded(url)
               : handleAfterPhotoUploaded(url)
           }
