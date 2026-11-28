@@ -10,7 +10,7 @@ import {
   Image as ImageIcon
 } from 'lucide-react';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { storage } from '../../lib/firebase';
+import { auth, storage } from '../../lib/firebase';
 
 interface PhotoCaptureModalProps {
   isOpen: boolean;
@@ -21,8 +21,8 @@ interface PhotoCaptureModalProps {
   onUploaded: (photoUrl: string) => Promise<void> | void;
 }
 
-const MAX_DIMENSION = 1280;
-const JPEG_QUALITY = 0.78;
+const MAX_DIMENSION = 1024;
+const JPEG_QUALITY = 0.72;
 
 async function compressImageToJpeg(file: File): Promise<{ blob: Blob; previewUrl: string }> {
   const objectUrl = URL.createObjectURL(file);
@@ -156,26 +156,54 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
     setErrorMsg(null);
 
     try {
-      const safeOrderId = encodeURIComponent(orderId).replace(/[^a-zA-Z0-9_-]/g, '_');
-      const fileName = isBefore ? 'before.jpg' : 'after.jpg';
-      const storageRef = ref(storage, `photos/${safeOrderId}/${fileName}`);
+      if (!auth.currentUser) {
+        setErrorMsg('Session expirée. Veuillez vous reconnecter avant d’envoyer la photo.');
+        return;
+      }
 
-      await uploadBytes(storageRef, compressedBlob, {
-        contentType: 'image/jpeg',
-        customMetadata: {
-          orderId,
-          step
-        }
+      const rawBookingId = typeof orderId === 'string' ? orderId.trim() : '';
+      const cleanBookingId = rawBookingId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      if (
+        !cleanBookingId ||
+        cleanBookingId === 'undefined' ||
+        cleanBookingId === 'null'
+      ) {
+        setErrorMsg("Identifiant de réservation invalide. Impossible d'envoyer la photo.");
+        return;
+      }
+
+      const fileName = isBefore ? 'before.jpg' : 'after.jpg';
+      const photoRef = ref(storage, `photos/${cleanBookingId}/${fileName}`);
+
+      await uploadBytes(photoRef, compressedBlob, {
+        contentType: 'image/jpeg'
       });
 
-      const downloadUrl = await getDownloadURL(storageRef);
+      const downloadUrl = await getDownloadURL(photoRef);
       await onUploaded(downloadUrl);
     } catch (err: any) {
+      console.error('[Firebase Storage Upload Error]', {
+        code: err?.code,
+        message: err?.message,
+        serverResponse: err?.serverResponse
+      });
       const code = String(err?.code || '');
-      if (code === 'storage/unauthorized') {
-        setErrorMsg("Accès refusé par Firebase Storage. Vérifiez que votre session est active.");
+      if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+        setErrorMsg(
+          'Accès refusé par Firebase Storage. Vérifiez votre session et les règles de sécurité Storage.'
+        );
+      } else if (
+        code === 'storage/unknown' ||
+        code === 'storage/retry-limit-exceeded' ||
+        code === 'storage/canceled'
+      ) {
+        setErrorMsg(
+          "Erreur lors de l'envoi de la photo. Vérifiez votre connexion (ou l'activation/règles Firebase Storage)."
+        );
       } else {
-        setErrorMsg(err?.message || "Erreur lors de l'envoi de la photo.");
+        setErrorMsg(
+          err?.message || "Erreur lors de l'envoi de la photo. Vérifiez votre connexion."
+        );
       }
     } finally {
       setUploading(false);

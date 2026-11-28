@@ -27,6 +27,7 @@ import {
 } from "firebase/firestore";
 import { getAuth, GoogleAuthProvider, OAuthProvider } from "firebase/auth";
 import { getStorage, ref, deleteObject, listAll, getMetadata } from "firebase/storage";
+import firebaseAppletConfig from "../../firebase-applet-config.json";
 
 function th(t: any) {
   if (!t) return null;
@@ -40,14 +41,23 @@ function th(t: any) {
   return null;
 }
 
+const getEnvVar = (key: string): string | undefined => {
+  const viteVal = (import.meta as any)?.env?.[key];
+  if (typeof viteVal === "string" && viteVal.trim()) return viteVal.trim();
+  if (typeof process !== "undefined" && process.env && typeof process.env[key] === "string" && process.env[key].trim()) {
+    return process.env[key].trim();
+  }
+  return undefined;
+};
+
 export const firebaseConfig = {
-  projectId: process.env.VITE_FIREBASE_PROJECT_ID || "gen-lang-client-0865957742",
-  appId: process.env.VITE_FIREBASE_APP_ID || "1:416474571173:web:07add45cea04518ffe084c",
-  apiKey: process.env.VITE_FIREBASE_API_KEY || "AIzaSyDrIGI9XiDRwq8Q7WDEHcbmhQGzy38skc4",
-  authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN || "gen-lang-client-0865957742.firebaseapp.com",
-  firestoreDatabaseId: process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || "ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976",
-  storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET || "gen-lang-client-0865957742.firebasestorage.app",
-  messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "416474571173"
+  projectId: getEnvVar("VITE_FIREBASE_PROJECT_ID") || firebaseAppletConfig.projectId || "gen-lang-client-0865957742",
+  appId: getEnvVar("VITE_FIREBASE_APP_ID") || firebaseAppletConfig.appId || "1:416474571173:web:07add45cea04518ffe084c",
+  apiKey: getEnvVar("VITE_FIREBASE_API_KEY") || firebaseAppletConfig.apiKey || "AIzaSyDrIGI9XiDRwq8Q7WDEHcbmhQGzy38skc4",
+  authDomain: getEnvVar("VITE_FIREBASE_AUTH_DOMAIN") || firebaseAppletConfig.authDomain || "gen-lang-client-0865957742.firebaseapp.com",
+  firestoreDatabaseId: getEnvVar("VITE_FIREBASE_FIRESTORE_DATABASE_ID") || firebaseAppletConfig.firestoreDatabaseId || "ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976",
+  storageBucket: getEnvVar("VITE_FIREBASE_STORAGE_BUCKET") || firebaseAppletConfig.storageBucket || "gen-lang-client-0865957742.firebasestorage.app",
+  messagingSenderId: getEnvVar("VITE_FIREBASE_MESSAGING_SENDER_ID") || firebaseAppletConfig.messagingSenderId || "416474571173"
 };
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -55,7 +65,7 @@ export const db = firebaseConfig.firestoreDatabaseId && firebaseConfig.firestore
   ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true, ignoreUndefinedProperties: true }, firebaseConfig.firestoreDatabaseId)
   : getFirestore(app);
 export const auth = getAuth(app);
-export const storage = getStorage(app, firebaseConfig.storageBucket);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 export const appleProvider = new OAuthProvider("apple.com");
 appleProvider.addScope("email");
