@@ -78,18 +78,32 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+  const processedFileRef = useRef<File | null>(null);
+  const isMountedRef = useRef(true);
 
   const [compressedBlob, setCompressedBlob] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [savedSuccess, setSavedSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isBefore = step === 'before';
   const title = isBefore ? 'Photo AVANT le service' : 'Photo APRÈS le service';
   const subtitle = isBefore
-    ? 'Vérifiez la photo prise avec votre appareil puis validez pour débloquer le démarrage du service.'
-    : 'Vérifiez la photo finale prise avec votre appareil puis validez pour terminer le service.';
+    ? 'La photo prise est enregistrée automatiquement dès la capture pour débloquer le démarrage du service.'
+    : 'La photo finale prise est enregistrée automatiquement dès la capture pour clôturer le service.';
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const resetPreview = () => {
     if (previewUrlRef.current) {
@@ -98,66 +112,23 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
     }
     setPreviewUrl(null);
     setCompressedBlob(null);
+    setSavedSuccess(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
-  const processSelectedFile = async (file: File) => {
-    setErrorMsg(null);
-    setCompressing(true);
-    resetPreview();
-
-    try {
-      const { blob, previewUrl: nextPreview } = await compressImageToJpeg(file);
-      previewUrlRef.current = nextPreview;
-      setCompressedBlob(blob);
-      setPreviewUrl(nextPreview);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Impossible de traiter cette photo.');
-    } finally {
-      setCompressing(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!isOpen) {
-      resetPreview();
-      setErrorMsg(null);
-      setCompressing(false);
-      setUploading(false);
-      return;
-    }
-    if (initialFile) {
-      void processSelectedFile(initialFile);
-    }
-  }, [isOpen, initialFile]);
-
-  useEffect(() => {
-    return () => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-      }
-    };
-  }, []);
-
-  if (!isOpen) return null;
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    void processSelectedFile(file);
-  };
-
-  const handleUpload = async () => {
-    if (!compressedBlob || uploading) return;
+  const uploadBlobToFirebase = async (blobToUpload: Blob) => {
+    if (!isMountedRef.current) return;
     setUploading(true);
     setErrorMsg(null);
+    setSavedSuccess(false);
 
     try {
       if (!auth.currentUser) {
-        setErrorMsg('Session expirée. Veuillez vous reconnecter avant d’envoyer la photo.');
+        if (isMountedRef.current) {
+          setErrorMsg('Session expirée. Veuillez vous reconnecter avant d’envoyer la photo.');
+        }
         return;
       }
 
@@ -168,25 +139,31 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
         cleanBookingId === 'undefined' ||
         cleanBookingId === 'null'
       ) {
-        setErrorMsg("Identifiant de réservation invalide. Impossible d'envoyer la photo.");
+        if (isMountedRef.current) {
+          setErrorMsg("Identifiant de réservation invalide. Impossible d'envoyer la photo.");
+        }
         return;
       }
 
       const fileName = isBefore ? 'before.jpg' : 'after.jpg';
       const photoRef = ref(storage, `photos/${cleanBookingId}/${fileName}`);
 
-      await uploadBytes(photoRef, compressedBlob, {
+      await uploadBytes(photoRef, blobToUpload, {
         contentType: 'image/jpeg'
       });
 
       const downloadUrl = await getDownloadURL(photoRef);
       await onUploaded(downloadUrl);
+      if (isMountedRef.current) {
+        setSavedSuccess(true);
+      }
     } catch (err: any) {
       console.error('[Firebase Storage Upload Error]', {
         code: err?.code,
         message: err?.message,
         serverResponse: err?.serverResponse
       });
+      if (!isMountedRef.current) return;
       const code = String(err?.code || '');
       if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
         setErrorMsg(
@@ -206,8 +183,65 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
         );
       }
     } finally {
-      setUploading(false);
+      if (isMountedRef.current) {
+        setUploading(false);
+      }
     }
+  };
+
+  const processAndAutoSaveFile = async (file: File) => {
+    setErrorMsg(null);
+    setCompressing(true);
+    resetPreview();
+
+    try {
+      const { blob, previewUrl: nextPreview } = await compressImageToJpeg(file);
+      if (!isMountedRef.current) {
+        URL.revokeObjectURL(nextPreview);
+        return;
+      }
+      previewUrlRef.current = nextPreview;
+      setCompressedBlob(blob);
+      setPreviewUrl(nextPreview);
+      setCompressing(false);
+
+      // Enregistrement automatique immédiat dès que la photo est prise
+      await uploadBlobToFirebase(blob);
+    } catch (err: any) {
+      if (!isMountedRef.current) return;
+      setCompressing(false);
+      setErrorMsg(err?.message || 'Impossible de traiter cette photo.');
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      processedFileRef.current = null;
+      resetPreview();
+      setErrorMsg(null);
+      setCompressing(false);
+      setUploading(false);
+      return;
+    }
+    if (initialFile && processedFileRef.current !== initialFile) {
+      processedFileRef.current = initialFile;
+      void processAndAutoSaveFile(initialFile);
+    }
+  }, [isOpen, initialFile]);
+
+  if (!isOpen) return null;
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    processedFileRef.current = file;
+    void processAndAutoSaveFile(file);
+  };
+
+  const handleRetryUpload = () => {
+    if (!compressedBlob || uploading || compressing) return;
+    void uploadBlobToFirebase(compressedBlob);
   };
 
   return (
@@ -224,7 +258,7 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            disabled={uploading}
+            disabled={uploading || compressing}
             className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer disabled:opacity-50"
             aria-label="Fermer"
           >
@@ -242,19 +276,35 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
             </div>
           )}
 
+          {savedSuccess && !errorMsg && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Photo enregistrée avec succès dans la mission !</span>
+            </div>
+          )}
+
           {/* Preview Box */}
           <div className="relative rounded-2xl overflow-hidden bg-slate-900 aspect-[4/3] flex items-center justify-center border border-slate-200">
             {compressing ? (
               <div className="text-center text-white space-y-2 p-6">
                 <Loader2 className="w-8 h-8 animate-spin mx-auto text-blue-400" />
-                <p className="text-xs font-bold">Préparation de la photo...</p>
+                <p className="text-xs font-bold">Préparation et compression de la photo...</p>
               </div>
             ) : previewUrl ? (
-              <img
-                src={previewUrl}
-                alt={title}
-                className="w-full h-full object-cover"
-              />
+              <>
+                <img
+                  src={previewUrl}
+                  alt={title}
+                  className="w-full h-full object-cover"
+                />
+                {uploading && (
+                  <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-white p-4">
+                    <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
+                    <p className="text-sm font-extrabold">Enregistrement automatique...</p>
+                    <p className="text-xs text-slate-200">Sauvegarde de la photo en cours</p>
+                  </div>
+                )}
+              </>
             ) : (
               <label className="relative overflow-hidden w-full h-full flex flex-col items-center justify-center gap-3 text-slate-200 hover:text-white hover:bg-slate-800/80 transition-colors cursor-pointer p-6">
                 <input
@@ -272,7 +322,7 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
                 <div className="text-center">
                   <p className="text-sm font-extrabold">Ouvrir la caméra du téléphone</p>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Caméra arrière activée · Compression automatique rapide
+                    Enregistrement automatique dès la prise de photo
                   </p>
                 </div>
               </label>
@@ -281,7 +331,10 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
             {previewUrl && compressedBlob && (
               <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-slate-950/80 text-white text-[11px] font-mono font-bold flex items-center gap-1.5">
                 <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{Math.max(1, Math.round(compressedBlob.size / 1024))} Ko · Prête</span>
+                <span>
+                  {Math.max(1, Math.round(compressedBlob.size / 1024))} Ko ·{' '}
+                  {uploading ? 'Envoi...' : savedSuccess ? 'Enregistrée' : errorMsg ? 'Échec' : 'Prête'}
+                </span>
               </span>
             )}
           </div>
@@ -308,7 +361,7 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
             ) : (
               <>
                 <label
-                  className={`relative overflow-hidden sm:w-1/3 min-h-[50px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`relative overflow-hidden ${errorMsg ? 'sm:w-1/3' : 'w-full'} min-h-[50px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
                     uploading || compressing ? 'opacity-50 pointer-events-none' : ''
                   }`}
                 >
@@ -321,28 +374,29 @@ export const PhotoCaptureModal: React.FC<PhotoCaptureModalProps> = ({
                     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   />
                   <RotateCcw className="w-4 h-4" />
-                  <span>Reprendre</span>
+                  <span>Reprendre une photo</span>
                 </label>
 
-                <button
-                  type="button"
-                  onClick={handleUpload}
-                  disabled={uploading || compressing}
-                  className="sm:w-2/3 min-h-[50px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  {uploading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Envoi en cours...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Upload className="w-4 h-4" />
-                      <span>Valider et envoyer la photo</span>
-                      <CheckCircle2 className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
+                {errorMsg && (
+                  <button
+                    type="button"
+                    onClick={handleRetryUpload}
+                    disabled={uploading || compressing}
+                    className="sm:w-2/3 min-h-[50px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {uploading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Nouvel essai...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-4 h-4" />
+                        <span>Réessayer l'enregistrement</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </>
             )}
           </div>

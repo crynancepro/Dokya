@@ -827,6 +827,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                           mission.status === 'arrived' ||
                           mission.status === 'in_progress';
                         const isPayoutDone = mission.payoutDone === true;
+                        const isFinished =
+                          mission.status === 'completed' ||
+                          mission.status === 'cancelled_refunded' ||
+                          isPayoutDone;
                         const displayDate = mission.completedAt || mission.createdAt;
                         return (
                           <div
@@ -868,7 +872,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
 
                               <div className="text-right">
                                 <p className="text-xs text-slate-500">
-                                  {isPayoutDone ? 'Montant gagné' : 'Gain net'}
+                                  {isPayoutDone ? 'Somme gagnée' : 'Gain net'}
                                 </p>
                                 <p className="font-mono text-lg font-extrabold text-emerald-600 tabular-nums">
                                   +{formatFCFA(mission.providerShare)}
@@ -876,18 +880,20 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               </div>
                             </div>
 
-                            {/* Mission structured details (Mask all sensitive PII once payoutDone === true) */}
+                            {/* Mission structured details (Once completed, show only client name, date, amount earned, and duration) */}
                             <div className="rounded-xl bg-[#F5F7FA] p-4 space-y-2.5 text-xs">
-                              <div className="flex items-start justify-between gap-3">
-                                <span className="text-slate-500 flex items-center gap-1.5">
-                                  <ServiceIcon className="w-3.5 h-3.5 text-[#0052D4]" />
-                                  <span>Service effectué</span>
-                                </span>
-                                <span className="font-bold text-slate-900 text-right">
-                                  {mission.serviceName}
-                                  {mission.serviceDetail ? ` · ${mission.serviceDetail}` : ''}
-                                </span>
-                              </div>
+                              {!isFinished && (
+                                <div className="flex items-start justify-between gap-3">
+                                  <span className="text-slate-500 flex items-center gap-1.5">
+                                    <ServiceIcon className="w-3.5 h-3.5 text-[#0052D4]" />
+                                    <span>Service</span>
+                                  </span>
+                                  <span className="font-bold text-slate-900 text-right">
+                                    {mission.serviceName}
+                                    {mission.serviceDetail ? ` · ${mission.serviceDetail}` : ''}
+                                  </span>
+                                </div>
+                              )}
 
                               <div className="flex items-start justify-between gap-3">
                                 <span className="text-slate-500 flex items-center gap-1.5">
@@ -905,19 +911,20 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                 </span>
                               </div>
 
-                              {typeof mission.durationSeconds === 'number' && mission.durationSeconds > 0 && (
+                              {(mission.status === 'completed' ||
+                                (typeof mission.durationSeconds === 'number' && mission.durationSeconds > 0)) && (
                                 <div className="flex items-start justify-between gap-3">
                                   <span className="text-slate-500 flex items-center gap-1.5">
                                     <Clock className="w-3.5 h-3.5 text-[#0052D4]" />
-                                    <span>Durée du service</span>
+                                    <span>Temps réalisé</span>
                                   </span>
                                   <span className="font-mono font-bold text-slate-900 text-right">
-                                    {formatDurationHMS(mission.durationSeconds)}
+                                    {formatDurationHMS(mission.durationSeconds || 0)}
                                   </span>
                                 </div>
                               )}
 
-                              {!isPayoutDone && (mission.neighborhood || mission.address) && (
+                              {!isFinished && (mission.neighborhood || mission.address) && (
                                 <div className="flex items-start justify-between gap-3">
                                   <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
                                     <MapPin className="w-3.5 h-3.5 text-[#0052D4]" />
@@ -929,7 +936,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                 </div>
                               )}
 
-                              {!isPayoutDone && mission.clientPhone && (
+                              {!isFinished && mission.clientPhone && (
                                 <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200/70">
                                   <span className="text-slate-500">Téléphone client</span>
                                   <a
@@ -979,35 +986,6 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                 </span>
                               </button>
                             )}
-
-                            {!isPayoutDone &&
-                              mission.status === 'completed' &&
-                              (mission.beforePhotoUrl || mission.afterPhotoUrl) && (
-                                <div className="flex flex-wrap gap-2 pt-1">
-                                  {mission.beforePhotoUrl && (
-                                    <a
-                                      href={mission.beforePhotoUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5"
-                                    >
-                                      <Camera className="w-3.5 h-3.5 text-[#0052D4]" />
-                                      <span>Photo Avant</span>
-                                    </a>
-                                  )}
-                                  {mission.afterPhotoUrl && (
-                                    <a
-                                      href={mission.afterPhotoUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5"
-                                    >
-                                      <Camera className="w-3.5 h-3.5 text-emerald-600" />
-                                      <span>Photo Après</span>
-                                    </a>
-                                  )}
-                                </div>
-                              )}
                           </div>
                         );
                       })}
@@ -1447,20 +1425,32 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 </p>
               ) : (
                 <>
-                  {completedMissions.map((m) => (
-                    <div
-                      key={m.id}
-                      className="rounded-xl bg-[#F5F7FA] p-3.5 flex items-center justify-between gap-3"
-                    >
-                      <div>
-                        <p className="text-xs font-mono text-slate-500">{m.id}</p>
-                        <p className="text-sm font-bold text-slate-900">{m.clientName} · {m.neighborhood}</p>
+                  {completedMissions.map((m) => {
+                    const missionDate = m.completedAt || m.createdAt;
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-xl bg-[#F5F7FA] p-3.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900 truncate">{m.clientName}</p>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {new Date(missionDate).toLocaleString('fr-FR', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}{' '}
+                            · Temps : <span className="font-mono font-semibold text-slate-700">{formatDurationHMS(m.durationSeconds || 0)}</span>
+                          </p>
+                        </div>
+                        <span className="font-mono text-sm font-extrabold text-emerald-600 tabular-nums shrink-0">
+                          +{formatFCFA(m.providerShare)}
+                        </span>
                       </div>
-                      <span className="font-mono text-sm font-extrabold text-emerald-600 tabular-nums">
-                        +{formatFCFA(m.providerShare)}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {withdrawals.map((w) => (
                     <div
                       key={w.id}

@@ -620,8 +620,23 @@ export function subscribeToProviderAssignedOrders(
       const list: ServiceOrder[] = [];
       snap.forEach((d) => {
         const raw = d.data() as Omit<ServiceOrder, 'id'>;
-        if (raw.payoutDone === true) {
-          const { clientLat: _lat, clientLng: _lng, ...safeOrder } = raw;
+        const isFinished =
+          raw.status === 'completed' ||
+          raw.status === 'cancelled_refunded' ||
+          raw.payoutDone === true;
+        if (isFinished) {
+          const {
+            clientLat: _lat,
+            clientLng: _lng,
+            clientPhone: _phone,
+            address: _addr,
+            neighborhood: _nb,
+            beforePhotoUrl: _beforePhoto,
+            afterPhotoUrl: _afterPhoto,
+            arrivalVideoUrl: _arrivalVideo,
+            completionVideoUrl: _completionVideo,
+            ...safeOrder
+          } = raw;
           list.push({
             id: d.id,
             ...safeOrder,

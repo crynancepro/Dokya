@@ -146,7 +146,10 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
   const catalog = dynamicCatalog[mission.serviceType];
   const ServiceIcon = mission.serviceType === 'car_wash' ? Car : Sparkles;
 
-  const isPayoutDone = mission.payoutDone === true;
+  const isPrivacyLocked =
+    mission.status === 'completed' ||
+    mission.status === 'cancelled_refunded' ||
+    mission.payoutDone === true;
 
   const [mapsApiKey, setMapsApiKey] = useState<string>(() => {
     return (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
@@ -156,7 +159,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     lng: -17.4467
   });
   const [clientPos, setClientPos] = useState<LatLngPoint>(() => {
-    if (!isPayoutDone && typeof mission.clientLat === 'number' && typeof mission.clientLng === 'number') {
+    if (!isPrivacyLocked && typeof mission.clientLat === 'number' && typeof mission.clientLng === 'number') {
       return { lat: mission.clientLat, lng: mission.clientLng };
     }
     return DEFAULT_DAKAR_CENTER;
@@ -203,7 +206,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
 
   // Load Maps API key fallback from backend config if Vite build env was empty
   useEffect(() => {
-    if (mapsApiKey || isPayoutDone) return;
+    if (mapsApiKey || isPrivacyLocked) return;
     fetch('/api/home-services/maps-config')
       .then(async (r) => {
         const text = await r.text();
@@ -213,11 +216,11 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
         if (d?.apiKey) setMapsApiKey(String(d.apiKey).trim());
       })
       .catch(() => {});
-  }, [mapsApiKey, isPayoutDone]);
+  }, [mapsApiKey, isPrivacyLocked]);
 
-  // Geocode client destination only while mission is not yet paid out
+  // Geocode client destination only while mission is not yet completed/closed
   useEffect(() => {
-    if (isPayoutDone) return;
+    if (isPrivacyLocked) return;
     if (typeof mission.clientLat === 'number' && typeof mission.clientLng === 'number') {
       setClientPos({ lat: mission.clientLat, lng: mission.clientLng });
       return;
@@ -254,11 +257,11 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     return () => {
       active = false;
     };
-  }, [isPayoutDone, mission.id, mission.address, mission.neighborhood, mission.clientLat, mission.clientLng]);
+  }, [isPrivacyLocked, mission.id, mission.address, mission.neighborhood, mission.clientLat, mission.clientLng]);
 
   // Live provider GPS tracking while mission is active
   useEffect(() => {
-    if (isPayoutDone || typeof navigator === 'undefined' || !navigator.geolocation) return;
+    if (isPrivacyLocked || typeof navigator === 'undefined' || !navigator.geolocation) return;
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         setProviderPos({
@@ -272,16 +275,16 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     return () => {
       navigator.geolocation.clearWatch(watchId);
     };
-  }, [isPayoutDone]);
+  }, [isPrivacyLocked]);
 
   const externalGoogleMapsUrl = useMemo(() => {
-    if (isPayoutDone) return '';
+    if (isPrivacyLocked) return '';
     const destQuery =
       typeof mission.clientLat === 'number' && typeof mission.clientLng === 'number'
         ? `${mission.clientLat},${mission.clientLng}`
         : `${mission.address}, ${mission.neighborhood}, Sénégal`;
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destQuery)}&travelmode=driving`;
-  }, [isPayoutDone, mission.address, mission.neighborhood, mission.clientLat, mission.clientLng]);
+  }, [isPrivacyLocked, mission.address, mission.neighborhood, mission.clientLat, mission.clientLng]);
 
   const isPaidOnline =
     mission.paymentStatus === 'paid' ||
@@ -314,15 +317,17 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     }
   };
 
-  // ÉTAPE 2 : Photo Avant sauvegardée
+  // ÉTAPE 2 : Photo Avant sauvegardée immédiatement dans Firestore
   const handleBeforePhotoUploaded = async (photoUrl: string) => {
-    setPhotoModalState(null);
     setSubmitting(true);
     setErrorMsg(null);
     try {
       await saveProviderBeforePhoto(mission.id, photoUrl);
+      setPhotoModalState(null);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Impossible de sauvegarder la photo avant.');
+      const msg = err?.message || 'Impossible de sauvegarder la photo avant.';
+      setErrorMsg(msg);
+      throw new Error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -345,15 +350,17 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     }
   };
 
-  // ÉTAPE 4a : Photo Après sauvegardée
+  // ÉTAPE 4a : Photo Après sauvegardée immédiatement dans Firestore
   const handleAfterPhotoUploaded = async (photoUrl: string) => {
-    setPhotoModalState(null);
     setSubmitting(true);
     setErrorMsg(null);
     try {
       await saveProviderAfterPhoto(mission.id, photoUrl);
+      setPhotoModalState(null);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Erreur lors de la sauvegarde de la photo finale.');
+      const msg = err?.message || 'Erreur lors de la sauvegarde de la photo finale.';
+      setErrorMsg(msg);
+      throw new Error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -422,7 +429,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
 
             <div className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center gap-2">
               <span className="font-mono text-emerald-400">{mission.id}</span>
-              {!isPayoutDone && routeSummary && (
+              {!isPrivacyLocked && routeSummary && (
                 <>
                   <span className="text-slate-400">·</span>
                   <span className="font-mono">{routeSummary.durationText} ({routeSummary.distanceText})</span>
@@ -453,7 +460,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
               </div>
             </div>
 
-            {!isPayoutDone && mission.clientPhone && (
+            {!isPrivacyLocked && mission.clientPhone && (
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={`tel:${mission.clientPhone}`}
@@ -476,7 +483,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
             )}
           </div>
 
-          {!isPayoutDone && (mission.neighborhood || mission.address) && (
+          {!isPrivacyLocked && (mission.neighborhood || mission.address) && (
             <div className="rounded-xl bg-[#F5F7FA] border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
               <div className="flex items-start gap-2 min-w-0">
                 <MapPin className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
@@ -498,8 +505,8 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
         </div>
       </div>
 
-      {/* LIVE MAP VIEWPORT (Hidden once payoutDone === true to protect client privacy) */}
-      {!isPayoutDone && (
+      {/* LIVE MAP VIEWPORT (Hidden once mission is completed to protect client privacy) */}
+      {!isPrivacyLocked && (
         <div className="relative w-full h-[38vh] min-h-[240px] bg-slate-200 overflow-hidden">
           {mapsApiKey ? (
             <APIProvider apiKey={mapsApiKey} language="fr" region="SN">
