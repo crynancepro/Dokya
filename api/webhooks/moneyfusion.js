@@ -1,8 +1,9 @@
 import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { getFirestore } from 'firebase-admin/firestore';
 
 const DEFAULT_PROJECT_ID = 'gen-lang-client-0865957742';
 const DEFAULT_DATABASE_ID = 'ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976';
+const ADMIN_APP_NAME = 'dokya-moneyfusion-webhook';
 
 const CATALOG_SHARES = {
   car_wash: { providerShare: 1250, commissionAmount: 500 },
@@ -26,6 +27,48 @@ function normalizePrivateKey(rawKey) {
   return cleaned.replace(/\\n/g, '\n');
 }
 
+function parseServiceAccountJson(rawValue) {
+  let cleaned = String(rawValue || '').trim();
+  if (!cleaned) return null;
+
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    try {
+      const unwrapped = JSON.parse(cleaned);
+      if (typeof unwrapped === 'string') {
+        cleaned = unwrapped.trim();
+      } else if (unwrapped && typeof unwrapped === 'object') {
+        return unwrapped;
+      }
+    } catch {
+      cleaned = cleaned.slice(1, -1).trim();
+    }
+  }
+
+  if (!cleaned.startsWith('{') && /^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+    try {
+      cleaned = Buffer.from(cleaned, 'base64').toString('utf8').trim();
+    } catch {
+      // ignore base64 failure and try JSON.parse
+    }
+  }
+
+  const parsed = JSON.parse(cleaned);
+  if (parsed && parsed.private_key) {
+    parsed.private_key = normalizePrivateKey(parsed.private_key);
+  }
+  return parsed;
+}
+
+function hasExplicitAdminCredentials() {
+  const rawServiceAccount = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
+  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
+  const privateKey = normalizePrivateKey(process.env.FIREBASE_PRIVATE_KEY);
+  return Boolean(rawServiceAccount || (clientEmail && privateKey));
+}
+
 function getFirebaseAdminDb() {
   const projectId = (
     process.env.FIREBASE_PROJECT_ID ||
@@ -40,38 +83,40 @@ function getFirebaseAdminDb() {
     DEFAULT_DATABASE_ID
   ).trim();
 
-  if (!getApps().length) {
+  let app = getApps().find((a) => a.name === ADMIN_APP_NAME);
+  if (!app) {
     const rawServiceAccount = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
     const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
     const privateKey = normalizePrivateKey(process.env.FIREBASE_PRIVATE_KEY);
 
     if (rawServiceAccount) {
-      const parsed = JSON.parse(rawServiceAccount);
-      if (parsed.private_key) {
-        parsed.private_key = normalizePrivateKey(parsed.private_key);
-      }
-      initializeApp({
-        credential: cert(parsed),
-        projectId: parsed.project_id || projectId
-      });
-    } else if (clientEmail && privateKey) {
-      initializeApp({
-        credential: cert({
-          projectId,
-          clientEmail,
-          privateKey
-        }),
-        projectId
-      });
-    } else {
-      console.warn(
-        '[Firebase Admin] FIREBASE_CLIENT_EMAIL / FIREBASE_PRIVATE_KEY absents dans les variables d’environnement Vercel. Repli sur les identifiants par défaut.'
+      const parsed = parseServiceAccountJson(rawServiceAccount);
+      app = initializeApp(
+        {
+          credential: cert(parsed),
+          projectId: parsed.project_id || projectId
+        },
+        ADMIN_APP_NAME
       );
-      initializeApp({ projectId });
+    } else if (clientEmail && privateKey) {
+      app = initializeApp(
+        {
+          credential: cert({
+            projectId,
+            clientEmail,
+            privateKey
+          }),
+          projectId
+        },
+        ADMIN_APP_NAME
+      );
+    } else {
+      throw new Error(
+        'Identifiants Firebase Admin manquants sur Vercel (FIREBASE_SERVICE_ACCOUNT_KEY ou FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY).'
+      );
     }
   }
 
-  const app = getApp();
   return databaseId && databaseId !== '(default)'
     ? getFirestore(app, databaseId)
     : getFirestore(app);
@@ -81,13 +126,53 @@ function parseWebhookBody(rawBody) {
   if (rawBody === undefined || rawBody === null) return {};
   if (Buffer.isBuffer(rawBody)) {
     const text = rawBody.toString('utf8').trim();
-    return text ? JSON.parse(text) : {};
+    return parseWebhookString(text);
   }
   if (typeof rawBody === 'string') {
-    const text = rawBody.trim();
-    return text ? JSON.parse(text) : {};
+    return parseWebhookString(rawBody.trim());
   }
   return typeof rawBody === 'object' ? rawBody : {};
+}
+
+function parseWebhookString(text) {
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    if (text.includes('=')) {
+      const params = new URLSearchParams(text);
+      const obj = {};
+      for (const [k, v] of params.entries()) {
+        obj[k] = v;
+      }
+      return obj;
+    }
+    return {};
+  }
+}
+
+function safeParseNested(value) {
+  if (!value) return {};
+  let resolved = value;
+  if (typeof resolved === 'string') {
+    try {
+      resolved = JSON.parse(resolved);
+    } catch {
+      return {};
+    }
+  }
+  if (Array.isArray(resolved)) {
+    const first = resolved[0];
+    if (typeof first === 'string') {
+      try {
+        return JSON.parse(first) || {};
+      } catch {
+        return {};
+      }
+    }
+    return first && typeof first === 'object' ? first : {};
+  }
+  return typeof resolved === 'object' ? resolved : {};
 }
 
 async function verifyMoneyFusionWithOfficialApi(tokenOrTxId) {
@@ -100,13 +185,14 @@ async function verifyMoneyFusionWithOfficialApi(tokenOrTxId) {
     const url = `https://pay.moneyfusion.net/paiementNotif/${encodeURIComponent(cleanId)}`;
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' }
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5000)
     });
 
     if (res.ok) {
       const rawText = await res.text();
       const json = rawText ? JSON.parse(rawText) : {};
-      const pData = json.data || json;
+      const pData = json.data && typeof json.data === 'object' ? json.data : json;
       const rawStatut = String(pData.statut ?? json.statut ?? '')
         .trim()
         .toLowerCase();
@@ -147,22 +233,25 @@ async function verifyMoneyFusionWithOfficialApi(tokenOrTxId) {
 
 async function findHomeServiceBookingId(db, candidates) {
   for (const id of candidates.directIds) {
-    if (!id) continue;
-    const snap = await db.collection('service_orders').doc(id).get();
+    const clean = String(id || '').trim();
+    if (!clean || clean.includes('/')) continue;
+    const snap = await db.collection('service_orders').doc(clean).get();
     if (snap.exists) {
       return snap.id;
     }
   }
 
-  for (const refValue of candidates.paymentRefs) {
-    if (!refValue) continue;
-    const qSnap = await db
-      .collection('service_orders')
-      .where('paymentRef', '==', refValue)
-      .limit(1)
-      .get();
-    if (!qSnap.empty) {
-      return qSnap.docs[0].id;
+  const uniqueRefs = [...new Set((candidates.paymentRefs || []).map((v) => String(v || '').trim()).filter(Boolean))];
+  for (const refValue of uniqueRefs) {
+    for (const fieldName of ['pendingPaymentToken', 'pendingTxId', 'paymentRef']) {
+      const qSnap = await db
+        .collection('service_orders')
+        .where(fieldName, '==', refValue)
+        .limit(1)
+        .get();
+      if (!qSnap.empty) {
+        return qSnap.docs[0].id;
+      }
     }
   }
 
@@ -243,7 +332,7 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
     const basePaymentFields = {
       hasPaidOnline: true,
       paymentStatus: 'paid',
-      paidAt: FieldValue.serverTimestamp(),
+      paidAt: nowIso,
       ...(paymentRef ? { paymentRef } : {}),
       updatedAt: nowIso
     };
@@ -404,7 +493,7 @@ async function processLegacyTransactionCredit(db, { searchId, token, userId, amo
         status: 'SUCCESS',
         isProcessed: true,
         paymentStatus: 'paid',
-        paidAt: FieldValue.serverTimestamp(),
+        paidAt: nowIso,
         updatedAt: nowIso,
         amount: effectiveAmount,
         userId: effectiveUserId || 'anonymous',
@@ -446,13 +535,15 @@ export default async function handler(req, res) {
 
   try {
     const body = parseWebhookBody(req.body);
-    const payloadData = body.data && typeof body.data === 'object' ? body.data : body;
-    const personalInfoRaw =
-      body.personal_Info ?? payloadData.personal_Info ?? body.personalInfo ?? {};
-    const personalInfo = Array.isArray(personalInfoRaw)
-      ? personalInfoRaw[0] || {}
-      : personalInfoRaw || {};
-    const metadata = body.metadata || payloadData.metadata || body.customData || {};
+    const payloadData = safeParseNested(body.data).constructor === Object && Object.keys(safeParseNested(body.data)).length > 0
+      ? safeParseNested(body.data)
+      : body;
+    const personalInfo = safeParseNested(
+      body.personal_Info ?? payloadData.personal_Info ?? body.personalInfo
+    );
+    const metadata = safeParseNested(
+      body.metadata ?? payloadData.metadata ?? body.customData
+    );
 
     const eventName = String(body.event || payloadData.event || '').trim().toLowerCase();
     const rawStatut = String(
@@ -546,6 +637,20 @@ export default async function handler(req, res) {
         success: true,
         paid: false,
         message: 'Notification reçue : paiement non encore confirmé.'
+      });
+    }
+
+    if (!hasExplicitAdminCredentials()) {
+      console.error(
+        '[Webhook MoneyFusion] Configuration manquante sur Vercel : ajoutez FIREBASE_SERVICE_ACCOUNT_KEY (ou FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY) pour écrire dans Firestore côté serveur.'
+      );
+      return sendJson(res, 200, {
+        success: true,
+        paid: true,
+        deferredToClientVerification: true,
+        bookingId: explicitBookingId || null,
+        paymentRef: verifiedRef || null,
+        warning: 'Identifiants Firebase Admin non configurés sur Vercel ; confirmation relayée au retour client.'
       });
     }
 

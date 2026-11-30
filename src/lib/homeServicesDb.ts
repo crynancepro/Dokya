@@ -486,6 +486,31 @@ export async function createPaidServiceOrder(params: {
   }
 }
 
+export async function savePendingOrderCheckoutRef(
+  orderId: string,
+  params: {
+    pendingPaymentToken?: string;
+    pendingTxId?: string;
+    pendingPaymentMethod?: string;
+  }
+): Promise<void> {
+  const cleanToken = String(params.pendingPaymentToken || '').trim();
+  const cleanTxId = String(params.pendingTxId || '').trim();
+  const cleanMethod = String(params.pendingPaymentMethod || '').trim();
+  if (!cleanToken && !cleanTxId) return;
+
+  try {
+    await updateDoc(doc(db, 'service_orders', orderId), {
+      ...(cleanToken ? { pendingPaymentToken: cleanToken } : {}),
+      ...(cleanTxId ? { pendingTxId: cleanTxId } : {}),
+      ...(cleanMethod ? { pendingPaymentMethod: cleanMethod } : {}),
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    console.warn('[savePendingOrderCheckoutRef warn]:', err);
+  }
+}
+
 export async function confirmPendingOrderOnlinePayment(
   orderId: string,
   params: { paymentMethod: string; paymentRef: string }
@@ -500,8 +525,12 @@ export async function confirmPendingOrderOnlinePayment(
       if (!orderSnap.exists()) throw new Error('Commande introuvable.');
       const order = orderSnap.data() as ServiceOrder;
 
-      // Idempotent exit if webhook already confirmed payment
-      if (order.hasPaidOnline === true && order.paymentStatus === 'paid') {
+      // Idempotent exit only if already paid AND (not yet completed OR payout already released)
+      if (
+        order.hasPaidOnline === true &&
+        order.paymentStatus === 'paid' &&
+        (order.status !== 'completed' || order.payoutDone === true)
+      ) {
         return;
       }
 

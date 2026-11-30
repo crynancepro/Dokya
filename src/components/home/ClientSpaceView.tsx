@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   CalendarCheck,
@@ -28,7 +28,8 @@ import {
   X,
   Timer,
   LocateFixed,
-  AlertTriangle
+  AlertTriangle,
+  RefreshCw
 } from 'lucide-react';
 import {
   HomeServiceType,
@@ -40,6 +41,7 @@ import {
 import {
   confirmPendingOrderOnlinePayment,
   createPaidServiceOrder,
+  savePendingOrderCheckoutRef,
   saveUserSecretPin,
   subscribeToClientOrders,
   updateUserPhoneAndName
@@ -107,7 +109,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const [checkoutSession, setCheckoutSession] = useState<{
+  interface CheckoutSessionState {
     mode: 'moneyfusion' | 'sandbox';
     transactionId: string;
     token?: string;
@@ -117,7 +119,54 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     serviceType: HomeServiceType;
     paymentMethodLabel: string;
     existingOrderId?: string;
-  } | null>(null);
+    draftOrder?: {
+      clientName: string;
+      clientPhone: string;
+      neighborhood: string;
+      address: string;
+      clientLat?: number;
+      clientLng?: number;
+      serviceType: HomeServiceType;
+      serviceDetail: string;
+      scheduledAt: string;
+    };
+  }
+
+  const [checkoutSession, setCheckoutSession] = useState<CheckoutSessionState | null>(null);
+  const [checkingOrderId, setCheckingOrderId] = useState<string | null>(null);
+
+  const verifyingLockRef = useRef(false);
+  const checkedTokensRef = useRef<Set<string>>(new Set());
+  const handledReturnUrlRef = useRef(false);
+
+  const checkoutStorageKey = `dokya_pending_hs_checkout_${account.uid}`;
+
+  const persistCheckoutSession = useCallback(
+    (session: CheckoutSessionState | null) => {
+      if (typeof window === 'undefined') return;
+      try {
+        if (session) {
+          window.localStorage.setItem(checkoutStorageKey, JSON.stringify(session));
+        } else {
+          window.localStorage.removeItem(checkoutStorageKey);
+        }
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [checkoutStorageKey]
+  );
+
+  const readPersistedCheckoutSession = useCallback((): CheckoutSessionState | null => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem(checkoutStorageKey);
+      if (!raw) return null;
+      return JSON.parse(raw) as CheckoutSessionState;
+    } catch {
+      return null;
+    }
+  }, [checkoutStorageKey]);
 
   const firstName = (account.displayName || 'Client').trim().split(' ')[0];
   const referralCode = account.referralCode || `DOK-${account.uid.slice(0, 6).toUpperCase()}`;
@@ -289,7 +338,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       }
 
       const resolvedCheckoutUrl = data.paymentUrl || data.checkoutUrl || undefined;
-      setCheckoutSession({
+      const resolvedPaymentLabel =
+        data.paymentMethodLabel ||
+        (paymentMethodType === 'crypto' ? `Crypto · ${cryptoNetwork}` : `Mobile Money · ${operator}`);
+      const nextSession: CheckoutSessionState = {
         mode: data.mode,
         transactionId: data.transactionId,
         token: data.token,
@@ -297,10 +349,23 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         checkoutUrl: resolvedCheckoutUrl,
         amount: data.amount,
         serviceType: selectedService,
-        paymentMethodLabel:
-          data.paymentMethodLabel ||
-          (paymentMethodType === 'crypto' ? `Crypto · ${cryptoNetwork}` : `Mobile Money · ${operator}`)
-      });
+        paymentMethodLabel: resolvedPaymentLabel,
+        draftOrder: {
+          clientName: account.displayName,
+          clientPhone: phone.trim(),
+          neighborhood: neighborhood.trim(),
+          address: address.trim(),
+          clientLat: clientCoords?.lat,
+          clientLng: clientCoords?.lng,
+          serviceType: selectedService,
+          serviceDetail:
+            serviceDetail.trim() ||
+            (selectedService === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
+          scheduledAt: scheduledLabel
+        }
+      };
+      persistCheckoutSession(nextSession);
+      setCheckoutSession(nextSession);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Erreur lors de l’initialisation du paiement.');
     } finally {
@@ -308,11 +373,210 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     }
   };
 
+  const verifyAndFinalizeSession = useCallback(
+    async (
+      session: CheckoutSessionState,
+      options?: { silent?: boolean }
+    ): Promise<'paid' | 'pending' | 'failed' | 'locked'> => {
+      if (verifyingLockRef.current) return 'locked';
+      verifyingLockRef.current = true;
+      if (!options?.silent) {
+        setIsVerifying(true);
+        setErrorMsg(null);
+      }
+
+      try {
+        const verifyRes = await fetch('/api/home-services/verify-payment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            mode: session.mode,
+            bookingId: session.existingOrderId || undefined,
+            transactionId: session.transactionId,
+            token: session.token,
+            serverToken: session.serverToken,
+            serviceType: session.serviceType,
+            amount: session.amount,
+            userId: account.uid
+          })
+        });
+        const verifyRaw = await verifyRes.text();
+        let verifyData: any = {};
+        try {
+          verifyData = verifyRaw ? JSON.parse(verifyRaw) : {};
+        } catch {
+          throw new Error(`Réponse de vérification invalide (HTTP ${verifyRes.status}).`);
+        }
+
+        if (!verifyRes.ok || !verifyData.paid) {
+          if (verifyData.failed) {
+            persistCheckoutSession(null);
+            setCheckoutSession(null);
+            setErrorMsg(verifyData.error || 'Le paiement a été annulé ou refusé par Money Fusion.');
+            return 'failed';
+          }
+          if (!options?.silent) {
+            setErrorMsg(verifyData.error || 'Le paiement n’a pas encore été confirmé par l’opérateur.');
+          }
+          return 'pending';
+        }
+
+        if (session.existingOrderId) {
+          await confirmPendingOrderOnlinePayment(session.existingOrderId, {
+            paymentMethod: session.paymentMethodLabel,
+            paymentRef: verifyData.paymentRef
+          });
+          const paidOrderId = session.existingOrderId;
+          persistCheckoutSession(null);
+          setCheckoutSession(null);
+          setActiveTab('bookings');
+          setBookingFilter('all');
+          setSuccessMsg(
+            `Paiement en ligne validé pour ${paidOrderId} ! Le séquestre est confirmé et le prestataire est crédité automatiquement.`
+          );
+          return 'paid';
+        }
+
+        const draft = session.draftOrder;
+        const fallbackScheduledLabel =
+          scheduleMode === 'later' && scheduledDateTime
+            ? new Date(scheduledDateTime).toLocaleString('fr-FR', {
+                day: '2-digit',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit'
+              })
+            : 'Dès que possible';
+
+        const { orderId } = await createPaidServiceOrder({
+          clientId: account.uid,
+          clientName: draft?.clientName || account.displayName,
+          clientPhone: draft?.clientPhone || phone.trim() || account.phone || '',
+          neighborhood: draft?.neighborhood || neighborhood.trim() || 'Dakar',
+          address: draft?.address || address.trim() || 'Adresse confirmée',
+          clientLat: draft?.clientLat ?? clientCoords?.lat,
+          clientLng: draft?.clientLng ?? clientCoords?.lng,
+          serviceType: draft?.serviceType || session.serviceType,
+          serviceDetail:
+            draft?.serviceDetail ||
+            serviceDetail.trim() ||
+            (session.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
+          scheduledAt: draft?.scheduledAt || fallbackScheduledLabel,
+          hasPaidOnline: true,
+          paymentMethod: session.paymentMethodLabel,
+          paymentRef: verifyData.paymentRef
+        });
+
+        persistCheckoutSession(null);
+        setCheckoutSession(null);
+        setNeighborhood('');
+        setAddress('');
+        setServiceDetail('');
+        setClientCoords(null);
+        setActiveTab('bookings');
+        setBookingFilter('all');
+        setSuccessMsg(`Réservation ${orderId} confirmée ! Paiement en ligne validé (Séquestre OK).`);
+        return 'paid';
+      } catch (err: any) {
+        if (!options?.silent) {
+          setErrorMsg(err?.message || 'Erreur lors de la validation du paiement.');
+        }
+        return 'pending';
+      } finally {
+        verifyingLockRef.current = false;
+        if (!options?.silent) {
+          setIsVerifying(false);
+        }
+      }
+    },
+    [
+      account.uid,
+      account.displayName,
+      account.phone,
+      persistCheckoutSession,
+      scheduleMode,
+      scheduledDateTime,
+      phone,
+      neighborhood,
+      address,
+      clientCoords,
+      serviceDetail
+    ]
+  );
+
+  const handleCheckExistingOrderPayment = useCallback(
+    async (order: ServiceOrder, options?: { silent?: boolean }): Promise<boolean> => {
+      const tokenToCheck = order.pendingPaymentToken || '';
+      const txToCheck = order.pendingTxId || '';
+      if (!tokenToCheck && !txToCheck) return false;
+
+      if (!options?.silent) {
+        setCheckingOrderId(order.id);
+        setErrorMsg(null);
+      }
+
+      try {
+        const verifyRes = await fetch('/api/home-services/verify-payment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            mode: 'moneyfusion',
+            bookingId: order.id,
+            transactionId: txToCheck || tokenToCheck,
+            token: tokenToCheck || txToCheck,
+            serviceType: order.serviceType,
+            amount: order.totalAmount,
+            userId: account.uid
+          })
+        });
+        const verifyRaw = await verifyRes.text();
+        const verifyData = verifyRaw ? JSON.parse(verifyRaw) : {};
+
+        if (verifyRes.ok && verifyData.paid) {
+          await confirmPendingOrderOnlinePayment(order.id, {
+            paymentMethod: order.pendingPaymentMethod || 'Mobile Money (Money Fusion)',
+            paymentRef: verifyData.paymentRef
+          });
+          persistCheckoutSession(null);
+          setCheckoutSession(null);
+          setSuccessMsg(
+            `Paiement confirmé pour ${order.id} ! Le séquestre est validé et le prestataire est crédité.`
+          );
+          return true;
+        }
+        if (!options?.silent) {
+          setErrorMsg(
+            verifyData.error || 'Paiement non encore confirmé par Money Fusion pour cette commande.'
+          );
+        }
+        return false;
+      } catch (err: any) {
+        if (!options?.silent) {
+          setErrorMsg(err?.message || 'Impossible de vérifier le paiement pour le moment.');
+        }
+        return false;
+      } finally {
+        if (!options?.silent) {
+          setCheckingOrderId(null);
+        }
+      }
+    },
+    [account.uid, persistCheckoutSession]
+  );
+
   const handlePayExistingOrderOnline = async (order: ServiceOrder) => {
     setIsInitiating(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
+      // First check if a previous Money Fusion session on this order was already paid
+      if (order.pendingPaymentToken || order.pendingTxId) {
+        const alreadyPaid = await handleCheckExistingOrderPayment(order, { silent: true });
+        if (alreadyPaid) {
+          return;
+        }
+      }
+
       const res = await fetch('/api/home-services/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -345,7 +609,19 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       }
 
       const resolvedCheckoutUrl = data.paymentUrl || data.checkoutUrl || undefined;
-      setCheckoutSession({
+      const resolvedPaymentLabel =
+        data.paymentMethodLabel ||
+        (paymentMethodType === 'crypto' ? `Crypto · ${cryptoNetwork}` : `Mobile Money · ${operator}`);
+
+      if (data.mode === 'moneyfusion') {
+        await savePendingOrderCheckoutRef(order.id, {
+          pendingPaymentToken: data.token || data.transactionId,
+          pendingTxId: data.transactionId,
+          pendingPaymentMethod: resolvedPaymentLabel
+        });
+      }
+
+      const nextSession: CheckoutSessionState = {
         mode: data.mode,
         transactionId: data.transactionId,
         token: data.token,
@@ -353,11 +629,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         checkoutUrl: resolvedCheckoutUrl,
         amount: data.amount,
         serviceType: order.serviceType,
-        paymentMethodLabel:
-          data.paymentMethodLabel ||
-          (paymentMethodType === 'crypto' ? `Crypto · ${cryptoNetwork}` : `Mobile Money · ${operator}`),
+        paymentMethodLabel: resolvedPaymentLabel,
         existingOrderId: order.id
-      });
+      };
+      persistCheckoutSession(nextSession);
+      setCheckoutSession(nextSession);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Erreur lors de l’initialisation du paiement.');
     } finally {
@@ -367,92 +643,105 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
   const handleConfirmGatewayPayment = async () => {
     if (!checkoutSession) return;
-    setIsVerifying(true);
-    setErrorMsg(null);
+    await verifyAndFinalizeSession(checkoutSession, { silent: false });
+  };
 
-    try {
-      const verifyRes = await fetch('/api/home-services/verify-payment', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          mode: checkoutSession.mode,
-          bookingId: checkoutSession.existingOrderId || undefined,
-          transactionId: checkoutSession.transactionId,
-          token: checkoutSession.token,
-          serverToken: checkoutSession.serverToken,
-          serviceType: checkoutSession.serviceType,
-          amount: checkoutSession.amount,
-          userId: account.uid
-        })
-      });
-      const verifyRaw = await verifyRes.text();
-      let verifyData: any = {};
-      try {
-        verifyData = verifyRaw ? JSON.parse(verifyRaw) : {};
-      } catch {
-        throw new Error(`Réponse de vérification invalide (HTTP ${verifyRes.status}).`);
-      }
-      if (!verifyRes.ok || !verifyData.paid) {
-        throw new Error(verifyData.error || 'Le paiement n’a pas encore été confirmé par l’opérateur.');
-      }
+  // Handle redirect return from Money Fusion (?hs_payment=return&tx=...&bookingId=...)
+  useEffect(() => {
+    if (handledReturnUrlRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const hsPayment = params.get('hs_payment');
+    const urlTx = params.get('tx') || '';
+    const urlToken = params.get('token') || '';
+    const urlBookingId = params.get('bookingId') || '';
+    const urlServiceType = params.get('serviceType') as HomeServiceType | null;
 
-      if (checkoutSession.existingOrderId) {
-        await confirmPendingOrderOnlinePayment(checkoutSession.existingOrderId, {
-          paymentMethod: checkoutSession.paymentMethodLabel,
-          paymentRef: verifyData.paymentRef
-        });
-        const paidOrderId = checkoutSession.existingOrderId;
-        setCheckoutSession(null);
-        setSuccessMsg(
-          `Paiement en ligne validé pour ${paidOrderId} ! Le séquestre est confirmé et le prestataire est notifié en direct.`
-        );
-        return;
-      }
+    if (hsPayment !== 'return' && !urlTx && !urlToken) return;
+    handledReturnUrlRef.current = true;
 
-      const scheduledLabel =
-        scheduleMode === 'later' && scheduledDateTime
-          ? new Date(scheduledDateTime).toLocaleString('fr-FR', {
-              day: '2-digit',
-              month: 'short',
-              hour: '2-digit',
-              minute: '2-digit'
-            })
-          : 'Dès que possible';
+    const persisted = readPersistedCheckoutSession();
+    const cleanedUrl = window.location.pathname || '/app/client';
+    window.history.replaceState(null, '', cleanedUrl);
 
-      const { orderId } = await createPaidServiceOrder({
-        clientId: account.uid,
-        clientName: account.displayName,
-        clientPhone: phone.trim(),
-        neighborhood: neighborhood.trim(),
-        address: address.trim(),
-        clientLat: clientCoords?.lat,
-        clientLng: clientCoords?.lng,
-        serviceType: checkoutSession.serviceType,
-        serviceDetail:
-          serviceDetail.trim() ||
-          (checkoutSession.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
-        scheduledAt: scheduledLabel,
-        hasPaidOnline: true,
-        paymentMethod: checkoutSession.paymentMethodLabel,
-        paymentRef: verifyData.paymentRef
-      });
-
-      setCheckoutSession(null);
-      setNeighborhood('');
-      setAddress('');
-      setServiceDetail('');
-      setClientCoords(null);
+    if (urlBookingId) {
       setActiveTab('bookings');
       setBookingFilter('all');
-      setSuccessMsg(
-        `Réservation ${orderId} confirmée ! Paiement en ligne validé (Séquestre OK).`
-      );
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Erreur lors de la validation du paiement.');
-    } finally {
-      setIsVerifying(false);
     }
-  };
+
+    const sessionToVerify: CheckoutSessionState | null = persisted
+      ? {
+          ...persisted,
+          token: urlToken || persisted.token,
+          transactionId: urlTx || persisted.transactionId,
+          existingOrderId: urlBookingId || persisted.existingOrderId
+        }
+      : urlTx || urlToken
+        ? {
+            mode: 'moneyfusion',
+            transactionId: urlTx || urlToken,
+            token: urlToken || urlTx,
+            amount: 0,
+            serviceType:
+              urlServiceType === 'home_cleaning' || urlServiceType === 'car_wash'
+                ? urlServiceType
+                : 'car_wash',
+            paymentMethodLabel: 'Mobile Money (Money Fusion)',
+            existingOrderId: urlBookingId || undefined
+          }
+        : null;
+
+    if (sessionToVerify) {
+      setCheckoutSession(sessionToVerify);
+      persistCheckoutSession(sessionToVerify);
+      void verifyAndFinalizeSession(sessionToVerify, { silent: false });
+    }
+  }, [readPersistedCheckoutSession, persistCheckoutSession, verifyAndFinalizeSession]);
+
+  // Automatic background polling + focus/visibility verification while Money Fusion checkout is open
+  useEffect(() => {
+    if (!checkoutSession || checkoutSession.mode !== 'moneyfusion') return;
+
+    const triggerSilentVerify = () => {
+      void verifyAndFinalizeSession(checkoutSession, { silent: true });
+    };
+
+    const intervalId = window.setInterval(triggerSilentVerify, 4000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerSilentVerify();
+      }
+    };
+    window.addEventListener('focus', triggerSilentVerify);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', triggerSilentVerify);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [checkoutSession, verifyAndFinalizeSession]);
+
+  // Self-healing auto-reconciliation for unpaid orders with pending Money Fusion tokens
+  useEffect(() => {
+    if (!orders.length) return;
+    const unpaidWithToken = orders.filter((order) => {
+      const isPending = order.hasPaidOnline === false || order.paymentStatus === 'pending';
+      return (
+        order.status !== 'cancelled_refunded' &&
+        isPending &&
+        Boolean(order.pendingPaymentToken || order.pendingTxId)
+      );
+    });
+
+    if (!unpaidWithToken.length) return;
+
+    unpaidWithToken.forEach((order) => {
+      const checkKey = `${order.id}:${order.pendingPaymentToken || order.pendingTxId}`;
+      if (checkedTokensRef.current.has(checkKey)) return;
+      checkedTokensRef.current.add(checkKey);
+      void handleCheckExistingOrderPayment(order, { silent: true });
+    });
+  }, [orders, handleCheckExistingOrderPayment]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1080,37 +1369,67 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                         </div>
 
                         {/* Live Online Payment Banner / Delayed Checkout */}
-                        {order.status !== 'cancelled_refunded' && (
-                          order.hasPaidOnline === false ? (
-                            <div className="rounded-xl bg-orange-50 border border-orange-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div className="flex items-start gap-2.5">
-                                <AlertTriangle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5 animate-pulse" />
-                                <div>
-                                  <p className="text-xs font-extrabold text-orange-800">
-                                    Paiement en attente de confirmation en ligne
-                                  </p>
-                                  <p className="text-xs text-orange-700 mt-0.5">
-                                    Réglez en ligne pour valider le séquestre et déclencher la rémunération du prestataire.
-                                  </p>
+                        {order.status !== 'cancelled_refunded' && (() => {
+                          const isPendingPayment =
+                            order.hasPaidOnline === false || order.paymentStatus === 'pending';
+                          const hasPendingCheckoutRef = Boolean(
+                            order.pendingPaymentToken || order.pendingTxId
+                          );
+                          if (isPendingPayment) {
+                            return (
+                              <div className="rounded-xl bg-orange-50 border border-orange-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div className="flex items-start gap-2.5">
+                                  <AlertTriangle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5 animate-pulse" />
+                                  <div>
+                                    <p className="text-xs font-extrabold text-orange-800">
+                                      Paiement en attente de confirmation en ligne
+                                    </p>
+                                    <p className="text-xs text-orange-700 mt-0.5">
+                                      Réglez en ligne pour valider le séquestre et déclencher la rémunération du prestataire.
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                  {hasPendingCheckoutRef && (
+                                    <button
+                                      type="button"
+                                      disabled={checkingOrderId === order.id}
+                                      onClick={() => handleCheckExistingOrderPayment(order, { silent: false })}
+                                      className="min-h-[44px] px-3.5 rounded-xl bg-white border border-orange-300 hover:bg-orange-100 text-orange-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                    >
+                                      {checkingOrderId === order.id ? (
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                      ) : (
+                                        <RefreshCw className="w-4 h-4" />
+                                      )}
+                                      <span>Vérifier</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={isInitiating || checkingOrderId === order.id}
+                                    onClick={() => handlePayExistingOrderOnline(order)}
+                                    className="min-h-[44px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                  >
+                                    <ShieldCheck className="w-4 h-4" />
+                                    <span>Payer en ligne ({formatFCFA(order.totalAmount)})</span>
+                                  </button>
                                 </div>
                               </div>
-                              <button
-                                type="button"
-                                disabled={isInitiating}
-                                onClick={() => handlePayExistingOrderOnline(order)}
-                                className="min-h-[44px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                              >
-                                <ShieldCheck className="w-4 h-4" />
-                                <span>Payer en ligne ({formatFCFA(order.totalAmount)})</span>
-                              </button>
-                            </div>
-                          ) : (
+                            );
+                          }
+
+                          return (
                             <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-emerald-800 flex items-center gap-2">
                               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                              <span>Paiement en ligne validé (Séquestre OK)</span>
+                              <span>
+                                {order.status === 'completed' && order.payoutDone === true
+                                  ? 'Paiement en ligne validé · Prestataire crédité'
+                                  : 'Paiement en ligne validé (Séquestre OK)'}
+                              </span>
                             </div>
-                          )
-                        )}
+                          );
+                        })()}
 
                         {/* Elapsed service duration recorded on completion */}
                         {typeof order.durationSeconds === 'number' && order.durationSeconds > 0 && (
@@ -1345,7 +1664,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5">
             <button
               type="button"
-              onClick={() => setCheckoutSession(null)}
+              onClick={() => {
+                persistCheckoutSession(null);
+                setCheckoutSession(null);
+              }}
               disabled={isVerifying}
               aria-label="Fermer"
               className="absolute top-4 right-4 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
@@ -1380,17 +1702,25 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
               </div>
             </div>
 
-            {checkoutSession.mode === 'moneyfusion' && checkoutSession.checkoutUrl ? (
+            {checkoutSession.mode === 'moneyfusion' ? (
               <div className="space-y-3">
-                <a
-                  href={checkoutSession.checkoutUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white text-sm font-bold flex items-center justify-center gap-2 transition-opacity hover:opacity-95"
-                >
-                  <span>Ouvrir le guichet Money Fusion</span>
-                  <ExternalLink className="w-4 h-4" />
-                </a>
+                <div className="rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs font-semibold text-blue-900 flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 text-[#0052D4] animate-spin shrink-0" />
+                  <span>
+                    Vérification automatique active… Dès validation sur Wave / Orange Money, votre commande et le wallet du prestataire sont mis à jour instantanément.
+                  </span>
+                </div>
+                {checkoutSession.checkoutUrl && (
+                  <a
+                    href={checkoutSession.checkoutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white text-sm font-bold flex items-center justify-center gap-2 transition-opacity hover:opacity-95"
+                  >
+                    <span>Ouvrir le guichet Money Fusion</span>
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={handleConfirmGatewayPayment}
@@ -1400,7 +1730,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   {isVerifying ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <span>J’ai terminé le paiement · Vérifier et diffuser</span>
+                    <span>Vérifier maintenant</span>
                   )}
                 </button>
               </div>

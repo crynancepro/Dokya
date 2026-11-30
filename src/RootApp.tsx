@@ -35,8 +35,9 @@ function parsePath(): AppRoute {
 function syncBrowserPath(path: AppRoute) {
   if (typeof window === 'undefined') return;
   const current = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const search = window.location.search || '';
   if (current !== path || window.location.hash) {
-    window.history.replaceState(null, '', path);
+    window.history.replaceState(null, '', `${path}${search}`);
   }
 }
 

@@ -87,20 +87,24 @@ function signHomeServicePaymentToken({ transactionId, serviceType, amount, userI
 async function verifyMoneyFusionStatus(tokenOrTxId) {
   const cleanId = String(tokenOrTxId || '').trim();
   if (!cleanId) {
-    return { isPaid: false, status: 'EMPTY_ID' };
+    return { isPaid: false, isFailed: false, status: 'EMPTY_ID' };
   }
 
   try {
     const mfRes = await fetch(
       `https://pay.moneyfusion.net/paiementNotif/${encodeURIComponent(cleanId)}`,
-      { method: 'GET', headers: { Accept: 'application/json' } }
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(5000)
+      }
     );
     if (!mfRes.ok) {
-      return { isPaid: false, status: 'PENDING' };
+      return { isPaid: false, isFailed: false, status: 'PENDING' };
     }
     const rawText = await mfRes.text();
     const json = rawText ? JSON.parse(rawText) : {};
-    const pData = json.data || json;
+    const pData = json.data && typeof json.data === 'object' ? json.data : json;
     const rawStatut = String(pData.statut ?? json.statut ?? '')
       .trim()
       .toLowerCase();
@@ -110,17 +114,27 @@ async function verifyMoneyFusionStatus(tokenOrTxId) {
     ).trim();
 
     const isPaid =
-      (rawStatut === 'paid' || rawStatut === 'success' || rawStatut === 'completed') &&
+      ['paid', 'success', 'completed', 'payé'].includes(rawStatut) &&
       (montant > 0 || Boolean(numeroTransaction));
+
+    const isFailed = [
+      'cancel',
+      'cancelled',
+      'failed',
+      'echec',
+      'refused',
+      'no paid'
+    ].includes(rawStatut);
 
     return {
       isPaid,
-      status: isPaid ? 'SUCCESS' : 'PENDING',
+      isFailed,
+      status: isPaid ? 'SUCCESS' : isFailed ? 'FAILED' : 'PENDING',
       transactionNumber: numeroTransaction,
       token: pData.tokenPay || pData._id || cleanId
     };
   } catch {
-    return { isPaid: false, status: 'PENDING' };
+    return { isPaid: false, isFailed: false, status: 'PENDING' };
   }
 }
 
@@ -160,7 +174,7 @@ export default async function handler(req, res) {
           ? catalogItem.clientPrice
           : passedAmount;
 
-    if ((!catalogItem && resolvedAmount <= 0) || !transactionId || !userId) {
+    if ((!catalogItem && resolvedAmount <= 0) || (!transactionId && !token) || !userId) {
       return sendJson(res, 400, {
         paid: false,
         error: 'Paramètres de vérification invalides.'
@@ -168,18 +182,33 @@ export default async function handler(req, res) {
     }
 
     if (mode === 'moneyfusion') {
-      const mfCheck = await verifyMoneyFusionStatus(String(token || transactionId));
+      const candidates = [String(token || '').trim(), String(transactionId || '').trim()].filter(
+        (val, idx, arr) => Boolean(val) && arr.indexOf(val) === idx
+      );
+      let mfCheck = { isPaid: false, isFailed: false, status: 'PENDING', transactionNumber: '', token: '' };
+      for (const candidate of candidates) {
+        const resCheck = await verifyMoneyFusionStatus(candidate);
+        mfCheck = resCheck;
+        if (resCheck.isPaid || resCheck.isFailed) {
+          break;
+        }
+      }
+
       if (!mfCheck.isPaid) {
-        return sendJson(res, 402, {
+        return sendJson(res, 200, {
           paid: false,
+          failed: mfCheck.isFailed,
           status: mfCheck.status,
-          error: 'Paiement non confirmé par Money Fusion.'
+          error: mfCheck.isFailed
+            ? 'Le paiement a été annulé ou refusé par Money Fusion.'
+            : 'Paiement en attente de confirmation par Money Fusion.'
         });
       }
 
       return sendJson(res, 200, {
         paid: true,
-        paymentRef: String(mfCheck.transactionNumber || mfCheck.token || transactionId),
+        status: 'SUCCESS',
+        paymentRef: String(mfCheck.transactionNumber || mfCheck.token || transactionId || token),
         amount: resolvedAmount,
         serviceType,
         verifiedAt: new Date().toISOString()

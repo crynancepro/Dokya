@@ -169,6 +169,9 @@ export interface ServiceOrder {
   payoutDone?: boolean;
   paymentMethod: string;
   paymentRef: string;
+  pendingPaymentToken?: string;
+  pendingTxId?: string;
+  pendingPaymentMethod?: string;
   paidAt?: string;
   providerId: string | null;
   providerName?: string | null;

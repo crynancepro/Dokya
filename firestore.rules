@@ -257,6 +257,18 @@ service cloud.firestore {
           getAfter(/databases/$(database)/documents/users/$(resource.data.providerId)).data.lastCreditedOrderId == orderId
         )
       ) || (
+        // Step 0c: Client saves pending Money Fusion token/txId before completing online checkout
+        isSignedIn() &&
+        resource.data.clientId == request.auth.uid &&
+        resource.data.get('hasPaidOnline', true) == false &&
+        resource.data.status in ['paid_pending_dispatch', 'accepted', 'arrived', 'in_progress', 'completed'] &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'pendingPaymentToken', 'pendingTxId', 'pendingPaymentMethod', 'updatedAt'
+        ]) &&
+        (!('pendingPaymentToken' in request.resource.data) || (request.resource.data.pendingPaymentToken is string && request.resource.data.pendingPaymentToken.size() <= 160)) &&
+        (!('pendingTxId' in request.resource.data) || (request.resource.data.pendingTxId is string && request.resource.data.pendingTxId.size() <= 160)) &&
+        (!('pendingPaymentMethod' in request.resource.data) || (request.resource.data.pendingPaymentMethod is string && request.resource.data.pendingPaymentMethod.size() <= 120))
+      ) || (
         // Step 1: Eligible non-suspended provider accepts order
         isSignedIn() &&
         isNotSuspended() &&

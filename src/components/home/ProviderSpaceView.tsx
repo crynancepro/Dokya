@@ -731,7 +731,8 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                             <div>
                               <p className="text-xs font-semibold text-slate-500">
                                 <span className="font-mono">{order.id}</span> ·{' '}
-                                {order.hasPaidOnline !== false ? (
+                                {order.paymentStatus === 'paid' ||
+                                (order.hasPaidOnline !== false && order.paymentStatus !== 'pending') ? (
                                   <span className="text-emerald-600 font-bold">
                                     Paiement en ligne validé (Séquestre OK)
                                   </span>
@@ -949,7 +950,8 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
 
                             {/* Live Payment Status Banner */}
                             {isActive && (
-                              mission.hasPaidOnline !== false ? (
+                              mission.paymentStatus === 'paid' ||
+                              (mission.hasPaidOnline !== false && mission.paymentStatus !== 'pending') ? (
                                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-emerald-800 flex items-center gap-2">
                                   <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                                   <span>Paiement en ligne validé (Séquestre OK)</span>
