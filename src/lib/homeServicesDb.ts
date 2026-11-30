@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocFromServer,
+  increment,
   onSnapshot,
   query,
   runTransaction,
@@ -518,6 +519,11 @@ export async function confirmPendingOrderOnlinePayment(
   const orderRef = doc(db, 'service_orders', orderId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
   const nowIso = new Date().toISOString();
+  const safePaymentMethod = (params.paymentMethod || '').trim() || 'Mobile Money (Money Fusion)';
+  const safePaymentRef =
+    params.paymentRef && params.paymentRef.trim().length >= 4
+      ? params.paymentRef.trim()
+      : `MF-${orderId}`;
 
   try {
     await runTransaction(db, async (tx) => {
@@ -535,50 +541,36 @@ export async function confirmPendingOrderOnlinePayment(
       }
 
       if (order.status === 'completed' && order.payoutDone !== true) {
-        const revenueSnap = await tx.get(revenueRef);
-        let providerRef = null;
-        let providerSnap = null;
-        if (order.providerId) {
-          providerRef = doc(db, 'users', order.providerId);
-          providerSnap = await tx.get(providerRef);
-        }
-
         tx.update(orderRef, {
           hasPaidOnline: true,
           paymentStatus: 'paid',
           escrowStatus: 'released',
           payoutDone: true,
-          paymentMethod: params.paymentMethod,
-          paymentRef: params.paymentRef,
+          paymentMethod: safePaymentMethod,
+          paymentRef: safePaymentRef,
           paidAt: nowIso,
           updatedAt: nowIso
         });
 
-        if (providerRef && providerSnap && providerSnap.exists()) {
-          const pData = providerSnap.data() as Partial<HomeUserAccount>;
-          if (pData.lastCreditedOrderId !== orderId) {
-            const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
-            const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
-            tx.update(providerRef, {
-              walletBalance: prevBal + order.providerShare,
-              totalEarned: prevEarned + order.providerShare,
-              lastCreditedOrderId: orderId,
-              updatedAt: nowIso
-            });
-          }
+        if (order.providerId) {
+          const shareAmount = Number(order.providerShare) || 0;
+          tx.update(doc(db, 'users', order.providerId), {
+            walletBalance: increment(shareAmount),
+            totalEarned: increment(shareAmount),
+            lastCreditedOrderId: orderId,
+            updatedAt: nowIso
+          });
         }
 
-        if (!revenueSnap.exists()) {
-          const revenueDoc: PlatformRevenue = {
-            id: orderId,
-            orderId,
-            serviceType: order.serviceType,
-            amount: order.commissionAmount,
-            providerId: order.providerId || null,
-            createdAt: nowIso
-          };
-          tx.set(revenueRef, revenueDoc);
-        }
+        const revenueDoc: PlatformRevenue = {
+          id: orderId,
+          orderId,
+          serviceType: order.serviceType,
+          amount: Number(order.commissionAmount) || 0,
+          providerId: order.providerId || null,
+          createdAt: nowIso
+        };
+        tx.set(revenueRef, revenueDoc);
         return;
       }
 
@@ -586,8 +578,8 @@ export async function confirmPendingOrderOnlinePayment(
         hasPaidOnline: true,
         paymentStatus: 'paid',
         escrowStatus: order.status === 'completed' ? 'released' : 'held',
-        paymentMethod: params.paymentMethod,
-        paymentRef: params.paymentRef,
+        paymentMethod: safePaymentMethod,
+        paymentRef: safePaymentRef,
         paidAt: nowIso,
         updatedAt: nowIso
       });
@@ -804,10 +796,7 @@ export async function completeMissionAndReleaseEscrow(
         return { creditedAmount: 0, isPaidOnline: false, durationSeconds };
       }
 
-      const [providerSnap, revenueSnap] = await Promise.all([
-        tx.get(providerRef),
-        tx.get(revenueRef)
-      ]);
+      const providerSnap = await tx.get(providerRef);
       if (!providerSnap.exists()) throw new Error('Compte prestataire introuvable.');
       const pData = providerSnap.data() as Partial<HomeUserAccount>;
       const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
@@ -832,17 +821,15 @@ export async function completeMissionAndReleaseEscrow(
         });
       }
 
-      if (!revenueSnap.exists()) {
-        const revenueDoc: PlatformRevenue = {
-          id: orderId,
-          orderId,
-          serviceType: order.serviceType,
-          amount: order.commissionAmount,
-          providerId,
-          createdAt: nowIso
-        };
-        tx.set(revenueRef, revenueDoc);
-      }
+      const revenueDoc: PlatformRevenue = {
+        id: orderId,
+        orderId,
+        serviceType: order.serviceType,
+        amount: order.commissionAmount,
+        providerId,
+        createdAt: nowIso
+      };
+      tx.set(revenueRef, revenueDoc);
 
       return { creditedAmount: order.providerShare, isPaidOnline: true, durationSeconds };
     });
