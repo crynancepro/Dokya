@@ -26,7 +26,6 @@ import {
   Calendar,
   Save,
   X,
-  Camera,
   Timer,
   LocateFixed,
   AlertTriangle
@@ -651,7 +650,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       {activeOrdersCount} réservation{activeOrdersCount > 1 ? 's' : ''} active{activeOrdersCount > 1 ? 's' : ''}
                     </p>
                     <p className="text-sm font-bold text-slate-900">
-                      Suivez l’intervention et les preuves vidéo en direct
+                      Suivez l’intervention de votre prestataire en direct
                     </p>
                   </div>
                   <button
@@ -960,7 +959,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 <div className="rounded-xl bg-[#F5F7FA] border border-slate-200 p-3.5 text-xs text-slate-600 flex items-start gap-2.5">
                   <Lock className="w-4 h-4 text-[#0052D4] shrink-0 mt-0.5" />
                   <span>
-                    Le prestataire filme obligatoirement une vidéo de 10s à son arrivée et une vidéo de 10s à la fin que vous recevez directement dans « Mes Réservations ».
+                    Suivez chaque étape de la mission en temps réel (arrivée, chronomètre d’intervention et clôture). Vos fonds restent protégés en séquestre jusqu’à la fin du service.
                   </span>
                 </div>
 
@@ -1000,7 +999,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   <div>
                     <h1 className="text-lg sm:text-xl font-extrabold">Mes Réservations</h1>
                     <p className="text-xs text-blue-100">
-                      Suivi en temps réel et preuves vidéo d’intervention
+                      Suivi en temps réel de vos interventions
                     </p>
                   </div>
                   <span className="font-mono text-xs font-bold text-blue-100 tabular-nums">
@@ -1113,87 +1112,16 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                           )
                         )}
 
-                        {/* Before / After Proof Photos sent by Provider */}
-                        {(order.beforePhotoUrl ||
-                          order.afterPhotoUrl ||
-                          order.arrivalVideoUrl ||
-                          order.completionVideoUrl ||
-                          (typeof order.durationSeconds === 'number' && order.durationSeconds > 0)) && (
-                          <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200 p-4 space-y-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <p className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
-                                <Camera className="w-4 h-4 text-[#0052D4]" />
-                                <span>Preuves photo du prestataire</span>
-                              </p>
-                              {typeof order.durationSeconds === 'number' && order.durationSeconds > 0 && (
-                                <span className="inline-flex items-center gap-1 text-xs font-mono font-bold text-slate-700">
-                                  <Timer className="w-3.5 h-3.5 text-[#0052D4]" />
-                                  <span>Durée : {formatDurationHMS(order.durationSeconds)}</span>
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              {order.beforePhotoUrl ? (
-                                <a
-                                  href={order.beforePhotoUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="space-y-1.5 block group"
-                                >
-                                  <p className="text-[11px] font-bold text-slate-600">
-                                    1. Photo Avant le service
-                                  </p>
-                                  <img
-                                    src={order.beforePhotoUrl}
-                                    alt="Preuve photo avant le service"
-                                    className="w-full rounded-xl bg-slate-200 aspect-[4/3] object-cover border border-slate-200 group-hover:opacity-95 transition-opacity"
-                                  />
-                                </a>
-                              ) : order.arrivalVideoUrl ? (
-                                <div className="space-y-1.5">
-                                  <p className="text-[11px] font-bold text-slate-600">
-                                    1. Preuve d’arrivée (Avant)
-                                  </p>
-                                  <video
-                                    src={order.arrivalVideoUrl}
-                                    controls
-                                    playsInline
-                                    className="w-full rounded-xl bg-black aspect-video object-cover border border-slate-200"
-                                  />
-                                </div>
-                              ) : null}
-
-                              {order.afterPhotoUrl ? (
-                                <a
-                                  href={order.afterPhotoUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="space-y-1.5 block group"
-                                >
-                                  <p className="text-[11px] font-bold text-emerald-700">
-                                    2. Photo Après le service
-                                  </p>
-                                  <img
-                                    src={order.afterPhotoUrl}
-                                    alt="Preuve photo après le service"
-                                    className="w-full rounded-xl bg-slate-200 aspect-[4/3] object-cover border border-emerald-200 group-hover:opacity-95 transition-opacity"
-                                  />
-                                </a>
-                              ) : order.completionVideoUrl ? (
-                                <div className="space-y-1.5">
-                                  <p className="text-[11px] font-bold text-emerald-700">
-                                    2. Preuve de clôture (Après)
-                                  </p>
-                                  <video
-                                    src={order.completionVideoUrl}
-                                    controls
-                                    playsInline
-                                    className="w-full rounded-xl bg-black aspect-video object-cover border border-emerald-200"
-                                  />
-                                </div>
-                              ) : null}
-                            </div>
+                        {/* Elapsed service duration recorded on completion */}
+                        {typeof order.durationSeconds === 'number' && order.durationSeconds > 0 && (
+                          <div className="rounded-xl bg-[#F5F7FA] border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-slate-600 flex items-center gap-1.5">
+                              <Timer className="w-4 h-4 text-[#0052D4]" />
+                              <span>Durée d’intervention</span>
+                            </span>
+                            <span className="font-mono font-extrabold text-slate-900">
+                              {formatDurationHMS(order.durationSeconds)}
+                            </span>
                           </div>
                         )}
 

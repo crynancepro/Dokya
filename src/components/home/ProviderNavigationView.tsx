@@ -14,16 +14,13 @@ import {
   MapPin,
   ShieldCheck,
   AlertTriangle,
-  Camera,
   CheckCircle2,
   Loader2,
   Car,
   Sparkles,
   Play,
   Timer,
-  ExternalLink,
-  Lock,
-  RotateCcw
+  ExternalLink
 } from 'lucide-react';
 import {
   HomeUserAccount,
@@ -35,11 +32,8 @@ import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import {
   completeMissionAndReleaseEscrow,
   markProviderArrived,
-  saveProviderAfterPhoto,
-  saveProviderBeforePhoto,
   startProviderService
 } from '../../lib/homeServicesDb';
-import { PhotoCaptureModal } from './PhotoCaptureModal';
 
 interface ProviderNavigationViewProps {
   mission: ServiceOrder;
@@ -169,10 +163,6 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     durationText: string;
   } | null>(null);
 
-  const [photoModalState, setPhotoModalState] = useState<{
-    step: 'before' | 'after';
-    file: File | null;
-  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(() => {
@@ -183,7 +173,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     return mission.durationSeconds || 0;
   });
 
-  // Live stopwatch ticking every second during Step 3/4 (in_progress)
+  // Live stopwatch ticking every second during Step 2 -> Step 3 (in_progress)
   useEffect(() => {
     if (mission.status !== 'in_progress' || !mission.startedAt) {
       if (typeof mission.durationSeconds === 'number') {
@@ -290,19 +280,12 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     mission.paymentStatus === 'paid' ||
     (mission.hasPaidOnline !== false && mission.paymentStatus !== 'pending');
 
-  const hasBeforePhoto = Boolean(mission.beforePhotoUrl && mission.beforePhotoUrl.length >= 10);
-  const hasAfterPhoto = Boolean(mission.afterPhotoUrl && mission.afterPhotoUrl.length >= 10);
-
   const currentStepNumber =
     mission.status === 'accepted'
       ? 1
-      : mission.status === 'arrived' && !hasBeforePhoto
+      : mission.status === 'arrived'
         ? 2
-        : mission.status === 'arrived' && hasBeforePhoto
-          ? 3
-          : mission.status === 'in_progress'
-            ? 4
-            : 4;
+        : 3;
 
   // ÉTAPE 1 : Confirmer l'arrivée
   const handleConfirmArrival = async () => {
@@ -317,28 +300,8 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     }
   };
 
-  // ÉTAPE 2 : Photo Avant sauvegardée immédiatement dans Firestore
-  const handleBeforePhotoUploaded = async (photoUrl: string) => {
-    setSubmitting(true);
-    setErrorMsg(null);
-    try {
-      await saveProviderBeforePhoto(mission.id, photoUrl);
-      setPhotoModalState(null);
-    } catch (err: any) {
-      const msg = err?.message || 'Impossible de sauvegarder la photo avant.';
-      setErrorMsg(msg);
-      throw new Error(msg);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // ÉTAPE 3 : Démarrer le service + Chronomètre
+  // ÉTAPE 2 : Démarrer le service + Chronomètre en direct
   const handleStartService = async () => {
-    if (!hasBeforePhoto) {
-      setErrorMsg('Prenez et validez d’abord la photo avant le début du travail.');
-      return;
-    }
     setErrorMsg(null);
     setSubmitting(true);
     try {
@@ -350,35 +313,14 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     }
   };
 
-  // ÉTAPE 4a : Photo Après sauvegardée immédiatement dans Firestore
-  const handleAfterPhotoUploaded = async (photoUrl: string) => {
-    setSubmitting(true);
-    setErrorMsg(null);
-    try {
-      await saveProviderAfterPhoto(mission.id, photoUrl);
-      setPhotoModalState(null);
-    } catch (err: any) {
-      const msg = err?.message || 'Erreur lors de la sauvegarde de la photo finale.';
-      setErrorMsg(msg);
-      throw new Error(msg);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // ÉTAPE 4b : Terminer le service + arrêter chronomètre
+  // ÉTAPE 3 : Terminer le service + arrêter chronomètre + libérer ou attendre paiement
   const handleFinishWork = async () => {
     setErrorMsg(null);
-    if (!hasAfterPhoto) {
-      setErrorMsg('Prenez d’abord la photo après service avec votre caméra.');
-      return;
-    }
     setSubmitting(true);
     try {
       const { creditedAmount, isPaidOnline: paid } = await completeMissionAndReleaseEscrow(
         mission.id,
-        account.uid,
-        mission.afterPhotoUrl
+        account.uid
       );
       onMissionCompleted(creditedAmount, paid, mission.providerShare);
     } catch (err: any) {
@@ -386,17 +328,6 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleDirectCameraCapture = (
-    step: 'before' | 'after',
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setErrorMsg(null);
-    setPhotoModalState({ step, file });
   };
 
   return (
@@ -448,8 +379,8 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                   {mission.status === 'accepted'
                     ? 'Étape 1 · En route vers le client'
                     : mission.status === 'arrived'
-                      ? 'Étape 2 & 3 · Sur place'
-                      : 'Étape 4 · Service en cours'}
+                      ? 'Étape 2 · Arrivé sur place'
+                      : 'Étape 3 · Service en cours'}
                 </p>
                 <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
                   {mission.clientName}
@@ -546,7 +477,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
         </div>
       )}
 
-      {/* STRICT 4-STEP EXECUTION COCKPIT */}
+      {/* FLUID 3-STEP EXECUTION COCKPIT */}
       <div className="flex-1 bg-white rounded-t-3xl -mt-3 relative z-10 border-t border-slate-200 shadow-2xl">
         <div className="max-w-3xl mx-auto p-5 sm:p-6 space-y-5">
           <div className="w-12 h-1.5 rounded-full bg-slate-200 mx-auto" />
@@ -557,13 +488,12 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
             </div>
           )}
 
-          {/* 4-STEP PROGRESS INDICATOR */}
-          <div className="grid grid-cols-4 gap-2 text-center">
+          {/* 3-STEP PROGRESS INDICATOR */}
+          <div className="grid grid-cols-3 gap-2 text-center">
             {[
               { step: 1, label: 'Arrivée', done: mission.status !== 'accepted' },
-              { step: 2, label: 'Photo Avant', done: hasBeforePhoto },
-              { step: 3, label: 'Service', done: mission.status === 'in_progress' || mission.status === 'completed' },
-              { step: 4, label: 'Photo Après', done: hasAfterPhoto && mission.status === 'completed' }
+              { step: 2, label: 'Démarrage', done: mission.status === 'in_progress' || mission.status === 'completed' },
+              { step: 3, label: 'Clôture', done: mission.status === 'completed' }
             ].map((item) => {
               const active = currentStepNumber === item.step && !item.done;
               return (
@@ -578,7 +508,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                   }`}
                 >
                   <p className="font-mono text-[11px] font-extrabold">0{item.step}</p>
-                  <p className="text-[11px] font-bold truncate mt-0.5">{item.label}</p>
+                  <p className="text-xs font-bold truncate mt-0.5">{item.label}</p>
                 </div>
               );
             })}
@@ -593,10 +523,10 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 </div>
                 <div>
                   <p className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
-                    Chronomètre d’intervention
+                    Chronomètre en direct
                   </p>
                   <p className="text-xs text-blue-100 mt-0.5">
-                    Service en cours · Enregistré automatiquement à la clôture
+                    Service en cours · Durée enregistrée à la clôture
                   </p>
                 </div>
               </div>
@@ -606,76 +536,11 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
             </div>
           )}
 
-          {/* PHOTO PROOFS PREVIEW STRIP */}
-          {(hasBeforePhoto || hasAfterPhoto) && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {hasBeforePhoto && (
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 flex items-center gap-3">
-                  <img
-                    src={mission.beforePhotoUrl}
-                    alt="Photo avant service"
-                    className="w-16 h-16 rounded-xl object-cover border border-emerald-200 shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>Photo Avant validée</span>
-                    </p>
-                    {mission.status === 'arrived' && (
-                      <label className="relative overflow-hidden mt-1 text-[11px] font-bold text-[#0052D4] hover:underline inline-flex items-center gap-1 cursor-pointer">
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          disabled={submitting}
-                          onChange={(e) => handleDirectCameraCapture('before', e)}
-                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                        />
-                        <RotateCcw className="w-3 h-3" />
-                        <span>Reprendre</span>
-                      </label>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {hasAfterPhoto && (
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 flex items-center gap-3">
-                  <img
-                    src={mission.afterPhotoUrl}
-                    alt="Photo après service"
-                    className="w-16 h-16 rounded-xl object-cover border border-emerald-200 shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>Photo Après validée</span>
-                    </p>
-                    {mission.status === 'in_progress' && (
-                      <label className="relative overflow-hidden mt-1 text-[11px] font-bold text-[#0052D4] hover:underline inline-flex items-center gap-1 cursor-pointer">
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          disabled={submitting}
-                          onChange={(e) => handleDirectCameraCapture('after', e)}
-                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                        />
-                        <RotateCcw className="w-3 h-3" />
-                        <span>Reprendre</span>
-                      </label>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* STEP 1 ACTION: JE SUIS ARRIVÉ */}
           {mission.status === 'accepted' && (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <p className="text-xs font-semibold text-slate-600">
-                Étape 1 : Une fois arrivé devant le client, validez votre arrivée avant de prendre la photo initiale.
+                Étape 1 : Vous disposez de toutes les coordonnées du client ci-dessus. Une fois sur place, confirmez votre arrivée.
               </p>
               <button
                 type="button"
@@ -695,54 +560,20 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
             </div>
           )}
 
-          {/* STEP 2 & 3 ACTIONS: PHOTO AVANT -> DÉMARRER LE SERVICE + CHRONOMÈTRE */}
+          {/* STEP 2 ACTION: DÉMARRER LE SERVICE + CHRONOMÈTRE */}
           {mission.status === 'arrived' && (
             <div className="space-y-3">
-              {!hasBeforePhoto && (
-                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs font-semibold text-amber-900 flex items-start gap-2.5">
-                  <Camera className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    Étape 2 obligatoire : prenez 1 photo avec la caméra de votre téléphone avant le début du travail pour débloquer le démarrage du service.
-                  </span>
-                </div>
-              )}
-
-              <label
-                className={`relative overflow-hidden w-full min-h-[52px] rounded-2xl text-sm sm:text-base font-extrabold flex items-center justify-center gap-2.5 transition-colors cursor-pointer ${
-                  submitting ? 'opacity-60 pointer-events-none' : ''
-                } ${
-                  hasBeforePhoto
-                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300'
-                    : 'bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] hover:opacity-95 text-white shadow-md'
-                }`}
-              >
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  disabled={submitting}
-                  onChange={(e) => handleDirectCameraCapture('before', e)}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                />
-                <Camera className="w-5 h-5" />
-                <span>
-                  {hasBeforePhoto ? 'Photo avant enregistrée (Reprendre)' : 'Prendre la photo avant'}
-                </span>
-              </label>
-
+              <p className="text-xs font-semibold text-slate-600">
+                Étape 2 : Lancez le service pour déclencher le chronomètre en direct.
+              </p>
               <button
                 type="button"
-                disabled={submitting || !hasBeforePhoto}
+                disabled={submitting}
                 onClick={handleStartService}
-                className="w-full min-h-[56px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                className="w-full min-h-[56px] rounded-2xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-60"
               >
                 {submitting ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
-                ) : !hasBeforePhoto ? (
-                  <>
-                    <Lock className="w-5 h-5" />
-                    <span>Démarrer le service (Photo avant requise)</span>
-                  </>
                 ) : (
                   <>
                     <Play className="w-5 h-5" />
@@ -753,71 +584,34 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
             </div>
           )}
 
-          {/* STEP 4 ACTIONS: PHOTO APRÈS -> TERMINER LE SERVICE */}
+          {/* STEP 3 ACTION: TERMINER LE SERVICE */}
           {mission.status === 'in_progress' && (
             <div className="space-y-3">
-              {!hasAfterPhoto && (
-                <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5 text-xs font-semibold text-blue-900 flex items-start gap-2.5">
-                  <Camera className="w-4 h-4 text-[#0052D4] shrink-0 mt-0.5" />
-                  <span>
-                    Étape 4 : lorsque votre travail est terminé, prenez 1 photo après le service avec la caméra de votre téléphone pour clôturer et recevoir vos gains.
-                  </span>
-                </div>
-              )}
-
-              {hasAfterPhoto && !isPaidOnline && (
+              {!isPaidOnline && (
                 <div className="rounded-xl bg-orange-50 border border-orange-300 p-3.5 text-xs font-semibold text-orange-900 flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
                   <span>
-                    Photo finale enregistrée ! Paiement en attente du client : vos{' '}
-                    <strong className="font-mono">+{formatFCFA(mission.providerShare)}</strong> seront crédités automatiquement dès validation du paiement client.
+                    Paiement en attente du client : vos{' '}
+                    <strong className="font-mono">+{formatFCFA(mission.providerShare)}</strong> seront crédités automatiquement sur votre Wallet dès validation du paiement Money Fusion.
                   </span>
                 </div>
               )}
 
-              <label
-                className={`relative overflow-hidden w-full min-h-[52px] rounded-2xl text-sm sm:text-base font-extrabold flex items-center justify-center gap-2.5 transition-colors cursor-pointer ${
-                  submitting ? 'opacity-60 pointer-events-none' : ''
-                } ${
-                  hasAfterPhoto
-                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300'
-                    : 'bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] hover:opacity-95 text-white shadow-md'
-                }`}
-              >
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  disabled={submitting}
-                  onChange={(e) => handleDirectCameraCapture('after', e)}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                />
-                <Camera className="w-5 h-5" />
-                <span>
-                  {hasAfterPhoto ? 'Photo après enregistrée (Reprendre)' : 'Prendre la photo après'}
-                </span>
-              </label>
-
               <button
                 type="button"
-                disabled={submitting || !hasAfterPhoto}
+                disabled={submitting}
                 onClick={handleFinishWork}
-                className="w-full min-h-[56px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                className="w-full min-h-[56px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-60"
               >
                 {submitting ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
-                ) : !hasAfterPhoto ? (
-                  <>
-                    <Lock className="w-5 h-5" />
-                    <span>Terminer le service (Photo après requise)</span>
-                  </>
                 ) : (
                   <>
                     <CheckCircle2 className="w-5 h-5" />
                     <span>
                       {isPaidOnline
                         ? `Terminer le service (+${formatFCFA(mission.providerShare)})`
-                        : 'Terminer le service (paiement en attente)'}
+                        : 'Terminer le service (Paiement en attente du client)'}
                     </span>
                   </>
                 )}
@@ -826,22 +620,6 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
           )}
         </div>
       </div>
-
-      {/* BEFORE / AFTER PHOTO CONFIRMATION MODAL */}
-      {photoModalState && (
-        <PhotoCaptureModal
-          isOpen={Boolean(photoModalState)}
-          orderId={mission.id}
-          step={photoModalState.step}
-          initialFile={photoModalState.file}
-          onClose={() => setPhotoModalState(null)}
-          onUploaded={(url) =>
-            photoModalState.step === 'before'
-              ? handleBeforePhotoUploaded(url)
-              : handleAfterPhotoUploaded(url)
-          }
-        />
-      )}
     </div>
   );
 };

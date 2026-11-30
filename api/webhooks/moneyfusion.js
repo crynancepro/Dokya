@@ -169,7 +169,7 @@ async function findHomeServiceBookingId(db, candidates) {
   return null;
 }
 
-function resolvePayoutAmounts(orderData, providerData) {
+function resolvePayoutAmounts(orderData, providerData, pricingSettings) {
   const storedShare = Math.round(Number(orderData?.providerShare || 0));
   const rawStoredCommission = orderData?.commissionAmount;
   const storedCommission =
@@ -185,12 +185,31 @@ function resolvePayoutAmounts(orderData, providerData) {
   }
 
   const serviceKey = String(orderData?.serviceType || '').trim();
-  if (CATALOG_SHARES[serviceKey]) {
-    return CATALOG_SHARES[serviceKey];
-  }
   const providerRole = String(providerData?.role || '').trim();
-  if (providerRole === 'cleaner') return CATALOG_SHARES.home_cleaning;
-  if (providerRole === 'operator') return CATALOG_SHARES.car_wash;
+  const resolvedServiceKey =
+    serviceKey === 'car_wash' || serviceKey === 'home_cleaning'
+      ? serviceKey
+      : providerRole === 'cleaner'
+        ? 'home_cleaning'
+        : providerRole === 'operator'
+          ? 'car_wash'
+          : '';
+
+  if (resolvedServiceKey && pricingSettings && pricingSettings[resolvedServiceKey]) {
+    const dyn = pricingSettings[resolvedServiceKey];
+    const dynShare = Math.round(Number(dyn.providerShare || 0));
+    const dynComm = Math.round(Number(dyn.commissionAmount || 0));
+    if (dynShare > 0) {
+      return {
+        providerShare: dynShare,
+        commissionAmount: Number.isFinite(dynComm) && dynComm >= 0 ? dynComm : 0
+      };
+    }
+  }
+
+  if (resolvedServiceKey && CATALOG_SHARES[resolvedServiceKey]) {
+    return CATALOG_SHARES[resolvedServiceKey];
+  }
 
   return {
     providerShare: storedShare > 0 ? storedShare : 1250,
@@ -201,6 +220,7 @@ function resolvePayoutAmounts(orderData, providerData) {
 async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
   const orderRef = db.collection('service_orders').doc(bookingId);
   const revenueRef = db.collection('platform_revenues').doc(bookingId);
+  const pricingRef = db.collection('settings').doc('pricing');
   const nowIso = new Date().toISOString();
 
   return await db.runTransaction(async (tx) => {
@@ -211,6 +231,7 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
 
     const booking = orderSnap.data() || {};
     const revenueSnap = await tx.get(revenueRef);
+    const pricingSnap = await tx.get(pricingRef);
 
     let providerRef = null;
     let providerSnap = null;
@@ -263,7 +284,8 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
     }
 
     const providerData = providerSnap && providerSnap.exists ? providerSnap.data() || {} : null;
-    const { providerShare, commissionAmount } = resolvePayoutAmounts(booking, providerData);
+    const pricingData = pricingSnap && pricingSnap.exists ? pricingSnap.data() || null : null;
+    const { providerShare, commissionAmount } = resolvePayoutAmounts(booking, providerData, pricingData);
     const alreadyCreditedToProvider =
       providerData && providerData.lastCreditedOrderId === bookingId;
 

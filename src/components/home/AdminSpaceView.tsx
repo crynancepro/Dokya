@@ -21,10 +21,8 @@ import {
   X,
   RotateCcw,
   Check,
-  Camera,
   Trash2,
   Star,
-  ExternalLink,
   Timer,
   ShieldAlert,
   Tag,
@@ -127,17 +125,6 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
   });
   const [savingPricing, setSavingPricing] = useState(false);
-
-  // Integrated Photo/Media Proof Viewer Modal
-  const [activeMedia, setActiveMedia] = useState<{
-    orderId: string;
-    label: string;
-    url: string;
-    mediaType: 'image' | 'video';
-    recordedAt?: string;
-    serviceName: string;
-    providerName?: string | null;
-  } | null>(null);
 
   // Manual Balance Adjustment Modal
   const [adjustModalUser, setAdjustModalUser] = useState<HomeUserAccount | null>(null);
@@ -491,7 +478,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     { id: 'users', label: 'Contrôle Utilisateurs', badge: users.length, icon: Users },
     {
       id: 'orders',
-      label: 'Commandes, Vidéos & Litiges',
+      label: 'Commandes & Litiges',
       badge: stats.escrowCount > 0 ? stats.escrowCount : undefined,
       icon: ClipboardList
     },
@@ -1136,16 +1123,16 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
           </div>
         )}
 
-        {/* TAB 4: ORDERS, VIDEO PROOFS & DISPUTES SUPERVISION */}
+        {/* TAB 4: ORDERS & DISPUTES SUPERVISION */}
         {activeTab === 'orders' && (
           <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  Supervision des Commandes, Vidéos & Litiges ({filteredOrders.length})
+                  Supervision des Commandes & Litiges ({filteredOrders.length})
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Consultez les vidéos d’arrivée/clôture (10s) dans le lecteur intégré, débloquez ou annulez une mission en urgence.
+                  Suivez le déroulement et la durée des interventions en direct, débloquez ou annulez une mission en urgence.
                 </p>
               </div>
 
@@ -1221,57 +1208,6 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                             </span>
                           )}
                         </p>
-                        {(order.beforePhotoUrl ||
-                          order.afterPhotoUrl ||
-                          order.arrivalVideoUrl ||
-                          order.completionVideoUrl) && (
-                          <div className="flex flex-wrap gap-2 pt-1.5">
-                            {(order.beforePhotoUrl || order.arrivalVideoUrl) && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setActiveMedia({
-                                    orderId: order.id,
-                                    label: order.beforePhotoUrl
-                                      ? 'Photo Avant le service'
-                                      : 'Vidéo Arrivée (Historique)',
-                                    url: (order.beforePhotoUrl || order.arrivalVideoUrl)!,
-                                    mediaType: order.beforePhotoUrl ? 'image' : 'video',
-                                    recordedAt: order.beforePhotoCapturedAt || order.arrivalRecordedAt,
-                                    serviceName: order.serviceName,
-                                    providerName: order.providerName
-                                  })
-                                }
-                                className="min-h-[34px] px-3 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-[#0052D4] inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Camera className="w-3.5 h-3.5" />
-                                <span>{order.beforePhotoUrl ? 'Photo Avant' : 'Vidéo Arrivée'}</span>
-                              </button>
-                            )}
-                            {(order.afterPhotoUrl || order.completionVideoUrl) && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setActiveMedia({
-                                    orderId: order.id,
-                                    label: order.afterPhotoUrl
-                                      ? 'Photo Après le service'
-                                      : 'Vidéo Clôture (Historique)',
-                                    url: (order.afterPhotoUrl || order.completionVideoUrl)!,
-                                    mediaType: order.afterPhotoUrl ? 'image' : 'video',
-                                    recordedAt: order.afterPhotoCapturedAt || order.completionRecordedAt,
-                                    serviceName: order.serviceName,
-                                    providerName: order.providerName
-                                  })
-                                }
-                                className="min-h-[34px] px-3 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Camera className="w-3.5 h-3.5" />
-                                <span>{order.afterPhotoUrl ? 'Photo Après' : 'Vidéo Clôture'}</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
                         {order.refundReason && (
                           <p className="text-xs text-rose-700 font-medium">Motif litige : {order.refundReason}</p>
                         )}
@@ -1491,72 +1427,6 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
           </form>
         )}
       </main>
-
-      {/* Integrated Photo/Media Proof Viewer Modal */}
-      {activeMedia && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl rounded-3xl bg-white border border-slate-200 shadow-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-mono text-slate-500">{activeMedia.orderId}</p>
-                <h3 className="text-lg font-extrabold text-slate-900">{activeMedia.label}</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {activeMedia.serviceName}
-                  {activeMedia.providerName ? ` · Prestataire : ${activeMedia.providerName}` : ''}
-                  {activeMedia.recordedAt
-                    ? ` · Enregistrée le ${new Date(activeMedia.recordedAt).toLocaleString('fr-FR')}`
-                    : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveMedia(null)}
-                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
-                aria-label="Fermer l’aperçu"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="rounded-2xl overflow-hidden bg-black border border-slate-200 flex items-center justify-center">
-              {activeMedia.mediaType === 'video' ? (
-                <video
-                  src={activeMedia.url}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="w-full max-h-[65vh] object-contain"
-                />
-              ) : (
-                <img
-                  src={activeMedia.url}
-                  alt={activeMedia.label}
-                  className="w-full max-h-[65vh] object-contain"
-                />
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <a
-                href={activeMedia.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0052D4] hover:underline"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Ouvrir dans un nouvel onglet</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => setActiveMedia(null)}
-                className="min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
-              >
-                Fermer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Manual Balance Adjustment Modal */}
       {adjustModalUser && (

@@ -174,17 +174,7 @@ export interface ServiceOrder {
   providerName?: string | null;
   providerPhone?: string | null;
   arrivedAt?: string;
-  beforePhotoUrl?: string;
-  beforePhotoCapturedAt?: string;
-  afterPhotoUrl?: string;
-  afterPhotoCapturedAt?: string;
   durationSeconds?: number;
-  arrivalVideoUrl?: string;
-  arrivalRecordedAt?: string;
-  completionVideoUrl?: string;
-  completionRecordedAt?: string;
-  submittedPin?: string;
-  submittedPinHash?: string;
   forceValidatedByAdmin?: boolean;
   refundReason?: string;
   createdAt: string;

@@ -30,7 +30,6 @@ import {
   AlertCircle,
   X,
   Navigation,
-  Camera,
   AlertTriangle,
   Lock,
   Eye,
@@ -880,20 +879,18 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               </div>
                             </div>
 
-                            {/* Mission structured details (Once completed, show only client name, date, amount earned, and duration) */}
+                            {/* Mission structured details (Once completed, show only client name, service performed, date, amount earned, and duration) */}
                             <div className="rounded-xl bg-[#F5F7FA] p-4 space-y-2.5 text-xs">
-                              {!isFinished && (
-                                <div className="flex items-start justify-between gap-3">
-                                  <span className="text-slate-500 flex items-center gap-1.5">
-                                    <ServiceIcon className="w-3.5 h-3.5 text-[#0052D4]" />
-                                    <span>Service</span>
-                                  </span>
-                                  <span className="font-bold text-slate-900 text-right">
-                                    {mission.serviceName}
-                                    {mission.serviceDetail ? ` · ${mission.serviceDetail}` : ''}
-                                  </span>
-                                </div>
-                              )}
+                              <div className="flex items-start justify-between gap-3">
+                                <span className="text-slate-500 flex items-center gap-1.5">
+                                  <ServiceIcon className="w-3.5 h-3.5 text-[#0052D4]" />
+                                  <span>Service</span>
+                                </span>
+                                <span className="font-bold text-slate-900 text-right">
+                                  {mission.serviceName}
+                                  {!isFinished && mission.serviceDetail ? ` · ${mission.serviceDetail}` : ''}
+                                </span>
+                              </div>
 
                               <div className="flex items-start justify-between gap-3">
                                 <span className="text-slate-500 flex items-center gap-1.5">
@@ -965,7 +962,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               )
                             )}
 
-                            {/* Action Steps -> Open GPS Navigation & 4-Step Photo Workflow */}
+                            {/* Action Steps -> Open GPS Navigation & 3-Step Live Workflow */}
                             {isActive && (
                               <button
                                 type="button"
@@ -981,8 +978,8 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                   {mission.status === 'accepted'
                                     ? 'Ouvrir Navigation & « Je suis arrivé »'
                                     : mission.status === 'arrived'
-                                      ? 'Photo Avant & Démarrer le service'
-                                      : 'Chronomètre & Clôture (Photo Après)'}
+                                      ? 'Démarrer le service'
+                                      : 'Chronomètre & Terminer le service'}
                                 </span>
                               </button>
                             )}
@@ -1433,7 +1430,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                         className="rounded-xl bg-[#F5F7FA] p-3.5 flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
-                          <p className="text-sm font-bold text-slate-900 truncate">{m.clientName}</p>
+                          <p className="text-sm font-bold text-slate-900 truncate">
+                            {m.clientName} · <span className="font-semibold text-[#0052D4]">{m.serviceName}</span>
+                          </p>
                           <p className="text-xs text-slate-500 mt-0.5">
                             {new Date(missionDate).toLocaleString('fr-FR', {
                               day: '2-digit',
@@ -1504,7 +1503,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               </div>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Chaque mission clôturée avec preuve vidéo contribue automatiquement à votre réputation et votre taux de complétion sur Dokya.
+              Chaque mission clôturée contribue automatiquement à votre réputation et votre taux de complétion sur Dokya.
             </p>
             <button
               type="button"
@@ -1562,7 +1561,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
             </div>
             <div className="space-y-3 text-sm text-slate-600">
               <p>
-                <strong>Comment être crédité ?</strong> Envoyez la vidéo de fin (10s) puis cliquez directement sur « Terminer le travail ». Dès que le client a payé en ligne, vos gains sont immédiatement crédités sur votre Wallet.
+                <strong>Comment être crédité ?</strong> Validez votre arrivée, lancez le service puis cliquez sur « Terminer le service ». Dès que le client a payé en ligne, vos gains sont immédiatement crédités sur votre Wallet.
               </p>
               <p>
                 <strong>Retrait minimum :</strong> 1 000 FCFA vers Wave, Orange Money ou Crypto (validé par votre code secret à 4 chiffres).

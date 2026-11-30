@@ -620,11 +620,11 @@ export function subscribeToProviderAssignedOrders(
       const list: ServiceOrder[] = [];
       snap.forEach((d) => {
         const raw = d.data() as Omit<ServiceOrder, 'id'>;
-        const isFinished =
+        const shouldMaskPii =
+          raw.payoutDone === true ||
           raw.status === 'completed' ||
-          raw.status === 'cancelled_refunded' ||
-          raw.payoutDone === true;
-        if (isFinished) {
+          raw.status === 'cancelled_refunded';
+        if (shouldMaskPii) {
           const {
             clientLat: _lat,
             clientLng: _lng,
@@ -636,7 +636,12 @@ export function subscribeToProviderAssignedOrders(
             arrivalVideoUrl: _arrivalVideo,
             completionVideoUrl: _completionVideo,
             ...safeOrder
-          } = raw;
+          } = raw as Omit<ServiceOrder, 'id'> & {
+            beforePhotoUrl?: string;
+            afterPhotoUrl?: string;
+            arrivalVideoUrl?: string;
+            completionVideoUrl?: string;
+          };
           list.push({
             id: d.id,
             ...safeOrder,
@@ -698,28 +703,7 @@ export async function markProviderArrived(orderId: string): Promise<void> {
   }
 }
 
-// ÉTAPE 2 : Enregistrement de la photo obligatoire AVANT le début du travail
-export async function saveProviderBeforePhoto(
-  orderId: string,
-  beforePhotoUrl: string
-): Promise<void> {
-  const cleanUrl = beforePhotoUrl.trim();
-  if (cleanUrl.length < 10) {
-    throw new Error('La photo avant prestation est obligatoire.');
-  }
-  const nowIso = new Date().toISOString();
-  try {
-    await updateDoc(doc(db, 'service_orders', orderId), {
-      beforePhotoUrl: cleanUrl,
-      beforePhotoCapturedAt: nowIso,
-      updatedAt: nowIso
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
-  }
-}
-
-// ÉTAPE 3 : Démarrer le service + Chronomètre (bloqué si photo avant manquante)
+// ÉTAPE 2 : Démarrer le service + Chronomètre en direct
 export async function startProviderService(orderId: string): Promise<void> {
   const orderRef = doc(db, 'service_orders', orderId);
   const nowIso = new Date().toISOString();
@@ -731,9 +715,6 @@ export async function startProviderService(orderId: string): Promise<void> {
       if (order.status !== 'arrived') {
         throw new Error('Confirmez d’abord votre arrivée sur place.');
       }
-      if (!order.beforePhotoUrl || order.beforePhotoUrl.trim().length < 10) {
-        throw new Error('Vous devez prendre et valider la photo avant de démarrer le service.');
-      }
       tx.update(orderRef, {
         status: 'in_progress',
         startedAt: nowIso,
@@ -741,42 +722,17 @@ export async function startProviderService(orderId: string): Promise<void> {
       });
     });
   } catch (err: any) {
-    if (
-      err?.message?.includes('photo avant') ||
-      err?.message?.includes('arrivée')
-    ) {
+    if (err?.message?.includes('arrivée')) {
       throw err;
     }
     handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
   }
 }
 
-// ÉTAPE 4a : Enregistrement de la photo APRÈS le travail
-export async function saveProviderAfterPhoto(
-  orderId: string,
-  afterPhotoUrl: string
-): Promise<void> {
-  const cleanUrl = afterPhotoUrl.trim();
-  if (cleanUrl.length < 10) {
-    throw new Error('La photo après prestation est obligatoire.');
-  }
-  const nowIso = new Date().toISOString();
-  try {
-    await updateDoc(doc(db, 'service_orders', orderId), {
-      afterPhotoUrl: cleanUrl,
-      afterPhotoCapturedAt: nowIso,
-      updatedAt: nowIso
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
-  }
-}
-
-// ÉTAPE 4b : Clôture finale + arrêt du chronomètre + libération séquestre
+// ÉTAPE 3 : Clôture finale + arrêt du chronomètre + libération séquestre
 export async function completeMissionAndReleaseEscrow(
   orderId: string,
-  providerId: string,
-  afterPhotoUrl?: string
+  providerId: string
 ): Promise<{ creditedAmount: number; isPaidOnline: boolean; durationSeconds: number }> {
   const orderRef = doc(db, 'service_orders', orderId);
   const providerRef = doc(db, 'users', providerId);
@@ -797,23 +753,6 @@ export async function completeMissionAndReleaseEscrow(
         throw new Error('Vous n’êtes pas le prestataire assigné à cette mission.');
       }
 
-      const hasBeforeProof = Boolean(
-        (order.beforePhotoUrl && order.beforePhotoUrl.length >= 10) ||
-          (order.arrivalVideoUrl && order.arrivalVideoUrl.length >= 10)
-      );
-      if (!hasBeforeProof) {
-        throw new Error('La photo avant prestation est requise.');
-      }
-
-      const finalAfterPhotoUrl = (afterPhotoUrl || order.afterPhotoUrl || '').trim();
-      const hasAfterProof = Boolean(
-        finalAfterPhotoUrl.length >= 10 ||
-          (order.completionVideoUrl && order.completionVideoUrl.length >= 10)
-      );
-      if (!hasAfterProof) {
-        throw new Error('La photo après prestation est requise avant de terminer le service.');
-      }
-
       const startedMs = order.startedAt ? new Date(order.startedAt).getTime() : NaN;
       const durationSeconds = Number.isFinite(startedMs)
         ? Math.max(0, Math.round((nowMs - startedMs) / 1000))
@@ -823,21 +762,12 @@ export async function completeMissionAndReleaseEscrow(
         order.paymentStatus === 'paid' ||
         (order.hasPaidOnline !== false && order.paymentStatus !== 'pending');
 
-      const afterPhotoFields =
-        finalAfterPhotoUrl.length >= 10
-          ? {
-              afterPhotoUrl: finalAfterPhotoUrl,
-              afterPhotoCapturedAt: order.afterPhotoCapturedAt || nowIso
-            }
-          : {};
-
       if (!isPaidOnline) {
         tx.update(orderRef, {
           status: 'completed',
           paymentStatus: order.paymentStatus || 'pending',
           escrowStatus: 'pending',
           payoutDone: false,
-          ...afterPhotoFields,
           durationSeconds,
           completedAt: nowIso,
           updatedAt: nowIso
@@ -859,7 +789,6 @@ export async function completeMissionAndReleaseEscrow(
         paymentStatus: 'paid',
         escrowStatus: 'released',
         payoutDone: true,
-        ...afterPhotoFields,
         durationSeconds,
         completedAt: nowIso,
         updatedAt: nowIso
@@ -890,7 +819,6 @@ export async function completeMissionAndReleaseEscrow(
     });
   } catch (err: any) {
     if (
-      err?.message?.includes('photo') ||
       err?.message?.includes('en cours') ||
       err?.message?.includes('assigné')
     ) {
