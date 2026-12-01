@@ -26,7 +26,9 @@ import {
   Timer,
   ShieldAlert,
   Tag,
-  Save
+  Save,
+  UserCheck,
+  ArrowRight
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -560,272 +562,491 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     { id: 'pricing', label: 'Tarifs & Commissions', mobileLabel: 'Tarifs', icon: Tag }
   ];
 
+  const activeTabMeta = navTabs.find((t) => t.id === activeTab) || navTabs[0];
+
   return (
-    <div className="min-h-dvh bg-slate-50 text-slate-900 pb-24 md:pb-16">
-      {/* Admin Top Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5 text-emerald-400" />
+    <div className="min-h-dvh bg-[#F5F7FA] text-slate-900 lg:flex">
+      {/* EXECUTIVE DESKTOP SIDEBAR (>= 1024px) */}
+      <aside className="hidden lg:flex lg:w-64 xl:w-72 lg:flex-col lg:justify-between bg-white border-r border-slate-200/80 p-5 sticky top-0 h-screen shrink-0">
+        <div className="space-y-6">
+          <div className="flex items-center gap-3 px-1">
+            <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <ShieldCheck className="w-5 h-5 text-emerald-400" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-base font-extrabold tracking-tight text-slate-900 truncate">
+                Dokya Admin
+              </p>
+              <p className="text-[11px] font-medium text-slate-500 truncate">{account.email}</p>
+            </div>
+          </div>
+
+          <nav className="space-y-1">
+            {navTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center justify-between text-xs font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-emerald-400' : ''}`} />
+                    <span className="truncate">{tab.label}</span>
+                  </span>
+                  {tab.badge !== undefined && (
+                    <span
+                      className={`font-mono text-xs font-extrabold tabular-nums ${
+                        active ? 'text-emerald-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="pt-4 border-t border-slate-100 space-y-2">
+            <p className="px-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Aperçu des espaces
+            </p>
+            <div className="grid grid-cols-1 gap-1.5">
+              <button
+                type="button"
+                onClick={() => onPreviewRole('client')}
+                className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center justify-between cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <UserCheck className="w-3.5 h-3.5 text-[#0052D4]" />
+                  <span>Espace Client</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onPreviewRole('operator')}
+                className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center justify-between cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Car className="w-3.5 h-3.5 text-[#0052D4]" />
+                  <span>Opérateur Lavage</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onPreviewRole('cleaner')}
+                className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center justify-between cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Agent Entretien</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-2 pt-4 border-t border-slate-100">
+          <PWAInstallButton variant="header" className="w-full justify-center min-h-[42px]" />
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="w-full min-h-[42px] px-3 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Déconnexion</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="flex-1 min-w-0 pb-24 md:pb-14">
+        {/* Mobile & Tablet Top Header (< 1024px) */}
+        <header className="lg:hidden sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold text-slate-900 truncate">Dokya · Admin</p>
+                  <p className="text-[11px] text-slate-500 font-medium truncate">
+                    {account.email}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-slate-900 truncate">Dokya · Admin</p>
-                <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">
-                  {account.email}
-                </p>
+
+              <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+                <PWAInstallButton variant="header" />
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  aria-label="Déconnexion"
+                  className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center justify-center cursor-pointer android-press"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
-            <div className="flex sm:hidden items-center gap-1.5 shrink-0">
-              <PWAInstallButton variant="header" />
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+              <PWAInstallButton variant="header" className="hidden sm:inline-flex" />
+              <button
+                type="button"
+                onClick={() => onPreviewRole('client')}
+                className="shrink-0 min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap android-press"
+              >
+                Client
+              </button>
+              <button
+                type="button"
+                onClick={() => onPreviewRole('operator')}
+                className="shrink-0 min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap android-press"
+              >
+                Opérateur Auto
+              </button>
+              <button
+                type="button"
+                onClick={() => onPreviewRole('cleaner')}
+                className="shrink-0 min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap android-press"
+              >
+                Agent Entretien
+              </button>
               <button
                 type="button"
                 onClick={onSignOut}
-                aria-label="Déconnexion"
-                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center justify-center cursor-pointer android-press"
+                className="hidden sm:inline-flex min-h-[36px] px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <LogOut className="w-4 h-4" />
+                <span>Déconnexion</span>
               </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
-            <PWAInstallButton variant="header" className="hidden sm:inline-flex" />
-            <span className="hidden md:inline text-xs font-semibold text-slate-400 mr-1 shrink-0">
-              Aperçu espace :
+          {/* Tablet Navigation Tabs (768px - 1023px) */}
+          <div className="hidden md:flex max-w-7xl mx-auto px-6 border-t border-slate-100 items-center gap-1 overflow-x-auto no-scrollbar">
+            {navTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[46px] px-4 inline-flex items-center gap-2 text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'border-slate-900 text-slate-900'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span className="text-xs font-mono tabular-nums text-slate-500">({tab.badge})</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </header>
+
+        {/* Desktop Executive Sub-Header (>= 1024px) */}
+        <div className="hidden lg:flex items-center justify-between gap-4 bg-white/85 backdrop-blur-md border-b border-slate-200/80 px-8 py-4 sticky top-0 z-20">
+          <div>
+            <h1 className="text-lg font-extrabold tracking-tight text-slate-900">
+              {activeTabMeta.label}
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Supervision en temps réel ·{' '}
+              <span className="font-mono font-semibold text-slate-700 tabular-nums">
+                {stats.onlineProvidersCount}
+              </span>{' '}
+              prestataires en ligne ·{' '}
+              <span className="font-mono font-semibold text-slate-700 tabular-nums">
+                {users.length}
+              </span>{' '}
+              comptes
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4 text-xs font-semibold text-slate-600">
+            <span>
+              En séquestre :{' '}
+              <strong className="font-mono text-amber-700 tabular-nums">
+                {formatFCFA(stats.escrowAmount)}
+              </strong>
             </span>
-            <button
-              type="button"
-              onClick={() => onPreviewRole('client')}
-              className="shrink-0 min-h-[36px] sm:min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer android-press"
-            >
-              Client
-            </button>
-            <button
-              type="button"
-              onClick={() => onPreviewRole('operator')}
-              className="shrink-0 min-h-[36px] sm:min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer android-press"
-            >
-              Opérateur Auto
-            </button>
-            <button
-              type="button"
-              onClick={() => onPreviewRole('cleaner')}
-              className="shrink-0 min-h-[36px] sm:min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer android-press"
-            >
-              Agent Entretien
-            </button>
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="hidden sm:inline-flex min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Déconnexion</span>
-            </button>
+            <span className="text-slate-300">·</span>
+            <span>
+              Revenus Dokya :{' '}
+              <strong className="font-mono text-emerald-700 tabular-nums">
+                {formatFCFA(stats.netDokyaRevenue)}
+              </strong>
+            </span>
           </div>
         </div>
 
-        {/* Desktop Navigation Tabs (>= 768px) */}
-        <div className="hidden md:flex max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-100 items-center gap-1 overflow-x-auto no-scrollbar">
-          {navTabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[48px] px-4 inline-flex items-center gap-2 text-sm font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-                  active
-                    ? 'border-slate-900 text-slate-900'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
-                {tab.badge !== undefined && (
-                  <span className="text-xs font-mono tabular-nums text-slate-500">({tab.badge})</span>
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+          {feedback && (
+            <div
+              className={`rounded-2xl border p-4 flex items-center justify-between gap-3 text-sm ${
+                feedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 font-medium">
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
                 )}
+                <span>{feedback.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFeedback(null)}
+                className="p-1.5 rounded-lg hover:bg-black/5 cursor-pointer"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
               </button>
-            );
-          })}
-        </div>
-      </header>
+            </div>
+          )}
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
-        {feedback && (
-          <div
-            className={`rounded-2xl border p-4 flex items-center justify-between gap-3 text-sm ${
-              feedback.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : 'bg-rose-50 border-rose-200 text-rose-800'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 font-medium">
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+          {/* TAB 1: FINANCIAL OVERVIEW */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              {/* Pending Attention Strip */}
+              {(stats.pendingWithdrawalsCount > 0 || stats.escrowCount > 0) && (
+                <div className="rounded-2xl bg-amber-50/90 border border-amber-200 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs font-semibold text-amber-950 flex flex-wrap items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      Activité en attente :{' '}
+                      {stats.pendingWithdrawalsCount > 0 && (
+                        <strong className="font-mono tabular-nums">
+                          {stats.pendingWithdrawalsCount} retrait{stats.pendingWithdrawalsCount > 1 ? 's' : ''} à traiter
+                        </strong>
+                      )}
+                      {stats.pendingWithdrawalsCount > 0 && stats.escrowCount > 0 ? ' · ' : ''}
+                      {stats.escrowCount > 0 && (
+                        <strong className="font-mono tabular-nums">
+                          {stats.escrowCount} mission{stats.escrowCount > 1 ? 's' : ''} en séquestre
+                        </strong>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {stats.pendingWithdrawalsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWithdrawalFilter('pending');
+                          setActiveTab('withdrawals');
+                        }}
+                        className="min-h-[36px] px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                      >
+                        Voir retraits
+                      </button>
+                    )}
+                    {stats.escrowCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('orders')}
+                        className="min-h-[36px] px-3 rounded-xl bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-bold whitespace-nowrap cursor-pointer"
+                      >
+                        Voir missions
+                      </button>
+                    )}
+                  </div>
+                </div>
               )}
-              <span>{feedback.text}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFeedback(null)}
-              className="p-1.5 rounded-lg hover:bg-black/5 cursor-pointer"
-              aria-label="Fermer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
 
-        {/* TAB 1: FINANCIAL OVERVIEW */}
-        {activeTab === 'overview' && (
-          <div className="space-y-6">
-            {/* Primary Financial KPIs */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-xs font-bold uppercase tracking-wider">Total encaissé clients</span>
-                  <Wallet className="w-4 h-4 text-slate-400" />
-                </div>
-                <p className="mt-3 text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tabular-nums">
-                  {formatFCFA(stats.totalCollectedClients)}
-                </p>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  {orders.filter((o) => o.status !== 'cancelled_refunded').length} commandes payées en ligne
-                </p>
-              </div>
-
-              <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs">
-                <div className="flex items-center justify-between text-amber-700">
-                  <span className="text-xs font-bold uppercase tracking-wider">Montant en séquestre</span>
-                  <Lock className="w-4 h-4 text-amber-600" />
-                </div>
-                <p className="mt-3 text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tabular-nums">
-                  {formatFCFA(stats.escrowAmount)}
-                </p>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  {stats.escrowCount} mission{stats.escrowCount > 1 ? 's' : ''} payée{stats.escrowCount > 1 ? 's' : ''} en cours
-                </p>
-              </div>
-
-              <div className="rounded-3xl bg-slate-900 text-white p-5 shadow-xs">
-                <div className="flex items-center justify-between text-emerald-300">
-                  <span className="text-xs font-bold uppercase tracking-wider">Revenus nets Dokya</span>
-                  <TrendingUp className="w-4 h-4 text-emerald-400" />
-                </div>
-                <p className="mt-3 text-2xl sm:text-3xl font-extrabold text-white font-mono tabular-nums">
-                  {formatFCFA(stats.netDokyaRevenue)}
-                </p>
-                <p className="mt-1.5 text-xs text-slate-300">
-                  Commissions validées ({stats.completedCount} missions ·{' '}
-                  {formatFCFA(dynamicCatalog.car_wash.commissionAmount)} /{' '}
-                  {formatFCFA(dynamicCatalog.home_cleaning.commissionAmount)})
-                </p>
-              </div>
-
-              <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-xs font-bold uppercase tracking-wider">Retraits versés</span>
-                  <ArrowDownToLine className="w-4 h-4 text-slate-400" />
-                </div>
-                <p className="mt-3 text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tabular-nums">
-                  {formatFCFA(stats.paidWithdrawalsAmount)}
-                </p>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  {stats.paidWithdrawalsCount} payé{stats.paidWithdrawalsCount > 1 ? 's' : ''} · En attente :{' '}
-                  <span className="font-mono font-semibold text-amber-700">
-                    {formatFCFA(stats.pendingWithdrawalsAmount)}
-                  </span>
-                </p>
-              </div>
-            </div>
-
-            {/* Service Breakdown + Recent Commissions Ledger */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-5 rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900">Répartition par service</h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Tarifs dynamiques et commissions en vigueur
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('pricing')}
-                    className="min-h-[34px] px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
-                  >
-                    Modifier tarifs
-                  </button>
-                </div>
-
-                <div className="space-y-4">
-                  <div className="rounded-2xl border border-slate-200 p-4 bg-slate-50/70">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
-                          <Car className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">{dynamicCatalog.car_wash.name}</p>
-                          <p className="text-xs text-slate-500">
-                            {stats.carWashCount} commande{stats.carWashCount > 1 ? 's' : ''} · Commission{' '}
-                            {formatFCFA(dynamicCatalog.car_wash.commissionAmount)}
-                          </p>
-                        </div>
-                      </div>
-                      <p className="text-sm font-extrabold font-mono tabular-nums text-slate-900">
-                        {formatFCFA(stats.carWashVolume)}
-                      </p>
+              {/* Primary Financial KPIs */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="rounded-3xl bg-white border border-slate-200/80 p-5 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Total encaissé clients
+                    </span>
+                    <div className="w-9 h-9 rounded-xl bg-sky-50 text-[#0052D4] flex items-center justify-center shrink-0">
+                      <Wallet className="w-4 h-4" />
                     </div>
                   </div>
+                  <p className="mt-3 text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tabular-nums">
+                    {formatFCFA(stats.totalCollectedClients)}
+                  </p>
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    <span className="font-mono font-semibold text-slate-700 tabular-nums">
+                      {orders.filter((o) => o.status !== 'cancelled_refunded').length}
+                    </span>{' '}
+                    commandes encaissées
+                  </p>
+                </div>
 
-                  <div className="rounded-2xl border border-slate-200 p-4 bg-slate-50/70">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                          <Sparkles className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">{dynamicCatalog.home_cleaning.name}</p>
-                          <p className="text-xs text-slate-500">
-                            {stats.homeCleaningCount} commande{stats.homeCleaningCount > 1 ? 's' : ''} · Commission{' '}
-                            {formatFCFA(dynamicCatalog.home_cleaning.commissionAmount)}
-                          </p>
-                        </div>
-                      </div>
-                      <p className="text-sm font-extrabold font-mono tabular-nums text-slate-900">
-                        {formatFCFA(stats.homeCleaningVolume)}
-                      </p>
+                <div className="rounded-3xl bg-white border border-slate-200/80 p-5 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-amber-700">
+                      Montant en séquestre
+                    </span>
+                    <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                      <Lock className="w-4 h-4" />
                     </div>
                   </div>
+                  <p className="mt-3 text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tabular-nums">
+                    {formatFCFA(stats.escrowAmount)}
+                  </p>
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    <span className="font-mono font-semibold text-slate-700 tabular-nums">
+                      {stats.escrowCount}
+                    </span>{' '}
+                    mission{stats.escrowCount > 1 ? 's' : ''} active{stats.escrowCount > 1 ? 's' : ''}
+                  </p>
+                </div>
 
-                  <div className="rounded-2xl border border-slate-200 p-4 flex items-center justify-between">
+                <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-[#0F2758] text-white p-5 shadow-md">
+                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(16,185,129,0.20),transparent_60%)]" />
+                  <div className="relative flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                      Revenus nets Dokya
+                    </span>
+                    <div className="w-9 h-9 rounded-xl bg-white/10 text-emerald-400 flex items-center justify-center shrink-0">
+                      <TrendingUp className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <p className="relative mt-3 text-2xl sm:text-3xl font-extrabold text-white font-mono tabular-nums">
+                    {formatFCFA(stats.netDokyaRevenue)}
+                  </p>
+                  <p className="relative mt-1.5 text-xs text-slate-300">
+                    <span className="font-mono font-bold text-white tabular-nums">
+                      {stats.completedCount}
+                    </span>{' '}
+                    missions · {formatFCFA(dynamicCatalog.car_wash.commissionAmount)} /{' '}
+                    {formatFCFA(dynamicCatalog.home_cleaning.commissionAmount)}
+                  </p>
+                </div>
+
+                <div className="rounded-3xl bg-white border border-slate-200/80 p-5 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Retraits versés
+                    </span>
+                    <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                      <ArrowDownToLine className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <p className="mt-3 text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tabular-nums">
+                    {formatFCFA(stats.paidWithdrawalsAmount)}
+                  </p>
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    {stats.paidWithdrawalsCount} payé{stats.paidWithdrawalsCount > 1 ? 's' : ''} · En attente :{' '}
+                    <span className="font-mono font-semibold text-amber-700 tabular-nums">
+                      {formatFCFA(stats.pendingWithdrawalsAmount)}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              {/* Service Breakdown + Recent Commissions Ledger */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-5 rounded-3xl bg-white border border-slate-200/80 p-6 shadow-xs space-y-5">
+                  <div className="flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Prestataires & Comptes actifs
-                      </p>
-                      <p className="text-sm font-semibold text-slate-900 mt-0.5">
-                        {stats.onlineProvidersCount} en ligne · {users.length} comptes · Wallets :{' '}
-                        <span className="font-mono font-bold">{formatFCFA(stats.totalProviderWallets)}</span>
+                      <h2 className="text-base font-extrabold text-slate-900">Répartition par service</h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Volume & commissions dynamiques en vigueur
                       </p>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('users')}
-                      className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      onClick={() => setActiveTab('pricing')}
+                      className="min-h-[36px] px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      Gérer
+                      Tarifs
                     </button>
                   </div>
+
+                  <div className="divide-y divide-slate-100">
+                    <div className="py-3.5 first:pt-0 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-sky-50 text-[#0052D4] flex items-center justify-center shrink-0">
+                          <Car className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900 truncate">
+                            {dynamicCatalog.car_wash.name}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            <span className="font-mono font-semibold tabular-nums">{stats.carWashCount}</span>{' '}
+                            commande{stats.carWashCount > 1 ? 's' : ''} · Comm.{' '}
+                            <span className="font-mono tabular-nums">
+                              {formatFCFA(dynamicCatalog.car_wash.commissionAmount)}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                      <p className="text-sm font-extrabold font-mono tabular-nums text-slate-900 shrink-0">
+                        {formatFCFA(stats.carWashVolume)}
+                      </p>
+                    </div>
+
+                    <div className="py-3.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                          <Sparkles className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900 truncate">
+                            {dynamicCatalog.home_cleaning.name}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            <span className="font-mono font-semibold tabular-nums">{stats.homeCleaningCount}</span>{' '}
+                            commande{stats.homeCleaningCount > 1 ? 's' : ''} · Comm.{' '}
+                            <span className="font-mono tabular-nums">
+                              {formatFCFA(dynamicCatalog.home_cleaning.commissionAmount)}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                      <p className="text-sm font-extrabold font-mono tabular-nums text-slate-900 shrink-0">
+                        {formatFCFA(stats.homeCleaningVolume)}
+                      </p>
+                    </div>
+
+                    <div className="pt-4 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Prestataires & Wallets
+                        </p>
+                        <p className="text-sm font-semibold text-slate-900 mt-0.5">
+                          <span className="font-mono tabular-nums">{stats.onlineProvidersCount}</span> en ligne ·{' '}
+                          <span className="font-mono tabular-nums">{users.length}</span> comptes ·{' '}
+                          <span className="font-mono font-bold text-[#0052D4] tabular-nums">
+                            {formatFCFA(stats.totalProviderWallets)}
+                          </span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('users')}
+                        className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Gérer
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
 
               <div className="lg:col-span-7 rounded-3xl bg-white border border-slate-200 p-6 shadow-xs">
                 <div className="flex items-center justify-between mb-4">
@@ -923,94 +1144,110 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-slate-200 border border-slate-200 rounded-2xl overflow-hidden">
-                {filteredWithdrawals.map((w) => (
-                  <div
-                    key={w.id}
-                    className="p-4 sm:p-5 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs text-slate-500">{w.id}</span>
-                        <span className="font-bold text-slate-900">{w.providerName}</span>
-                        <span className="text-xs font-semibold text-slate-500">
-                          · {w.providerRole === 'operator' ? 'Opérateur Lavage Auto (operator)' : "Agent d'Entretien (cleaner)"}
-                        </span>
-                      </div>
-                      <p className="text-sm text-slate-700">
-                        Méthode : <span className="font-bold">{w.paymentMethod}</span> · Réception :{' '}
-                        <span className="font-mono font-semibold text-slate-900">{w.destination}</span>
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Demandé le{' '}
-                        {new Date(w.createdAt).toLocaleString('fr-FR', {
-                          day: '2-digit',
-                          month: 'short',
-                          year: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit'
-                        })}
-                        {w.adminNote ? ` · Note : ${w.adminNote}` : ''}
-                      </p>
-                    </div>
+                {filteredWithdrawals.map((w) => {
+                  const isCarOperator = w.providerRole === 'operator';
+                  const RoleIcon = isCarOperator ? Car : Sparkles;
 
-                    <div className="flex flex-wrap items-center gap-3">
-                      <div className="mr-2 text-left lg:text-right">
-                        <p className="text-lg font-extrabold font-mono tabular-nums text-slate-900">
-                          {formatFCFA(w.amount)}
-                        </p>
-                        <p
-                          className={`text-xs font-bold ${
-                            w.status === 'paid'
-                              ? 'text-emerald-700'
-                              : w.status === 'rejected'
-                                ? 'text-rose-700'
-                                : 'text-amber-700'
+                  return (
+                    <div
+                      key={w.id}
+                      className="p-4 sm:p-5 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors"
+                    >
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                            isCarOperator
+                              ? 'bg-sky-50 text-[#0052D4]'
+                              : 'bg-emerald-50 text-emerald-600'
                           }`}
                         >
-                          {w.status === 'paid'
-                            ? 'Payé'
-                            : w.status === 'rejected'
-                              ? 'Rejeté & Remboursé'
-                              : 'En attente de paiement'}
-                        </p>
+                          <RoleIcon className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="font-mono text-xs text-slate-500">{w.id}</span>
+                            <span className="font-bold text-slate-900">{w.providerName}</span>
+                            <span className="text-xs font-semibold text-slate-500">
+                              · {isCarOperator ? 'Opérateur Lavage Auto' : "Agent d'Entretien"}
+                            </span>
+                          </div>
+                          <p className="text-sm text-slate-700">
+                            Méthode : <span className="font-bold">{w.paymentMethod}</span> · Réception :{' '}
+                            <span className="font-mono font-semibold text-slate-900">{w.destination}</span>
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Demandé le{' '}
+                            {new Date(w.createdAt).toLocaleString('fr-FR', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                            {w.adminNote ? ` · Note : ${w.adminNote}` : ''}
+                          </p>
+                        </div>
                       </div>
 
-                      {w.status === 'pending' && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busyId === `w-pay-${w.id}`}
-                            onClick={() => handleMarkWithdrawalPaid(w)}
-                            className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <div className="mr-2 text-left lg:text-right">
+                          <p className="text-lg font-extrabold font-mono tabular-nums text-slate-900">
+                            {formatFCFA(w.amount)}
+                          </p>
+                          <p
+                            className={`text-xs font-bold ${
+                              w.status === 'paid'
+                                ? 'text-emerald-700'
+                                : w.status === 'rejected'
+                                  ? 'text-rose-700'
+                                  : 'text-amber-700'
+                            }`}
                           >
-                            {busyId === `w-pay-${w.id}` ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Check className="w-4 h-4" />
-                            )}
-                            <span>Valider & Marquer Payé</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmAction({
-                                type: 'reject_withdrawal',
-                                targetId: w.id,
-                                title: `Rejeter le retrait ${w.id} ?`,
-                                subtitle: `Le montant de ${formatFCFA(w.amount)} sera immédiatement remboursé sur le Wallet de ${w.providerName}.`,
-                                reason: 'Numéro / adresse invalide ou vérification requise'
-                              })
-                            }
-                            className="min-h-[44px] px-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            <RotateCcw className="w-4 h-4" />
-                            <span>Rejeter & Rembourser le Wallet</span>
-                          </button>
-                        </>
-                      )}
+                            {w.status === 'paid'
+                              ? 'Payé'
+                              : w.status === 'rejected'
+                                ? 'Rejeté & Remboursé'
+                                : 'En attente de paiement'}
+                          </p>
+                        </div>
+
+                        {w.status === 'pending' && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busyId === `w-pay-${w.id}`}
+                              onClick={() => handleMarkWithdrawalPaid(w)}
+                              className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              {busyId === `w-pay-${w.id}` ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Check className="w-4 h-4" />
+                              )}
+                              <span>Valider & Payé</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmAction({
+                                  type: 'reject_withdrawal',
+                                  targetId: w.id,
+                                  title: `Rejeter le retrait ${w.id} ?`,
+                                  subtitle: `Le montant de ${formatFCFA(w.amount)} sera immédiatement remboursé sur le Wallet de ${w.providerName}.`,
+                                  reason: 'Numéro / adresse invalide ou vérification requise'
+                                })
+                              }
+                              className="min-h-[42px] px-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                              <span>Rejeter & Rembourser</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1078,6 +1315,14 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                       : user.role === 'cleaner'
                         ? "Agent d'Entretien"
                         : 'Client';
+                  const RoleIcon =
+                    user.role === 'operator' ? Car : user.role === 'cleaner' ? Sparkles : UserCheck;
+                  const roleIconClass =
+                    user.role === 'operator'
+                      ? 'bg-sky-50 text-[#0052D4]'
+                      : user.role === 'cleaner'
+                        ? 'bg-emerald-50 text-emerald-600'
+                        : 'bg-slate-100 text-slate-700';
                   const mStats = userMissionStats[user.uid] || { missionsCount: 0, ratingSum: 0, ratingCount: 0 };
                   const avgRating =
                     mStats.ratingCount > 0 ? (mStats.ratingSum / mStats.ratingCount).toFixed(1) : null;
@@ -1085,47 +1330,52 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                   return (
                     <div
                       key={user.uid}
-                      className="p-4 sm:p-5 bg-white flex flex-col xl:flex-row xl:items-center justify-between gap-4"
+                      className="p-4 sm:p-5 bg-white flex flex-col xl:flex-row xl:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors"
                     >
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-slate-900">{user.displayName}</span>
-                          <span className="text-xs font-semibold text-slate-500">· {roleLabel}</span>
-                          {isProvider && user.isOnline && !user.isSuspended && (
-                            <span className="text-xs font-bold text-emerald-700 inline-flex items-center gap-1">
-                              · <span className="w-2 h-2 rounded-full bg-emerald-500" /> En ligne
-                            </span>
-                          )}
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <div className={`w-10 h-10 rounded-xl ${roleIconClass} flex items-center justify-center shrink-0 mt-0.5`}>
+                          <RoleIcon className="w-5 h-5" />
                         </div>
-                        <p className="text-xs text-slate-500">
-                          Tél : <span className="font-mono font-semibold text-slate-700">{user.phone || 'Non renseigné'}</span>
-                          {!isPhoneAuthEmail(user.email) && user.email ? ` · ${user.email}` : ''}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-600">
-                          <span className="inline-flex items-center gap-1">
-                            <Star className="w-3.5 h-3.5 text-amber-500" />
-                            <span>Note : {avgRating ? `${avgRating} / 5` : '—'}</span>
-                          </span>
-                          <span>·</span>
-                          <span>
-                            Missions : <strong className="text-slate-900">{mStats.missionsCount}</strong>
-                          </span>
-                          <span>·</span>
-                          {isProvider && (
-                            <>
-                              <span className={user.isApproved ? 'text-emerald-700' : 'text-amber-700'}>
-                                {user.isApproved ? 'Certifié' : 'Non certifié'}
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="font-bold text-slate-900">{user.displayName}</span>
+                            <span className="text-xs font-semibold text-slate-500">· {roleLabel}</span>
+                            {isProvider && user.isOnline && !user.isSuspended && (
+                              <span className="text-xs font-bold text-emerald-700">
+                                · En ligne
                               </span>
-                              <span>·</span>
-                            </>
-                          )}
-                          <span className={user.isSuspended ? 'text-rose-700 font-bold' : 'text-emerald-700 font-semibold'}>
-                            {user.isSuspended ? 'Suspendu' : 'Actif'}
-                          </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500 truncate">
+                            Tél : <span className="font-mono font-semibold text-slate-700">{user.phone || 'Non renseigné'}</span>
+                            {!isPhoneAuthEmail(user.email) && user.email ? ` · ${user.email}` : ''}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-600">
+                            <span className="inline-flex items-center gap-1">
+                              <Star className="w-3.5 h-3.5 text-amber-500" />
+                              <span className="font-mono tabular-nums">{avgRating ? `${avgRating}/5` : '—'}</span>
+                            </span>
+                            <span className="text-slate-300">·</span>
+                            <span>
+                              Missions : <strong className="font-mono text-slate-900 tabular-nums">{mStats.missionsCount}</strong>
+                            </span>
+                            {isProvider && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className={user.isApproved ? 'text-emerald-700 font-semibold' : 'text-amber-700'}>
+                                  {user.isApproved ? 'Certifié' : 'Non certifié'}
+                                </span>
+                              </>
+                            )}
+                            <span className="text-slate-300">·</span>
+                            <span className={user.isSuspended ? 'text-rose-700 font-bold' : 'text-emerald-700 font-semibold'}>
+                              {user.isSuspended ? 'Suspendu' : 'Actif'}
+                            </span>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <div className="mr-2 text-left xl:text-right">
                           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                             Solde Wallet
@@ -1140,7 +1390,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                             type="button"
                             disabled={busyId === `approve-${user.uid}`}
                             onClick={() => handleToggleApprove(user)}
-                            className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                            className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                               user.isApproved
                                 ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                                 : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
@@ -1151,7 +1401,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                             ) : (
                               <BadgeCheck className="w-3.5 h-3.5" />
                             )}
-                            <span>{user.isApproved ? 'Certifié ✓' : 'Approuver / Certifier'}</span>
+                            <span>{user.isApproved ? 'Certifié ✓' : 'Certifier'}</span>
                           </button>
                         )}
 
@@ -1163,17 +1413,17 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                             setAdjustAmount('1000');
                             setAdjustReason('');
                           }}
-                          className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                         >
                           <SlidersHorizontal className="w-3.5 h-3.5" />
-                          <span>Ajuster le solde</span>
+                          <span>Solde</span>
                         </button>
 
                         <button
                           type="button"
                           disabled={busyId === `suspend-${user.uid}`}
                           onClick={() => handleToggleSuspend(user)}
-                          className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                             user.isSuspended
                               ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
                               : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
@@ -1198,7 +1448,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                               reason: ''
                             })
                           }
-                          className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                          className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>Supprimer</span>
@@ -1214,11 +1464,11 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
 
         {/* TAB 4: ORDERS & DISPUTES SUPERVISION */}
         {activeTab === 'orders' && (
-          <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5">
+          <div className="rounded-3xl bg-white border border-slate-200/80 p-6 shadow-xs space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  Supervision des Commandes & Litiges ({filteredOrders.length})
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  Supervision des Commandes & Litiges (<span className="font-mono tabular-nums">{filteredOrders.length}</span>)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Suivez le déroulement et la durée des interventions en direct, débloquez ou annulez une mission en urgence.
@@ -1237,7 +1487,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                     key={f.id}
                     type="button"
                     onClick={() => setOrderFilter(f.id as OrderTabFilter)}
-                    className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       orderFilter === f.id
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1254,60 +1504,72 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                 Aucune commande correspondante.
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="divide-y divide-slate-200 border border-slate-200 rounded-2xl overflow-hidden">
                 {filteredOrders.map((order) => {
                   const statusMeta = STATUS_LABELS[order.status];
                   const isFinalized = order.status === 'completed' || order.status === 'cancelled_refunded';
+                  const OrderIcon = order.serviceType === 'car_wash' ? Car : Sparkles;
 
                   return (
                     <div
                       key={order.id}
-                      className="rounded-2xl border border-slate-200 p-4 sm:p-5 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      className="p-4 sm:p-5 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors"
                     >
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs text-slate-500">{order.id}</span>
-                          <span className="font-bold text-slate-900">{order.serviceName}</span>
-                          <span className={`text-xs font-bold ${statusMeta.colorClass}`}>
-                            · {statusMeta.label}
-                          </span>
-                          <span
-                            className={`text-xs font-bold ${
-                              order.hasPaidOnline !== false ? 'text-emerald-700' : 'text-orange-600'
-                            }`}
-                          >
-                            · {order.hasPaidOnline !== false ? 'Séquestre OK' : 'Paiement en attente'}
-                          </span>
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                            order.serviceType === 'car_wash'
+                              ? 'bg-sky-50 text-[#0052D4]'
+                              : 'bg-emerald-50 text-emerald-600'
+                          }`}
+                        >
+                          <OrderIcon className="w-5 h-5" />
                         </div>
-                        <p className="text-sm text-slate-700">
-                          Client : <span className="font-semibold text-slate-900">{order.clientName}</span> ({order.clientPhone}) · Quartier :{' '}
-                          <span className="font-semibold">{order.neighborhood}</span> — {order.address}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Prestataire :{' '}
-                          <span className="font-semibold text-slate-700">
-                            {order.providerName ? `${order.providerName} (${order.providerPhone || 'N/A'})` : 'En attente de prise en charge'}
-                          </span>
-                          {' · '}
-                          Paiement : {order.paymentMethod} ({order.paymentRef})
-                          {typeof order.durationSeconds === 'number' && order.durationSeconds > 0 && (
-                            <span className="inline-flex items-center gap-1 ml-2 font-mono font-bold text-slate-700">
-                              <Timer className="w-3 h-3 text-[#0052D4]" />
-                              {formatDurationHMS(order.durationSeconds)}
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="font-mono text-xs text-slate-500">{order.id}</span>
+                            <span className="font-bold text-slate-900">{order.serviceName}</span>
+                            <span className={`text-xs font-bold ${statusMeta.colorClass}`}>
+                              · {statusMeta.label}
                             </span>
+                            <span
+                              className={`text-xs font-bold ${
+                                order.hasPaidOnline !== false ? 'text-emerald-700' : 'text-orange-600'
+                              }`}
+                            >
+                              · {order.hasPaidOnline !== false ? 'Séquestre OK' : 'Paiement en attente'}
+                            </span>
+                          </div>
+                          <p className="text-sm text-slate-700">
+                            Client : <span className="font-semibold text-slate-900">{order.clientName}</span> ({order.clientPhone}) · Quartier :{' '}
+                            <span className="font-semibold">{order.neighborhood}</span> — {order.address}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Prestataire :{' '}
+                            <span className="font-semibold text-slate-700">
+                              {order.providerName ? `${order.providerName} (${order.providerPhone || 'N/A'})` : 'En attente de prise en charge'}
+                            </span>
+                            {' · '}
+                            Paiement : {order.paymentMethod} ({order.paymentRef})
+                            {typeof order.durationSeconds === 'number' && order.durationSeconds > 0 && (
+                              <span className="inline-flex items-center gap-1 ml-2 font-mono font-bold text-slate-700 tabular-nums">
+                                <Timer className="w-3 h-3 text-[#0052D4]" />
+                                {formatDurationHMS(order.durationSeconds)}
+                              </span>
+                            )}
+                          </p>
+                          {order.refundReason && (
+                            <p className="text-xs text-rose-700 font-medium">Motif litige : {order.refundReason}</p>
                           )}
-                        </p>
-                        {order.refundReason && (
-                          <p className="text-xs text-rose-700 font-medium">Motif litige : {order.refundReason}</p>
-                        )}
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                         <div className="mr-2 text-left lg:text-right">
                           <p className="text-base font-extrabold font-mono tabular-nums text-slate-900">
                             {formatFCFA(order.totalAmount)}
                           </p>
-                          <p className="text-[11px] font-mono text-slate-500">
+                          <p className="text-[11px] font-mono text-slate-500 tabular-nums">
                             Prest. {formatFCFA(order.providerShare)} · Dokya {formatFCFA(order.commissionAmount)}
                           </p>
                         </div>
@@ -1327,10 +1589,10 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                                   reason: ''
                                 })
                               }
-                              className="min-h-[42px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Forcer la validation & Payer le prestataire</span>
+                              <span>Forcer & Payer</span>
                             </button>
 
                             <button
@@ -1344,10 +1606,10 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                                   reason: 'Litige client ou indisponibilité prestataire'
                                 })
                               }
-                              className="min-h-[42px] px-3.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              className="min-h-[40px] px-3.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                             >
                               <XCircle className="w-3.5 h-3.5" />
-                              <span>Annuler la mission & Rembourser le client</span>
+                              <span>Annuler & Rembourser</span>
                             </button>
                           </>
                         )}
@@ -1643,7 +1905,8 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
             </div>
           </form>
         )}
-      </main>
+        </main>
+      </div>
 
       {/* ANDROID MATERIAL 3 BOTTOM NAVIGATION BAR (< 768px) */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-[0_-4px_20px_rgba(15,23,42,0.06)]">

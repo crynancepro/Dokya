@@ -87,8 +87,39 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
     codePrefix: isOperator ? 'OP' : 'AG',
     detailLabel: isOperator ? 'Véhicule' : 'Logement',
     activeBannerPrefix: isOperator ? 'Lavage assigné' : 'Nettoyage assigné',
-    avgDuration: isOperator ? '38 min' : '2h 15'
+    avgDuration: isOperator ? '38 min' : '2h 15',
+    spaceTitle: isOperator ? 'Espace Laveur Auto' : 'Espace Nettoyeur Maison'
   };
+
+  const providerTheme = isOperator
+    ? {
+        brandGradient: 'from-[#0A2563] via-[#0052D4] to-[#0284C7]',
+        walletGradient: 'from-[#0B1F4D] via-[#0F2758] to-[#1E3A8A]',
+        walletAccentText: 'text-sky-200',
+        walletBtnText: 'text-[#1E3A8A]',
+        primaryBg: 'bg-[#0052D4] hover:bg-[#1E3A8A]',
+        activeNavBg: 'bg-[#0052D4] text-white shadow-xs',
+        primaryText: 'text-[#0052D4]',
+        softIconBg: 'bg-sky-50 text-[#0052D4]',
+        subTabActiveText: 'bg-white text-[#1E3A8A] shadow-xs',
+        bottomNavActive: 'text-[#0052D4]',
+        bottomNavPill: 'bg-[#0052D4]/12',
+        ringStroke: '#0052D4'
+      }
+    : {
+        brandGradient: 'from-[#064E3B] via-[#059669] to-[#0D9488]',
+        walletGradient: 'from-[#042F2E] via-[#064E3B] to-[#0F766E]',
+        walletAccentText: 'text-emerald-200',
+        walletBtnText: 'text-[#064E3B]',
+        primaryBg: 'bg-[#059669] hover:bg-[#047857]',
+        activeNavBg: 'bg-[#059669] text-white shadow-xs',
+        primaryText: 'text-[#059669]',
+        softIconBg: 'bg-emerald-50 text-[#059669]',
+        subTabActiveText: 'bg-white text-[#064E3B] shadow-xs',
+        bottomNavActive: 'text-[#059669]',
+        bottomNavPill: 'bg-[#059669]/12',
+        ringStroke: '#059669'
+      };
 
   const uniqueCode = `${roleLabels.codePrefix}-${account.uid.slice(0, 6).toUpperCase()}`;
   const referralCode = account.referralCode || `DOK-${account.uid.slice(0, 6).toUpperCase()}`;
@@ -343,15 +374,17 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       <header className="md:hidden sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
         <div className="h-14 px-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#0052D4] to-[#1E3A8A] text-white flex items-center justify-center font-extrabold text-sm shrink-0">
-              D
+            <div
+              className={`w-8 h-8 rounded-xl bg-gradient-to-br ${providerTheme.brandGradient} text-white flex items-center justify-center shrink-0 shadow-xs`}
+            >
+              <ServiceIcon className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <p className="text-sm font-extrabold tracking-tight text-slate-900 truncate leading-tight">
-                Dokya Pro
+                {roleLabels.spaceTitle}
               </p>
               <p className="text-[11px] font-medium text-slate-500 truncate leading-tight">
-                {catalog.providerLabel}
+                {firstName} · {uniqueCode}
               </p>
             </div>
           </div>
@@ -404,12 +437,18 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       <aside className="hidden md:flex md:w-64 lg:w-72 md:flex-col md:justify-between bg-white border-r border-slate-200/80 p-5 sticky top-0 h-screen shrink-0">
         <div className="space-y-6">
           <div className="flex items-center gap-3 px-1">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0052D4] to-[#1E3A8A] text-white flex items-center justify-center font-extrabold shadow-xs shrink-0">
-              D
+            <div
+              className={`w-10 h-10 rounded-xl bg-gradient-to-br ${providerTheme.brandGradient} text-white flex items-center justify-center shadow-xs shrink-0`}
+            >
+              <ServiceIcon className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-base font-extrabold tracking-tight text-slate-900 truncate">Dokya Pro</p>
-              <p className="text-xs font-medium text-slate-500 truncate">{catalog.providerLabel}</p>
+              <p className="text-base font-extrabold tracking-tight text-slate-900 truncate">
+                {roleLabels.spaceTitle}
+              </p>
+              <p className="text-xs font-medium text-slate-500 truncate">
+                {catalog.providerLabel} · {uniqueCode}
+              </p>
             </div>
           </div>
 
@@ -424,7 +463,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   onClick={() => setActiveTab(item.id)}
                   className={`w-full min-h-[46px] px-3.5 rounded-xl flex items-center justify-between text-sm font-bold transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#0052D4] text-white shadow-xs'
+                      ? providerTheme.activeNavBg
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
@@ -435,7 +474,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   {item.badge !== undefined && item.badge > 0 && (
                     <span
                       className={`font-mono text-xs font-extrabold tabular-nums ${
-                        active ? 'text-white/90' : 'text-[#0052D4]'
+                        active ? 'text-white/90' : providerTheme.primaryText
                       }`}
                     >
                       {item.badge}
@@ -447,8 +486,11 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
           </nav>
 
           {/* Sidebar quick wallet summary */}
-          <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200 p-4 space-y-2">
-            <p className="text-xs font-semibold text-slate-500">Solde disponible</p>
+          <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200/90 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">Solde disponible</p>
+              <Wallet className={`w-4 h-4 ${providerTheme.primaryText}`} />
+            </div>
             <p className="text-xl font-extrabold font-mono tabular-nums text-slate-900">
               {formatFCFA(account.walletBalance)}
             </p>
@@ -456,7 +498,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               type="button"
               onClick={handleOpenWithdraw}
               disabled={!canWithdraw}
-              className="w-full min-h-[40px] rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-[#0052D4] disabled:opacity-50 cursor-pointer transition-colors"
+              className={`w-full min-h-[40px] rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold ${providerTheme.primaryText} disabled:opacity-50 cursor-pointer transition-colors`}
             >
               Retirer mon argent
             </button>
@@ -527,67 +569,62 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
           {/* ============================================================== */}
           {activeTab === 'home' && (
             <div className="space-y-5 animate-fadeIn">
-              {/* Blue Gradient Header */}
-              <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md">
-                <div className="flex items-start justify-between gap-3">
+              {/* Role-Themed Gradient Header */}
+              <div
+                className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${providerTheme.brandGradient} text-white p-5 sm:p-6 shadow-md`}
+              >
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.22),transparent_58%)]" />
+                <div className="relative flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center font-extrabold text-base shrink-0">
+                    <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 backdrop-blur-xs text-white flex items-center justify-center font-extrabold text-base shrink-0">
                       {initials || 'DK'}
                     </div>
                     <div className="min-w-0">
-                      <h1 className="text-lg sm:text-xl font-extrabold tracking-tight truncate">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                        {roleLabels.spaceTitle}
+                      </p>
+                      <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight truncate">
                         Bonjour {firstName}
                       </h1>
-                      <p className="text-xs text-blue-100 truncate">
+                      <p className="text-xs text-white/85 truncate mt-0.5">
                         {catalog.providerLabel} · {uniqueCode}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {onSwitchAdminView && (
-                      <button
-                        type="button"
-                        onClick={onSwitchAdminView}
-                        className="md:hidden min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Admin
-                      </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('notifications')}
+                    aria-label="Notifications"
+                    className="relative min-h-[44px] min-w-[44px] rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors cursor-pointer shrink-0"
+                  >
+                    <Bell className="w-5 h-5" />
+                    {notificationCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                        {notificationCount}
+                      </span>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setActiveModal('notifications')}
-                      aria-label="Notifications"
-                      className="relative min-h-[44px] min-w-[44px] rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors cursor-pointer"
-                    >
-                      <Bell className="w-5 h-5" />
-                      {notificationCount > 0 && (
-                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center">
-                          {notificationCount}
-                        </span>
-                      )}
-                    </button>
-                  </div>
+                  </button>
                 </div>
 
                 {/* Clickable Availability Status & Quick Install */}
-                <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
+                <div className="relative mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={handleToggleOnline}
                     disabled={togglingOnline || account.isSuspended}
-                    className={`min-h-[44px] px-4 rounded-full text-xs font-extrabold inline-flex items-center gap-2 transition-all cursor-pointer disabled:opacity-60 ${
+                    className={`min-h-[44px] px-4 rounded-full text-xs font-extrabold inline-flex items-center gap-2 transition-all cursor-pointer disabled:opacity-60 android-press ${
                       account.isOnline
-                        ? 'bg-emerald-500 text-white hover:bg-emerald-400 shadow-xs'
-                        : 'bg-white/15 text-blue-50 hover:bg-white/25 border border-white/20'
+                        ? 'bg-emerald-400 text-emerald-950 hover:bg-emerald-300 shadow-xs'
+                        : 'bg-white/15 text-white hover:bg-white/25 border border-white/20'
                     }`}
                   >
                     <span
                       className={`w-2.5 h-2.5 rounded-full ${
-                        account.isOnline ? 'bg-white' : 'bg-slate-300'
+                        account.isOnline ? 'bg-emerald-900' : 'bg-slate-300'
                       }`}
                     />
-                    <span>{account.isOnline ? 'Disponible' : 'Hors ligne'}</span>
+                    <span>{account.isOnline ? 'En ligne · Prêt à recevoir' : 'Hors ligne'}</span>
                   </button>
 
                   <div className="flex items-center gap-2 md:hidden">
@@ -599,34 +636,40 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               {/* Stats Block: Note moyenne & Nombre de missions réalisées */}
               <div className="grid grid-cols-2 gap-3.5">
                 <div className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-xs">
-                  <p className="text-xs font-semibold text-slate-500">Note moyenne</p>
-                  <div className="mt-2 flex items-center gap-2">
-                    <span className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900">
-                      {completedMissions.length > 0 ? '4.8' : '5.0'}
-                    </span>
-                    <Star className="w-5 h-5 text-amber-400 fill-amber-400" />
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-slate-500">Note moyenne</p>
+                    <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
                   </div>
+                  <p className="mt-2 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900">
+                    {completedMissions.length > 0 ? '4.8' : '5.0'}
+                  </p>
                   <p className="mt-1 text-xs text-slate-500">
                     {completedMissions.length > 0 ? 'Basée sur vos avis clients' : 'Score initial vérifié'}
                   </p>
                 </div>
 
                 <div className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-xs">
-                  <p className="text-xs font-semibold text-slate-500">Missions réalisées</p>
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-slate-500">Missions réalisées</p>
+                    <ServiceIcon className={`w-4 h-4 ${providerTheme.primaryText}`} />
+                  </div>
                   <p className="mt-2 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900">
                     {completedMissions.length}
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Gain net : {formatFCFA(catalog.providerShare)} / mission
+                    Gain net :{' '}
+                    <span className="font-mono font-semibold text-slate-700">
+                      {formatFCFA(catalog.providerShare)}
+                    </span>
                   </p>
                 </div>
               </div>
 
               {/* Orange Alert Banner when Active Mission Exists */}
               {primaryActiveMission && (
-                <div className="rounded-2xl bg-orange-50 border border-orange-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+                <div className="rounded-2xl bg-orange-50/90 border border-orange-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
                   <div className="space-y-1 min-w-0">
-                    <p className="text-xs font-bold text-orange-700">
+                    <p className="text-xs font-bold text-orange-700 font-mono">
                       Mission en cours · {primaryActiveMission.id}
                     </p>
                     <p className="text-base font-extrabold text-slate-900 truncate">
@@ -642,7 +685,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                     onClick={() => {
                       setNavigatingMissionId(primaryActiveMission.id);
                     }}
-                    className="min-h-[46px] px-5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 transition-colors cursor-pointer"
+                    className="min-h-[46px] px-5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition-colors cursor-pointer android-press"
                   >
                     <Navigation className="w-4 h-4" />
                     <span>Continuer navigation</span>
@@ -651,23 +694,51 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 </div>
               )}
 
-              {/* Dark Blue Wallet Card */}
-              <div className="rounded-2xl bg-gradient-to-br from-[#0F2758] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md space-y-5">
-                <div className="flex items-start justify-between gap-3">
+              {/* Fintech Wallet Card */}
+              <div
+                className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${providerTheme.walletGradient} text-white p-5 sm:p-6 shadow-md space-y-5`}
+              >
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.16),transparent_60%)]" />
+                <div className="relative flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-semibold text-blue-200">Mon Solde disponible</p>
+                    <p className={`text-xs font-semibold ${providerTheme.walletAccentText}`}>
+                      Mon Solde disponible
+                    </p>
                     <p className="mt-1.5 text-3xl sm:text-4xl font-extrabold font-mono tabular-nums text-white">
                       {formatFCFA(account.walletBalance)}
                     </p>
                   </div>
-                  <div className="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center text-emerald-400 shrink-0">
+                  <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-emerald-300 shrink-0">
                     <Wallet className="w-5 h-5" />
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                {account.walletBalance < 1000 && (
+                  <div className="relative space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className={providerTheme.walletAccentText}>
+                        Progression seuil retrait (1 000 FCFA)
+                      </span>
+                      <span className="font-mono font-bold text-white tabular-nums">
+                        {Math.min(100, Math.round((account.walletBalance / 1000) * 100))}%
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-white/15 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-emerald-400 transition-all"
+                        style={{
+                          width: `${Math.min(100, Math.max(4, Math.round((account.walletBalance / 1000) * 100)))}%`
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="relative pt-4 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <p className="text-xs text-blue-200">Total gagné depuis le début</p>
+                    <p className={`text-xs ${providerTheme.walletAccentText}`}>
+                      Total gagné depuis le début
+                    </p>
                     <p className="font-mono text-base font-bold text-white tabular-nums">
                       {formatFCFA(account.totalEarned)}
                     </p>
@@ -677,41 +748,35 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                     type="button"
                     onClick={handleOpenWithdraw}
                     disabled={!canWithdraw}
-                    className="min-h-[46px] px-5 rounded-xl bg-white hover:bg-blue-50 text-[#1E3A8A] text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    className={`min-h-[46px] px-5 rounded-xl bg-white hover:bg-slate-50 ${providerTheme.walletBtnText} text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap android-press`}
                   >
                     <ArrowDownToLine className="w-4 h-4" />
                     <span>Retirer mon argent</span>
                   </button>
                 </div>
-
-                {account.walletBalance < 1000 && (
-                  <p className="text-xs text-blue-200">
-                    Seuil minimum de retrait : <strong className="text-white font-mono">1 000 FCFA</strong>
-                  </p>
-                )}
               </div>
 
-              {/* Green Referral Card */}
-              <div className="rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              {/* Referral Card */}
+              <div className="rounded-3xl bg-slate-900 text-white p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-emerald-100 text-xs font-bold">
+                  <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold">
                     <Gift className="w-4 h-4" />
                     <span>Programme de parrainage Dokya</span>
                   </div>
                   <h2 className="text-base font-extrabold">Partagez votre code d’invitation</h2>
-                  <p className="text-xs text-emerald-100">
+                  <p className="text-xs text-slate-300">
                     Invitez d’autres prestataires ou clients avec votre code unique.
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="px-4 py-2.5 rounded-xl bg-white/15 border border-white/25 font-mono text-sm font-extrabold tracking-wider">
+                  <span className="px-4 py-2.5 rounded-xl bg-white/10 border border-white/15 font-mono text-sm font-extrabold tracking-wider">
                     {referralCode}
                   </span>
                   <button
                     type="button"
                     onClick={handleCopyReferral}
-                    className="min-h-[44px] px-4 rounded-xl bg-white text-emerald-800 hover:bg-emerald-50 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="min-h-[44px] px-4 rounded-xl bg-emerald-500 text-slate-950 hover:bg-emerald-400 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap android-press"
                   >
                     {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                     <span>{copiedCode ? 'Copié' : 'Copier'}</span>
@@ -726,28 +791,35 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
           {/* ============================================================== */}
           {activeTab === 'missions' && (
             <div className="space-y-5 animate-fadeIn">
-              {/* Blue Header Bar for Missions */}
-              <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md space-y-4">
-                <div className="flex items-center justify-between gap-3">
+              {/* Role-Themed Header Bar for Missions */}
+              <div
+                className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${providerTheme.brandGradient} text-white p-5 sm:p-6 shadow-md space-y-4`}
+              >
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.20),transparent_58%)]" />
+                <div className="relative flex items-center justify-between gap-3">
                   <div>
-                    <h1 className="text-lg sm:text-xl font-extrabold">{roleLabels.missionsTab}</h1>
-                    <p className="text-xs text-blue-100">
-                      {catalog.name} · +{formatFCFA(catalog.providerShare)} net par mission validée
+                    <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">{roleLabels.missionsTab}</h1>
+                    <p className="text-xs text-white/85 mt-0.5">
+                      {catalog.name} ·{' '}
+                      <span className="font-mono font-bold text-white">
+                        +{formatFCFA(catalog.providerShare)}
+                      </span>{' '}
+                      net par mission
                     </p>
                   </div>
-                  <span className="font-mono text-xs font-bold text-emerald-300">
+                  <span className="font-mono text-xs font-bold text-white/95 shrink-0">
                     {account.isOnline ? 'En ligne' : 'Hors ligne'}
                   </span>
                 </div>
 
                 {/* 2 Sub-Tabs */}
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white/15">
+                <div className="relative grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white/15">
                   <button
                     type="button"
                     onClick={() => setMissionsSubTab('pending')}
-                    className={`min-h-[42px] rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+                    className={`min-h-[42px] rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
                       missionsSubTab === 'pending'
-                        ? 'bg-white text-[#1E3A8A] shadow-xs'
+                        ? providerTheme.subTabActiveText
                         : 'text-white/90 hover:bg-white/10'
                     }`}
                   >
@@ -756,9 +828,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setMissionsSubTab('history')}
-                    className={`min-h-[42px] rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+                    className={`min-h-[42px] rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
                       missionsSubTab === 'history'
-                        ? 'bg-white text-[#1E3A8A] shadow-xs'
+                        ? providerTheme.subTabActiveText
                         : 'text-white/90 hover:bg-white/10'
                     }`}
                   >
@@ -771,14 +843,29 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               {missionsSubTab === 'pending' && (
                 <div className="space-y-3.5">
                   {availableOrders.length === 0 ? (
-                    <div className="rounded-2xl bg-white border border-slate-200/80 p-8 text-center">
-                      <ServiceIcon className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-                      <p className="text-sm font-bold text-slate-900">
-                        Aucune demande payée en attente pour le moment
+                    <div className="rounded-3xl bg-white border border-slate-200/80 p-8 text-center shadow-xs">
+                      <div className={`w-12 h-12 rounded-2xl ${providerTheme.softIconBg} flex items-center justify-center mx-auto mb-3`}>
+                        <ServiceIcon className="w-6 h-6" />
+                      </div>
+                      <p className="text-sm font-extrabold text-slate-900">
+                        Aucune demande en attente pour le moment
                       </p>
                       <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
-                        Dès qu’un client règle en ligne un {catalog.name.toLowerCase()}, sa mission apparaît ici instantanément.
+                        {account.isOnline
+                          ? `Dès qu’un client commande un ${catalog.name.toLowerCase()}, sa mission apparaît ici instantanément.`
+                          : 'Passez « En ligne » pour recevoir instantanément les nouvelles demandes de votre secteur.'}
                       </p>
+                      {!account.isOnline && !account.isSuspended && (
+                        <button
+                          type="button"
+                          onClick={handleToggleOnline}
+                          disabled={togglingOnline}
+                          className={`mt-4 min-h-[44px] px-5 rounded-xl ${providerTheme.primaryBg} text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer android-press`}
+                        >
+                          {togglingOnline && <Loader2 className="w-4 h-4 animate-spin" />}
+                          <span>Passer En ligne maintenant</span>
+                        </button>
+                      )}
                     </div>
                   ) : (
                     availableOrders.map((order) => {
@@ -786,29 +873,34 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                       return (
                         <div
                           key={order.id}
-                          className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-xs space-y-4"
+                          className="rounded-3xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-xs space-y-4"
                         >
                           <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
-                              <p className="text-xs font-semibold text-slate-500">
-                                <span className="font-mono">{order.id}</span> ·{' '}
-                                {order.paymentStatus === 'paid' ||
-                                (order.hasPaidOnline !== false && order.paymentStatus !== 'pending') ? (
-                                  <span className="text-emerald-600 font-bold">
-                                    Paiement en ligne validé (Séquestre OK)
-                                  </span>
-                                ) : (
-                                  <span className="text-orange-600 font-bold">
-                                    Paiement en attente du client
-                                  </span>
-                                )}
-                              </p>
-                              <h3 className="mt-0.5 text-base font-extrabold text-slate-900">
-                                {order.neighborhood}
-                              </h3>
-                              <p className="text-xs text-slate-600 mt-0.5">{order.address}</p>
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div className={`w-11 h-11 rounded-2xl ${providerTheme.softIconBg} flex items-center justify-center shrink-0`}>
+                                <ServiceIcon className="w-5 h-5" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-slate-500">
+                                  <span className="font-mono">{order.id}</span> ·{' '}
+                                  {order.paymentStatus === 'paid' ||
+                                  (order.hasPaidOnline !== false && order.paymentStatus !== 'pending') ? (
+                                    <span className="text-emerald-600 font-bold">
+                                      Paiement validé (Séquestre OK)
+                                    </span>
+                                  ) : (
+                                    <span className="text-orange-600 font-bold">
+                                      Paiement en attente du client
+                                    </span>
+                                  )}
+                                </p>
+                                <h3 className="mt-0.5 text-base font-extrabold text-slate-900">
+                                  {order.neighborhood}
+                                </h3>
+                                <p className="text-xs text-slate-600 mt-0.5">{order.address}</p>
+                              </div>
                             </div>
-                            <div className="text-right">
+                            <div className="text-right shrink-0">
                               <p className="text-xs text-slate-500">Votre gain net</p>
                               <p className="text-lg font-extrabold font-mono tabular-nums text-emerald-600">
                                 +{formatFCFA(order.providerShare)}
@@ -835,7 +927,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                             type="button"
                             onClick={() => handleAcceptMission(order.id)}
                             disabled={busy || account.isSuspended}
-                            className="w-full min-h-[48px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                            className={`w-full min-h-[48px] rounded-xl ${providerTheme.primaryBg} text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 android-press`}
                           >
                             {busy ? (
                               <Loader2 className="w-4 h-4 animate-spin" />
@@ -850,7 +942,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 </div>
               )}
 
-              {/* SUB-TAB 2: MES MISSIONS (FILTERS + VIDEO CLOSURE) */}
+              {/* SUB-TAB 2: MES MISSIONS */}
               {missionsSubTab === 'history' && (
                 <div className="space-y-4">
                   {/* Filters */}
@@ -867,7 +959,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                         onClick={() => setHistoryFilter(f.id as HistoryFilter)}
                         className={`flex-1 min-h-[38px] px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                           historyFilter === f.id
-                            ? 'bg-[#0052D4] text-white'
+                            ? providerTheme.activeNavBg
                             : 'text-slate-600 hover:bg-slate-100'
                         }`}
                       >
@@ -877,7 +969,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   </div>
 
                   {filteredAssignedOrders.length === 0 ? (
-                    <div className="rounded-2xl bg-white border border-slate-200/80 p-8 text-center text-sm text-slate-500">
+                    <div className="rounded-3xl bg-white border border-slate-200/80 p-8 text-center text-sm text-slate-500 shadow-xs">
                       Aucune mission dans ce filtre.
                     </div>
                   ) : (
@@ -896,42 +988,47 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                         return (
                           <div
                             key={mission.id}
-                            className={`rounded-2xl bg-white p-5 space-y-4 shadow-xs border ${
-                              isActive ? 'border-orange-300' : 'border-slate-200/80'
+                            className={`rounded-3xl bg-white p-5 sm:p-6 space-y-4 shadow-xs border ${
+                              isActive ? 'border-orange-300 ring-1 ring-orange-200/60' : 'border-slate-200/80'
                             }`}
                           >
                             <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div>
-                                <p className="text-xs font-semibold text-slate-500">
-                                  <span className="font-mono text-slate-700">Réf {mission.id}</span> ·{' '}
-                                  <span
-                                    className={
-                                      mission.status === 'completed'
-                                        ? 'text-emerald-600 font-bold'
-                                        : mission.status === 'cancelled_refunded'
-                                          ? 'text-rose-600 font-bold'
-                                          : 'text-orange-600 font-bold'
-                                    }
-                                  >
-                                    {mission.status === 'accepted'
-                                      ? 'Acceptée (En route)'
-                                      : mission.status === 'arrived'
-                                        ? 'Arrivé sur place'
-                                        : mission.status === 'in_progress'
-                                          ? 'En cours sur place'
-                                          : mission.status === 'completed'
-                                            ? isPayoutDone
-                                              ? 'Terminée & Créditée'
-                                              : 'Terminée (Paiement en attente)'
-                                            : 'Annulée'}
-                                  </span>
-                                </p>
-                                <h3 className="mt-1 text-base font-extrabold text-slate-900">
-                                  {mission.clientName}
-                                </h3>
+                              <div className="flex items-start gap-3 min-w-0">
+                                <div className={`w-11 h-11 rounded-2xl ${providerTheme.softIconBg} flex items-center justify-center shrink-0`}>
+                                  <ServiceIcon className="w-5 h-5" />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-slate-500">
+                                    <span className="font-mono text-slate-700">Réf {mission.id}</span> ·{' '}
+                                    <span
+                                      className={
+                                        mission.status === 'completed'
+                                          ? 'text-emerald-600 font-bold'
+                                          : mission.status === 'cancelled_refunded'
+                                            ? 'text-rose-600 font-bold'
+                                            : 'text-orange-600 font-bold'
+                                      }
+                                    >
+                                      {mission.status === 'accepted'
+                                        ? 'Acceptée (En route)'
+                                        : mission.status === 'arrived'
+                                          ? 'Arrivé sur place'
+                                          : mission.status === 'in_progress'
+                                            ? 'En cours sur place'
+                                            : mission.status === 'completed'
+                                              ? isPayoutDone
+                                                ? 'Terminée & Créditée'
+                                                : 'Terminée (Paiement en attente)'
+                                              : 'Annulée'}
+                                    </span>
+                                  </p>
+                                  <h3 className="mt-0.5 text-base font-extrabold text-slate-900">
+                                    {mission.clientName}
+                                  </h3>
+                                </div>
                               </div>
 
-                              <div className="text-right">
+                              <div className="text-right shrink-0">
                                 <p className="text-xs text-slate-500">
                                   {isPayoutDone ? 'Somme gagnée' : 'Gain net'}
                                 </p>
@@ -942,10 +1039,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                             </div>
 
                             {/* Mission structured details (Once completed, show only client name, service performed, date, amount earned, and duration) */}
-                            <div className="rounded-xl bg-[#F5F7FA] p-4 space-y-2.5 text-xs">
+                            <div className="pt-3.5 border-t border-slate-100 space-y-2.5 text-xs">
                               <div className="flex items-start justify-between gap-3">
                                 <span className="text-slate-500 flex items-center gap-1.5">
-                                  <ServiceIcon className="w-3.5 h-3.5 text-[#0052D4]" />
+                                  <ServiceIcon className={`w-3.5 h-3.5 ${providerTheme.primaryText}`} />
                                   <span>Service</span>
                                 </span>
                                 <span className="font-bold text-slate-900 text-right">
@@ -956,7 +1053,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
 
                               <div className="flex items-start justify-between gap-3">
                                 <span className="text-slate-500 flex items-center gap-1.5">
-                                  <Calendar className="w-3.5 h-3.5 text-[#0052D4]" />
+                                  <Calendar className={`w-3.5 h-3.5 ${providerTheme.primaryText}`} />
                                   <span>Date</span>
                                 </span>
                                 <span className="font-semibold text-slate-900 text-right">
@@ -974,10 +1071,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                 (typeof mission.durationSeconds === 'number' && mission.durationSeconds > 0)) && (
                                 <div className="flex items-start justify-between gap-3">
                                   <span className="text-slate-500 flex items-center gap-1.5">
-                                    <Clock className="w-3.5 h-3.5 text-[#0052D4]" />
+                                    <Clock className={`w-3.5 h-3.5 ${providerTheme.primaryText}`} />
                                     <span>Temps réalisé</span>
                                   </span>
-                                  <span className="font-mono font-bold text-slate-900 text-right">
+                                  <span className="font-mono font-bold text-slate-900 text-right tabular-nums">
                                     {formatDurationHMS(mission.durationSeconds || 0)}
                                   </span>
                                 </div>
@@ -986,7 +1083,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               {!isFinished && (mission.neighborhood || mission.address) && (
                                 <div className="flex items-start justify-between gap-3">
                                   <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
-                                    <MapPin className="w-3.5 h-3.5 text-[#0052D4]" />
+                                    <MapPin className={`w-3.5 h-3.5 ${providerTheme.primaryText}`} />
                                     <span>Adresse</span>
                                   </span>
                                   <span className="font-semibold text-slate-900 text-right">
@@ -996,11 +1093,11 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               )}
 
                               {!isFinished && mission.clientPhone && (
-                                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200/70">
+                                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100">
                                   <span className="text-slate-500">Téléphone client</span>
                                   <a
                                     href={`tel:${mission.clientPhone}`}
-                                    className="inline-flex items-center gap-1.5 font-mono font-bold text-[#0052D4] hover:underline"
+                                    className={`inline-flex items-center gap-1.5 font-mono font-bold ${providerTheme.primaryText} hover:underline`}
                                   >
                                     <Phone className="w-3.5 h-3.5" />
                                     <span>{mission.clientPhone}</span>
@@ -1030,10 +1127,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setNavigatingMissionId(mission.id)}
-                                className={`w-full min-h-[48px] rounded-xl text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                                className={`w-full min-h-[48px] rounded-xl text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer android-press ${
                                   mission.status === 'accepted'
                                     ? 'bg-emerald-600 hover:bg-emerald-700'
-                                    : 'bg-[#0052D4] hover:bg-[#1E3A8A]'
+                                    : providerTheme.primaryBg
                                 }`}
                               >
                                 <Navigation className="w-4 h-4" />
@@ -1061,21 +1158,28 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
           {/* ============================================================== */}
           {activeTab === 'settings' && (
             <div className="space-y-5 animate-fadeIn">
-              {/* Blue Header */}
-              <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md">
-                <h1 className="text-lg sm:text-xl font-extrabold">Paramètres & Performances</h1>
-                <p className="text-xs text-blue-100 mt-0.5">
-                  {account.displayName} ·{' '}
-                  {isPhoneAuthEmail(account.email)
-                    ? account.phoneNumber || account.phone || 'Téléphone vérifié'
-                    : account.email}
-                </p>
+              {/* Role-Themed Header */}
+              <div
+                className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${providerTheme.brandGradient} text-white p-5 sm:p-6 shadow-md`}
+              >
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.20),transparent_58%)]" />
+                <div className="relative">
+                  <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
+                    Paramètres & Performances
+                  </h1>
+                  <p className="text-xs text-white/85 mt-0.5">
+                    {account.displayName} ·{' '}
+                    {isPhoneAuthEmail(account.email)
+                      ? account.phoneNumber || account.phone || 'Téléphone vérifié'
+                      : account.email}
+                  </p>
+                </div>
               </div>
 
               {/* Status Card with Verification, Unique Code, Toggle & Completion Ring */}
-              <div className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-xs space-y-5">
+              <div className="rounded-3xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-xs space-y-5">
                 <div className="flex items-center justify-between gap-4">
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 min-w-0">
                     <div className="flex items-center gap-2 text-xs font-bold">
                       {account.isApproved ? (
                         <span className="inline-flex items-center gap-1.5 text-emerald-600">
@@ -1089,9 +1193,13 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                         </span>
                       )}
                       <span className="text-slate-300">·</span>
-                      <span className="font-mono font-extrabold text-[#0052D4]">{uniqueCode}</span>
+                      <span className={`font-mono font-extrabold ${providerTheme.primaryText}`}>
+                        {uniqueCode}
+                      </span>
                     </div>
-                    <h2 className="text-base font-extrabold text-slate-900">{account.displayName}</h2>
+                    <h2 className="text-base font-extrabold text-slate-900 truncate">
+                      {account.displayName}
+                    </h2>
                     <p className="text-xs text-slate-500">
                       {catalog.providerLabel} · {account.phone || 'Téléphone non renseigné'}
                     </p>
@@ -1112,7 +1220,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                         cx="30"
                         cy="30"
                         r={ringRadius}
-                        stroke="#0052D4"
+                        stroke={providerTheme.ringStroke}
                         strokeWidth="5"
                         strokeLinecap="round"
                         fill="none"
@@ -1131,7 +1239,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   <div>
                     <p className="text-sm font-bold text-slate-900">Disponibilité en direct</p>
                     <p className="text-xs text-slate-500">
-                      Recevez les nouvelles commandes payées dans votre catégorie
+                      Recevez les nouvelles commandes dans votre catégorie
                     </p>
                   </div>
                   <button
@@ -1139,7 +1247,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                     onClick={handleToggleOnline}
                     disabled={togglingOnline || account.isSuspended}
                     aria-label="Basculer la disponibilité"
-                    className={`relative w-14 h-8 rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                    className={`relative w-14 h-8 rounded-full transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${
                       account.isOnline ? 'bg-emerald-500' : 'bg-slate-300'
                     }`}
                   >
@@ -1174,14 +1282,14 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 </div>
                 <div className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-xs">
                   <p className="text-xs font-semibold text-slate-500">Temps moyen</p>
-                  <p className="mt-1.5 text-2xl font-extrabold font-mono tabular-nums text-[#0052D4]">
+                  <p className={`mt-1.5 text-2xl font-extrabold font-mono tabular-nums ${providerTheme.primaryText}`}>
                     {roleLabels.avgDuration}
                   </p>
                 </div>
               </div>
 
               {/* Action List */}
-              <div className="rounded-2xl bg-white border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-xs">
+              <div className="rounded-3xl bg-white border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-xs">
                 {[
                   {
                     label: 'Historique des gains',
@@ -1229,7 +1337,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                       className="w-full min-h-[60px] px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 text-left transition-colors cursor-pointer"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-[#F5F7FA] text-[#0052D4] flex items-center justify-center shrink-0">
+                        <div className={`w-9 h-9 rounded-xl ${providerTheme.softIconBg} flex items-center justify-center shrink-0`}>
                           <Icon className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
@@ -1273,12 +1381,12 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors cursor-pointer android-press ${
-                  active ? 'text-[#0052D4]' : 'text-slate-500'
+                  active ? providerTheme.bottomNavActive : 'text-slate-500'
                 }`}
               >
                 <div
                   className={`relative px-5 py-1 rounded-full transition-colors ${
-                    active ? 'bg-[#0052D4]/12' : 'bg-transparent'
+                    active ? providerTheme.bottomNavPill : 'bg-transparent'
                   }`}
                 >
                   <Icon className="w-5 h-5" />

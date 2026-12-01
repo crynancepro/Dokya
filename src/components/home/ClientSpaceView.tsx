@@ -201,6 +201,12 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   }, [checkoutStorageKey]);
 
   const firstName = (account.displayName || 'Client').trim().split(' ')[0];
+  const initials = (account.displayName || 'CL')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
   const referralCode = account.referralCode || `DOK-${account.uid.slice(0, 6).toUpperCase()}`;
 
   useEffect(() => {
@@ -1014,23 +1020,42 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           {/* ============================================================== */}
           {activeTab === 'home' && (
             <div className="space-y-5 animate-fadeIn">
-              {/* Blue Gradient Header */}
-              <div className="rounded-3xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
-                    Bonjour {firstName}
-                  </h1>
-                  <p className="text-xs text-blue-100 mt-0.5">
-                    Réservez à tarif fixe avec paiement sécurisé en séquestre
-                  </p>
-                </div>
+              {/* Sapphire Gradient Hero Header */}
+              <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0A2563] via-[#0052D4] to-[#0284C7] text-white p-5 sm:p-6 shadow-md">
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.22),transparent_58%)]" />
+                <div className="relative flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 backdrop-blur-xs flex items-center justify-center font-extrabold text-base tracking-tight shrink-0">
+                      {initials}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-sky-100">
+                        Espace Client Dokya
+                      </p>
+                      <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight truncate">
+                        Bonjour {firstName}
+                      </h1>
+                      <p className="text-xs text-blue-100/95 mt-0.5">
+                        Tarifs fixes transparents · Paiement sécurisé en séquestre
+                      </p>
+                    </div>
+                  </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="px-3 py-1.5 rounded-full bg-white/15 border border-white/20 text-[11px] font-bold text-white">
-                    {activeOrdersCount > 0
-                      ? `${activeOrdersCount} mission${activeOrdersCount > 1 ? 's' : ''} en cours`
-                      : 'Disponible 7j/7'}
-                  </span>
+                  <div className="flex items-center gap-5 text-right shrink-0">
+                    <div>
+                      <p className="text-[11px] font-medium text-sky-100/90">En cours</p>
+                      <p className="font-mono text-lg font-extrabold tabular-nums">
+                        {activeOrdersCount}
+                      </p>
+                    </div>
+                    <div className="h-8 w-px bg-white/20" />
+                    <div>
+                      <p className="text-[11px] font-medium text-sky-100/90">Commandes</p>
+                      <p className="font-mono text-lg font-extrabold tabular-nums">
+                        {orders.length}
+                      </p>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1048,19 +1073,19 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
               {/* Active Booking Banner if any */}
               {activeOrdersCount > 0 && (
-                <div className="rounded-2xl bg-orange-50 border border-orange-200 p-4 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-bold text-orange-700">
+                <div className="rounded-2xl bg-orange-50/90 border border-orange-200 p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-orange-700 font-mono tabular-nums">
                       {activeOrdersCount} réservation{activeOrdersCount > 1 ? 's' : ''} active{activeOrdersCount > 1 ? 's' : ''}
                     </p>
-                    <p className="text-sm font-bold text-slate-900">
+                    <p className="text-sm font-bold text-slate-900 mt-0.5">
                       Suivez l’intervention de votre prestataire en direct
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveTab('bookings')}
-                    className="min-h-[42px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+                    className="min-h-[42px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shrink-0 whitespace-nowrap cursor-pointer android-press"
                   >
                     Suivre
                   </button>
@@ -1074,51 +1099,65 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   const selected = selectedService === sKey;
                   const available = sKey === 'car_wash' ? isCarWashAvailable : isHomeCleaningAvailable;
                   const Icon = sKey === 'car_wash' ? Car : Sparkles;
+                  const isCar = sKey === 'car_wash';
                   return (
                     <button
                       key={sKey}
                       type="button"
                       onClick={() => setSelectedService(sKey)}
-                      className={`p-5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between min-h-[156px] bg-white ${
-                        !available ? 'opacity-60' : ''
+                      className={`p-5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between min-h-[164px] android-press ${
+                        !available ? 'opacity-60 bg-white' : ''
                       } ${
                         selected
                           ? !available
-                            ? 'border-rose-300 ring-2 ring-rose-200/60 shadow-xs'
-                            : 'border-[#0052D4] ring-2 ring-[#0052D4]/15 shadow-sm'
-                          : 'border-slate-200/80 hover:border-slate-300'
+                            ? 'border-rose-300 ring-2 ring-rose-200/60 shadow-xs bg-white'
+                            : isCar
+                              ? 'border-[#0052D4] ring-2 ring-[#0052D4]/15 bg-gradient-to-br from-white to-sky-50/70 shadow-sm'
+                              : 'border-emerald-600 ring-2 ring-emerald-500/15 bg-gradient-to-br from-white to-emerald-50/70 shadow-sm'
+                          : 'border-slate-200/80 bg-white hover:border-slate-300 shadow-xs'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div
-                          className={`w-11 h-11 rounded-xl flex items-center justify-center ${
+                          className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-colors ${
                             !available
                               ? 'bg-slate-100 text-slate-400'
                               : selected
-                                ? 'bg-[#0052D4] text-white'
-                                : sKey === 'car_wash'
-                                  ? 'bg-blue-50 text-[#0052D4]'
+                                ? isCar
+                                  ? 'bg-[#0052D4] text-white shadow-xs'
+                                  : 'bg-emerald-600 text-white shadow-xs'
+                                : isCar
+                                  ? 'bg-sky-50 text-[#0052D4]'
                                   : 'bg-emerald-50 text-emerald-600'
                           }`}
                         >
-                          <Icon className="w-5 h-5" />
+                          <Icon className="w-6 h-6" />
                         </div>
                         <div className="text-right">
                           <span className="font-mono text-lg font-extrabold text-slate-900 tabular-nums">
                             {formatFCFA(item.clientPrice)}
                           </span>
-                          {!available && (
+                          {!available ? (
                             <div className="mt-1">
                               <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200">
                                 Temporairement indisponible
                               </span>
                             </div>
-                          )}
+                          ) : selected ? (
+                            <p
+                              className={`mt-1 text-[11px] font-extrabold inline-flex items-center gap-1 justify-end ${
+                                isCar ? 'text-[#0052D4]' : 'text-emerald-700'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Sélectionné</span>
+                            </p>
+                          ) : null}
                         </div>
                       </div>
                       <div className="mt-4">
                         <p className="text-base font-extrabold text-slate-900">{item.name}</p>
-                        <p className="mt-0.5 text-xs text-slate-500">
+                        <p className="mt-1 text-xs text-slate-500 leading-relaxed">
                           {item.tagline} · {item.durationEstimate}
                         </p>
                         {!available && (
@@ -1135,16 +1174,44 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
               {/* Booking Form */}
               <form
                 onSubmit={handleStartCheckout}
-                className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 space-y-4 shadow-xs"
+                className="rounded-3xl bg-white border border-slate-200/80 p-5 sm:p-6 space-y-5 shadow-xs"
               >
-                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                  <div>
-                    <p className="text-xs font-semibold text-slate-500">Prestation sélectionnée</p>
-                    <p className="text-base font-extrabold text-slate-900">{activeCatalog.name}</p>
+                <div className="border-b border-slate-100 pb-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-500">
+                        Prestation sélectionnée · {activeCatalog.durationEstimate}
+                      </p>
+                      <p className="text-lg font-extrabold text-slate-900 mt-0.5">
+                        {activeCatalog.name}
+                      </p>
+                    </div>
+                    <p
+                      className={`text-xl font-extrabold font-mono tabular-nums ${
+                        selectedService === 'car_wash' ? 'text-[#0052D4]' : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatFCFA(activeCatalog.clientPrice)}
+                    </p>
                   </div>
-                  <p className="text-xl font-extrabold font-mono text-[#0052D4] tabular-nums">
-                    {formatFCFA(activeCatalog.clientPrice)}
-                  </p>
+
+                  {activeCatalog.includedItems?.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-1">
+                      {activeCatalog.includedItems.slice(0, 4).map((included) => (
+                        <div
+                          key={included}
+                          className="flex items-center gap-2 text-xs text-slate-600"
+                        >
+                          <CheckCircle2
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              selectedService === 'car_wash' ? 'text-[#0052D4]' : 'text-emerald-600'
+                            }`}
+                          />
+                          <span className="truncate">{included}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {!isSelectedServiceAvailable && (
@@ -1459,20 +1526,24 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           {/* ============================================================== */}
           {activeTab === 'bookings' && (
             <div className="space-y-5 animate-fadeIn">
-              <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md space-y-4">
-                <div className="flex items-center justify-between">
+              <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0A2563] via-[#0052D4] to-[#0284C7] text-white p-5 sm:p-6 shadow-md space-y-4">
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.20),transparent_58%)]" />
+                <div className="relative flex items-center justify-between gap-3">
                   <div>
-                    <h1 className="text-lg sm:text-xl font-extrabold">Mes Réservations</h1>
-                    <p className="text-xs text-blue-100">
-                      Suivi en temps réel de vos interventions
+                    <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">Mes Réservations</h1>
+                    <p className="text-xs text-blue-100 mt-0.5">
+                      Suivi en temps réel de vos interventions · Touchez une carte pour la visualiser en 3D
                     </p>
                   </div>
-                  <span className="font-mono text-xs font-bold text-blue-100 tabular-nums">
-                    {orders.length} total
-                  </span>
+                  <div className="text-right shrink-0">
+                    <p className="text-[11px] text-sky-100/90">Total</p>
+                    <p className="font-mono text-lg font-extrabold tabular-nums">
+                      {orders.length}
+                    </p>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/15">
+                <div className="relative grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/15">
                   {[
                     { id: 'all', label: 'Toutes' },
                     { id: 'active', label: 'En cours' },
@@ -1482,7 +1553,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       key={f.id}
                       type="button"
                       onClick={() => setBookingFilter(f.id as BookingFilter)}
-                      className={`min-h-[40px] rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+                      className={`min-h-[40px] rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
                         bookingFilter === f.id
                           ? 'bg-white text-[#1E3A8A] shadow-xs'
                           : 'text-white/90 hover:bg-white/10'
@@ -1507,16 +1578,18 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
               />
 
               {filteredOrders.length === 0 ? (
-                <div className="rounded-2xl bg-white border border-slate-200/80 p-8 text-center">
-                  <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-                  <p className="text-sm font-bold text-slate-900">Aucune réservation trouvée</p>
+                <div className="rounded-3xl bg-white border border-slate-200/80 p-8 text-center shadow-xs">
+                  <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                    <Clock className="w-6 h-6" />
+                  </div>
+                  <p className="text-sm font-extrabold text-slate-900">Aucune réservation trouvée</p>
                   <p className="mt-1 text-xs text-slate-500 max-w-xs mx-auto">
                     Commandez un Lavage Auto ou un Nettoyage Maison dans l’onglet Accueil pour suivre votre intervention ici.
                   </p>
                   <button
                     type="button"
                     onClick={() => setActiveTab('home')}
-                    className="mt-4 min-h-[44px] px-5 rounded-xl bg-[#0052D4] text-white text-xs font-bold cursor-pointer"
+                    className="mt-4 min-h-[44px] px-5 rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-xs font-bold cursor-pointer android-press"
                   >
                     Nouvelle réservation
                   </button>
@@ -1526,6 +1599,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   {filteredOrders.map((order) => {
                     const statusMeta = renderStatusMeta(order.status);
                     const isFocusedIn3D = featuredOrder?.id === order.id;
+                    const OrderIcon = order.serviceType === 'car_wash' ? Car : Sparkles;
 
                     return (
                       <div
@@ -1536,30 +1610,41 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                             setFocusedOrderId(order.id);
                           }
                         }}
-                        className={`rounded-2xl bg-white border p-5 sm:p-6 space-y-4 shadow-xs transition-colors ${
+                        className={`rounded-3xl bg-white border p-5 sm:p-6 space-y-4 shadow-xs transition-all ${
                           isFocusedIn3D
-                            ? 'border-[#0052D4] ring-1 ring-[#0052D4]/15'
+                            ? 'border-[#0052D4] ring-2 ring-[#0052D4]/12'
                             : 'border-slate-200/80 hover:border-slate-300'
                         } ${order.status !== 'cancelled_refunded' ? 'cursor-pointer' : ''}`}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
-                            <p className="text-xs font-semibold text-slate-500">
-                              <span className="font-mono text-slate-700">{order.id}</span> ·{' '}
-                              <span className={`font-bold ${statusMeta.color}`}>{statusMeta.label}</span>
-                            </p>
-                            <h3 className="mt-1 text-base font-extrabold text-slate-900">
-                              {order.serviceName}
-                            </h3>
-                            <p className="mt-0.5 text-xs text-slate-600">
-                              {order.neighborhood} · {order.address}
-                            </p>
-                            <p className="mt-0.5 text-xs text-slate-500">
-                              {order.serviceDetail || 'Standard'} · {order.scheduledAt || 'Dès que possible'}
-                            </p>
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div
+                              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                                order.serviceType === 'car_wash'
+                                  ? 'bg-sky-50 text-[#0052D4]'
+                                  : 'bg-emerald-50 text-emerald-600'
+                              }`}
+                            >
+                              <OrderIcon className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-500">
+                                <span className="font-mono text-slate-700">{order.id}</span> ·{' '}
+                                <span className={`font-bold ${statusMeta.color}`}>{statusMeta.label}</span>
+                              </p>
+                              <h3 className="mt-0.5 text-base font-extrabold text-slate-900">
+                                {order.serviceName}
+                              </h3>
+                              <p className="mt-0.5 text-xs text-slate-600">
+                                {order.neighborhood} · {order.address}
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-500">
+                                {order.serviceDetail || 'Standard'} · {order.scheduledAt || 'Dès que possible'}
+                              </p>
+                            </div>
                           </div>
 
-                          <div className="text-right">
+                          <div className="text-right shrink-0">
                             <p className="font-mono text-base font-extrabold text-slate-900 tabular-nums">
                               {formatFCFA(order.totalAmount)}
                             </p>
@@ -1581,12 +1666,12 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                     : 4;
                           const labels = ['Créée', 'En route', 'Arrivé', 'En cours', 'Terminée'];
                           return (
-                            <div className="grid grid-cols-5 gap-1 pt-1">
+                            <div className="grid grid-cols-5 gap-1.5 pt-2 border-t border-slate-100">
                               {labels.map((lbl, idx) => {
                                 const passed = idx <= stepIndex;
                                 const activeStep = idx === stepIndex && order.status !== 'completed';
                                 return (
-                                  <div key={lbl} className="space-y-1 text-center">
+                                  <div key={lbl} className="space-y-1.5 text-center">
                                     <div
                                       className={`h-1.5 rounded-full transition-colors ${
                                         activeStep
@@ -1747,17 +1832,34 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           {/* ============================================================== */}
           {activeTab === 'profile' && (
             <div className="space-y-5 animate-fadeIn">
-              <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md">
-                <h1 className="text-lg sm:text-xl font-extrabold">Mon Profil Client</h1>
-                <p className="text-xs text-blue-100 mt-0.5">
-                  Gérez vos coordonnées, votre code de parrainage et l’assistance Dokya
-                </p>
+              <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0A2563] via-[#0052D4] to-[#0284C7] text-white p-5 sm:p-6 shadow-md">
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.20),transparent_58%)]" />
+                <div className="relative flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center font-extrabold text-base shrink-0">
+                      {initials}
+                    </div>
+                    <div className="min-w-0">
+                      <h1 className="text-lg sm:text-xl font-extrabold truncate">{account.displayName}</h1>
+                      <p className="text-xs text-blue-100 mt-0.5 truncate">
+                        Compte Client ·{' '}
+                        {isPhoneAuthEmail(account.email)
+                          ? account.phoneNumber || account.phone || 'Téléphone vérifié'
+                          : account.email}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-[11px] text-sky-100/90">Réservations</p>
+                    <p className="font-mono text-lg font-extrabold tabular-nums">{orders.length}</p>
+                  </div>
+                </div>
               </div>
 
               {/* Personal Info Form */}
               <form
                 onSubmit={handleSaveProfile}
-                className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 space-y-4 shadow-xs"
+                className="rounded-3xl bg-white border border-slate-200/80 p-5 sm:p-6 space-y-4 shadow-xs"
               >
                 <h2 className="text-base font-extrabold text-slate-900">Informations personnelles</h2>
 
