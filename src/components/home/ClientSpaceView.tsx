@@ -29,7 +29,8 @@ import {
   Timer,
   LocateFixed,
   AlertTriangle,
-  RefreshCw
+  RefreshCw,
+  Star
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -45,9 +46,15 @@ import {
   createPaidServiceOrder,
   savePendingOrderCheckoutRef,
   saveUserSecretPin,
+  submitOrderRating,
   subscribeToClientOrders,
   updateUserPhoneAndName
 } from '../../lib/homeServicesDb';
+import {
+  computeFinalInterventionSchedule,
+  getSelectableSlotsForDate,
+  getSmartSchedulingState
+} from '../../lib/smartScheduling';
 import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
@@ -104,6 +111,8 @@ const QUICK_NEIGHBORHOODS = [
   'Liberté 6'
 ];
 
+const QUICK_REVIEW_TAGS = ['Ponctuel', 'Travail impeccable', 'Poli & respectueux'];
+
 export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   account,
   onSignOut,
@@ -116,8 +125,15 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const [neighborhood, setNeighborhood] = useState('');
   const [address, setAddress] = useState('');
   const [serviceDetail, setServiceDetail] = useState('');
-  const [scheduleMode, setScheduleMode] = useState<'now' | 'later'>('now');
-  const [scheduledDateTime, setScheduledDateTime] = useState('');
+  const [nowTick, setNowTick] = useState<Date>(() => new Date());
+  const initialSchedule = getSmartSchedulingState();
+  const [scheduleMode, setScheduleMode] = useState<'now' | 'later'>(() =>
+    initialSchedule.isImmediateAllowed ? 'now' : 'later'
+  );
+  const [scheduledDate, setScheduledDate] = useState<string>(initialSchedule.defaultDate);
+  const [scheduledSlot, setScheduledSlot] = useState<string>(
+    () => getSelectableSlotsForDate(initialSchedule.defaultDate)[0] || '07:00'
+  );
   const [phone, setPhone] = useState(account.phone || '');
   const [paymentMethodType, setPaymentMethodType] = useState<'mobile_money' | 'crypto'>('mobile_money');
   const [operator, setOperator] = useState('wave');
@@ -125,6 +141,14 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
   const [copiedReferral, setCopiedReferral] = useState(false);
+
+  // Star rating modal state
+  const [dismissedRatingOrderIds, setDismissedRatingOrderIds] = useState<string[]>([]);
+  const [explicitRatingOrderId, setExplicitRatingOrderId] = useState<string | null>(null);
+  const [ratingStars, setRatingStars] = useState<number>(0);
+  const [selectedReviewTags, setSelectedReviewTags] = useState<string[]>([]);
+  const [submittingRating, setSubmittingRating] = useState(false);
+  const [ratingError, setRatingError] = useState<string | null>(null);
 
   // Profile editing
   const [profileName, setProfileName] = useState(account.displayName || '');
@@ -159,6 +183,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       serviceType: HomeServiceType;
       serviceDetail: string;
       scheduledAt: string;
+      scheduledDate?: string;
+      scheduledTime?: string;
     };
   }
 
@@ -216,11 +242,88 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   }, [account.displayName, account.phone, phone]);
 
   useEffect(() => {
+    const refreshClock = () => setNowTick(new Date());
+    const intervalId = window.setInterval(refreshClock, 30000);
+    window.addEventListener('focus', refreshClock);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refreshClock);
+    };
+  }, []);
+
+  const schedulingState = useMemo(() => getSmartSchedulingState(nowTick), [nowTick]);
+
+  const selectableSlots = useMemo(
+    () => getSelectableSlotsForDate(scheduledDate, nowTick),
+    [scheduledDate, nowTick]
+  );
+
+  useEffect(() => {
+    if (!schedulingState.isImmediateAllowed && scheduleMode === 'now') {
+      setScheduleMode('later');
+    }
+  }, [schedulingState.isImmediateAllowed, scheduleMode]);
+
+  useEffect(() => {
+    if (!scheduledDate || scheduledDate < schedulingState.minAllowedDate) {
+      setScheduledDate(schedulingState.defaultDate);
+    }
+  }, [scheduledDate, schedulingState.minAllowedDate, schedulingState.defaultDate]);
+
+  useEffect(() => {
+    if (selectableSlots.length === 0) {
+      if (scheduledDate !== schedulingState.tomorrowStr) {
+        setScheduledDate(schedulingState.tomorrowStr);
+      }
+      return;
+    }
+    if (!selectableSlots.includes(scheduledSlot)) {
+      setScheduledSlot(selectableSlots[0]);
+    }
+  }, [selectableSlots, scheduledSlot, scheduledDate, schedulingState.tomorrowStr]);
+
+  const computedSchedule = useMemo(
+    () =>
+      computeFinalInterventionSchedule({
+        mode: scheduleMode,
+        selectedDate: scheduledDate,
+        selectedSlot: scheduledSlot,
+        now: nowTick
+      }),
+    [scheduleMode, scheduledDate, scheduledSlot, nowTick]
+  );
+
+  useEffect(() => {
     const unsub = subscribeToClientOrders(account.uid, (list) => {
       setOrders(list);
     });
     return () => unsub();
   }, [account.uid]);
+
+  const pendingRatingOrder = useMemo(() => {
+    if (explicitRatingOrderId) {
+      const explicit = orders.find(
+        (o) => o.id === explicitRatingOrderId && o.status === 'completed' && o.rated !== true
+      );
+      if (explicit) return explicit;
+    }
+    return (
+      orders.find(
+        (o) =>
+          o.status === 'completed' &&
+          o.rated !== true &&
+          !dismissedRatingOrderIds.includes(o.id)
+      ) || null
+    );
+  }, [orders, explicitRatingOrderId, dismissedRatingOrderIds]);
+
+  useEffect(() => {
+    if (pendingRatingOrder) {
+      setRatingStars(0);
+      setSelectedReviewTags([]);
+      setRatingError(null);
+    }
+  }, [pendingRatingOrder?.id]);
 
   const { pricing: livePricing, catalog: dynamicCatalog } = useDynamicPricing();
   const activeCatalog = dynamicCatalog[selectedService];
@@ -335,20 +438,27 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       setErrorMsg('Veuillez renseigner un numéro de téléphone joignable.');
       return;
     }
-    if (scheduleMode === 'later' && !scheduledDateTime) {
-      setErrorMsg('Veuillez choisir la date et l’heure souhaitées.');
-      return;
-    }
 
-    const scheduledLabel =
-      scheduleMode === 'later' && scheduledDateTime
-        ? new Date(scheduledDateTime).toLocaleString('fr-FR', {
-            day: '2-digit',
-            month: 'short',
-            hour: '2-digit',
-            minute: '2-digit'
-          })
-        : 'Dès que possible';
+    const freshNow = new Date();
+    const freshState = getSmartSchedulingState(freshNow);
+    const effectiveMode: 'now' | 'later' =
+      scheduleMode === 'now' && freshState.isImmediateAllowed ? 'now' : 'later';
+    const finalSchedule = computeFinalInterventionSchedule({
+      mode: effectiveMode,
+      selectedDate: scheduledDate,
+      selectedSlot: scheduledSlot,
+      now: freshNow
+    });
+
+    if (effectiveMode === 'later') {
+      const slotsForTargetDate = getSelectableSlotsForDate(finalSchedule.scheduledDate, freshNow);
+      if (slotsForTargetDate.length === 0) {
+        setErrorMsg(
+          'Nos prestataires interviennent de 07h00 à 20h00. Planifiez votre intervention pour demain.'
+        );
+        return;
+      }
+    }
 
     if (payNowMode === 'on_site') {
       setIsInitiating(true);
@@ -365,7 +475,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           serviceDetail:
             serviceDetail.trim() ||
             (selectedService === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
-          scheduledAt: scheduledLabel,
+          scheduledAt: finalSchedule.scheduledAt,
+          scheduledDate: finalSchedule.scheduledDate,
+          scheduledTime: finalSchedule.scheduledTime,
           hasPaidOnline: false,
           paymentMethod: 'En attente de règlement en ligne',
           paymentRef: 'PENDING_ONLINE'
@@ -377,7 +489,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         setActiveTab('bookings');
         setBookingFilter('all');
         setSuccessMsg(
-          `Demande ${orderId} diffusée ! Réglez en ligne depuis « Mes Réservations » pour valider le paiement.`
+          `Demande ${orderId} diffusée (${finalSchedule.scheduledAt}) ! Réglez en ligne depuis « Mes Réservations » pour valider le paiement.`
         );
       } catch (err: any) {
         setErrorMsg(err?.message || 'Impossible de créer la commande.');
@@ -443,7 +555,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           serviceDetail:
             serviceDetail.trim() ||
             (selectedService === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
-          scheduledAt: scheduledLabel
+          scheduledAt: finalSchedule.scheduledAt,
+          scheduledDate: finalSchedule.scheduledDate,
+          scheduledTime: finalSchedule.scheduledTime
         }
       };
       persistCheckoutSession(nextSession);
@@ -520,15 +634,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         }
 
         const draft = session.draftOrder;
-        const fallbackScheduledLabel =
-          scheduleMode === 'later' && scheduledDateTime
-            ? new Date(scheduledDateTime).toLocaleString('fr-FR', {
-                day: '2-digit',
-                month: 'short',
-                hour: '2-digit',
-                minute: '2-digit'
-              })
-            : 'Dès que possible';
+        const fallbackSchedule = computeFinalInterventionSchedule({
+          mode: scheduleMode,
+          selectedDate: scheduledDate,
+          selectedSlot: scheduledSlot
+        });
 
         const { orderId } = await createPaidServiceOrder({
           clientId: account.uid,
@@ -543,7 +653,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             draft?.serviceDetail ||
             serviceDetail.trim() ||
             (session.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
-          scheduledAt: draft?.scheduledAt || fallbackScheduledLabel,
+          scheduledAt: draft?.scheduledAt || fallbackSchedule.scheduledAt,
+          scheduledDate: draft?.scheduledDate || fallbackSchedule.scheduledDate,
+          scheduledTime: draft?.scheduledTime || fallbackSchedule.scheduledTime,
           hasPaidOnline: true,
           paymentMethod: session.paymentMethodLabel,
           paymentRef: verifyData.paymentRef
@@ -577,7 +689,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       account.phone,
       persistCheckoutSession,
       scheduleMode,
-      scheduledDateTime,
+      scheduledDate,
+      scheduledSlot,
       phone,
       neighborhood,
       address,
@@ -848,6 +961,37 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     navigator.clipboard?.writeText(referralCode).catch(() => {});
     setCopiedReferral(true);
     setTimeout(() => setCopiedReferral(false), 2000);
+  };
+
+  const handleToggleReviewTag = (tag: string) => {
+    setSelectedReviewTags((prev) =>
+      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag]
+    );
+  };
+
+  const handleSubmitRating = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingRatingOrder) return;
+    if (ratingStars < 1 || ratingStars > 5) {
+      setRatingError('Veuillez sélectionner une note de 1 à 5 étoiles.');
+      return;
+    }
+    setSubmittingRating(true);
+    setRatingError(null);
+    try {
+      await submitOrderRating({
+        orderId: pendingRatingOrder.id,
+        clientId: account.uid,
+        rating: ratingStars,
+        reviewTags: selectedReviewTags
+      });
+      setExplicitRatingOrderId(null);
+      setSuccessMsg('Merci ! Votre note a bien été enregistrée pour ce prestataire.');
+    } catch (err: any) {
+      setRatingError(err?.message || 'Impossible d’enregistrer votre avis.');
+    } finally {
+      setSubmittingRating(false);
+    }
   };
 
   const renderStatusMeta = (status: ServiceOrder['status']) => {
@@ -1334,16 +1478,23 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Date & heure souhaitée
+                      Date & heure souhaitée (07h00 – 20h00)
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => setScheduleMode('now')}
-                        className={`min-h-[46px] px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
-                          scheduleMode === 'now'
-                            ? 'border-[#0052D4] bg-blue-50 text-[#0052D4]'
-                            : 'border-slate-300 bg-white text-slate-700'
+                        disabled={!schedulingState.isImmediateAllowed}
+                        onClick={() => {
+                          if (schedulingState.isImmediateAllowed) {
+                            setScheduleMode('now');
+                          }
+                        }}
+                        className={`min-h-[46px] px-3 rounded-xl border text-xs font-bold transition-colors ${
+                          !schedulingState.isImmediateAllowed
+                            ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-70'
+                            : scheduleMode === 'now'
+                              ? 'border-[#0052D4] bg-blue-50 text-[#0052D4] cursor-pointer'
+                              : 'border-slate-300 bg-white text-slate-700 cursor-pointer'
                         }`}
                       >
                         Maintenant
@@ -1364,18 +1515,67 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   </div>
                 </div>
 
-                {scheduleMode === 'later' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Choisir date et heure
-                    </label>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={scheduledDateTime}
-                      onChange={(e) => setScheduledDateTime(e.target.value)}
-                      className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/15"
-                    />
+                {schedulingState.restrictionMessage && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 flex items-start gap-2.5 text-xs font-semibold text-amber-900">
+                    <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>{schedulingState.restrictionMessage}</span>
+                  </div>
+                )}
+
+                {scheduleMode === 'now' && schedulingState.isImmediateAllowed ? (
+                  <div className="rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-[#0052D4] shrink-0" />
+                      <span>Arrivée estimée (+30 min de trajet inclus)</span>
+                    </span>
+                    <span className="font-mono font-extrabold text-[#0052D4] tabular-nums">
+                      {computedSchedule.scheduledAt}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200 p-4 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Date d’intervention
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          min={schedulingState.minAllowedDate}
+                          value={scheduledDate}
+                          onChange={(e) => setScheduledDate(e.target.value)}
+                          className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/15"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Créneau horaire (07h00 – 20h00)
+                        </label>
+                        <select
+                          required
+                          value={scheduledSlot}
+                          onChange={(e) => setScheduledSlot(e.target.value)}
+                          className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/15"
+                        >
+                          {selectableSlots.map((slot) => (
+                            <option key={slot} value={slot}>
+                              {slot.replace(':', 'h')}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/80 text-xs">
+                      <span className="font-semibold text-slate-600">
+                        Intervention enregistrée (+30 min trajet) :
+                      </span>
+                      <span className="font-mono font-extrabold text-[#0052D4] tabular-nums">
+                        {computedSchedule.scheduledAt}
+                      </span>
+                    </div>
                   </div>
                 )}
 
@@ -1800,24 +2000,57 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                           </div>
                         )}
 
+                        {order.status === 'completed' && order.rated === true && typeof order.rating === 'number' && (
+                          <div className="rounded-xl bg-amber-50/90 border border-amber-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="inline-flex items-center gap-1.5 font-bold text-amber-900">
+                              <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
+                              <span className="font-mono tabular-nums">{order.rating}/5</span>
+                              <span>· Avis envoyé</span>
+                            </span>
+                            {order.reviewTags && order.reviewTags.length > 0 && (
+                              <span className="text-[11px] font-semibold text-amber-800">
+                                {order.reviewTags.join(' · ')}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                         {order.status === 'completed' && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedService(order.serviceType);
-                              setNeighborhood(order.neighborhood || '');
-                              setAddress(order.address || '');
-                              setServiceDetail(order.serviceDetail || '');
-                              if (order.clientPhone) setPhone(order.clientPhone);
-                              setActiveTab('home');
-                              setSuccessMsg('Adresse et prestation pré-remplies pour une nouvelle commande.');
-                            }}
-                            className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-800 flex items-center justify-center gap-1.5 cursor-pointer android-press"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5 text-[#0052D4]" />
-                            <span>Commander à nouveau</span>
-                          </button>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            {order.rated !== true && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDismissedRatingOrderIds((prev) =>
+                                    prev.filter((id) => id !== order.id)
+                                  );
+                                  setExplicitRatingOrderId(order.id);
+                                }}
+                                className="flex-1 min-h-[44px] rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer android-press"
+                              >
+                                <Star className="w-4 h-4 fill-white" />
+                                <span>Noter le prestataire</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedService(order.serviceType);
+                                setNeighborhood(order.neighborhood || '');
+                                setAddress(order.address || '');
+                                setServiceDetail(order.serviceDetail || '');
+                                if (order.clientPhone) setPhone(order.clientPhone);
+                                setActiveTab('home');
+                                setSuccessMsg('Adresse et prestation pré-remplies pour une nouvelle commande.');
+                              }}
+                              className="flex-1 min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-800 flex items-center justify-center gap-1.5 cursor-pointer android-press"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5 text-[#0052D4]" />
+                              <span>Commander à nouveau</span>
+                            </button>
+                          </div>
                         )}
                       </div>
                     );
@@ -2139,6 +2372,146 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Client Star Rating Modal (appears automatically when a booking completes and rated !== true) */}
+      {pendingRatingOrder && !checkoutSession && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn">
+          <form
+            onSubmit={handleSubmitRating}
+            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-5 animate-sheetUp max-h-[92dvh] overflow-y-auto"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
+            <button
+              type="button"
+              disabled={submittingRating}
+              onClick={() => {
+                setDismissedRatingOrderIds((prev) =>
+                  prev.includes(pendingRatingOrder.id) ? prev : [...prev, pendingRatingOrder.id]
+                );
+                setExplicitRatingOrderId(null);
+              }}
+              aria-label="Fermer"
+              className="absolute top-4 right-4 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="text-center space-y-1.5 pt-1">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-500 flex items-center justify-center mx-auto">
+                <Star className="w-6 h-6 fill-amber-400" />
+              </div>
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-600">
+                Prestation terminée · {pendingRatingOrder.id}
+              </p>
+              <h3 className="text-xl font-extrabold text-slate-900">
+                Comment s’est passée l’intervention ?
+              </h3>
+              <p className="text-xs text-slate-500">
+                {pendingRatingOrder.serviceName} par{' '}
+                <strong className="text-slate-800">
+                  {pendingRatingOrder.providerName || 'votre prestataire Dokya'}
+                </strong>
+              </p>
+            </div>
+
+            {/* 1 to 5 Interactive Stars */}
+            <div className="space-y-2 text-center">
+              <div className="flex items-center justify-center gap-2">
+                {[1, 2, 3, 4, 5].map((starVal) => {
+                  const active = starVal <= ratingStars;
+                  return (
+                    <button
+                      key={starVal}
+                      type="button"
+                      onClick={() => {
+                        setRatingStars(starVal);
+                        setRatingError(null);
+                      }}
+                      aria-label={`${starVal} étoile${starVal > 1 ? 's' : ''}`}
+                      className={`min-h-[48px] min-w-[48px] rounded-2xl border flex items-center justify-center transition-all cursor-pointer android-press ${
+                        active
+                          ? 'bg-amber-50 border-amber-300 text-amber-500 scale-105'
+                          : 'bg-slate-50 border-slate-200 text-slate-300 hover:text-amber-400'
+                      }`}
+                    >
+                      <Star
+                        className={`w-7 h-7 ${active ? 'fill-amber-400 text-amber-500' : ''}`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs font-bold text-slate-600 font-mono tabular-nums">
+                {ratingStars > 0
+                  ? `${ratingStars} / 5 étoile${ratingStars > 1 ? 's' : ''}`
+                  : 'Touchez une étoile pour noter'}
+              </p>
+            </div>
+
+            {/* Quick Selectable Badges */}
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-slate-700 text-center">
+                Points forts (facultatif)
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {QUICK_REVIEW_TAGS.map((tag) => {
+                  const active = selectedReviewTags.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => handleToggleReviewTag(tag)}
+                      className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer android-press ${
+                        active
+                          ? 'bg-[#0052D4] border-[#0052D4] text-white shadow-xs'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {active ? `✓ ${tag}` : tag}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {ratingError && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-700 text-center">
+                {ratingError}
+              </div>
+            )}
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="submit"
+                disabled={submittingRating || ratingStars < 1}
+                className="w-full min-h-[50px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed android-press"
+              >
+                {submittingRating ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <Star className="w-4 h-4 fill-white" />
+                    <span>Envoyer mon avis</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={submittingRating}
+                onClick={() => {
+                  setDismissedRatingOrderIds((prev) =>
+                    prev.includes(pendingRatingOrder.id) ? prev : [...prev, pendingRatingOrder.id]
+                  );
+                  setExplicitRatingOrderId(null);
+                }}
+                className="w-full min-h-[42px] rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                Plus tard
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

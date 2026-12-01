@@ -271,6 +271,10 @@ export async function ensureHomeUserAccount(
       referralCode: data.referralCode || `DOK-${firebaseUser.uid.slice(0, 6).toUpperCase()}`,
       lastCreditedOrderId: data.lastCreditedOrderId,
       lastWithdrawalId: data.lastWithdrawalId,
+      averageRating: typeof data.averageRating === 'number' ? data.averageRating : undefined,
+      totalReviews: typeof data.totalReviews === 'number' ? data.totalReviews : 0,
+      ratingSum: typeof data.ratingSum === 'number' ? data.ratingSum : 0,
+      lastRatedOrderId: data.lastRatedOrderId,
       createdAt: toIsoDate(data.createdAt, nowIso),
       updatedAt: toIsoDate(data.updatedAt, nowIso)
     };
@@ -321,6 +325,10 @@ export function subscribeToCurrentUserAccount(
         referralCode: data.referralCode || `DOK-${snap.id.slice(0, 6).toUpperCase()}`,
         lastCreditedOrderId: data.lastCreditedOrderId,
         lastWithdrawalId: data.lastWithdrawalId,
+        averageRating: typeof data.averageRating === 'number' ? data.averageRating : undefined,
+        totalReviews: typeof data.totalReviews === 'number' ? data.totalReviews : 0,
+        ratingSum: typeof data.ratingSum === 'number' ? data.ratingSum : 0,
+        lastRatedOrderId: data.lastRatedOrderId,
         createdAt: toIsoDate(data.createdAt, nowIso),
         updatedAt: toIsoDate(data.updatedAt, nowIso)
       });
@@ -434,6 +442,8 @@ export async function createPaidServiceOrder(params: {
   serviceType: HomeServiceType;
   serviceDetail?: string;
   scheduledAt?: string;
+  scheduledDate?: string;
+  scheduledTime?: string;
   hasPaidOnline?: boolean;
   paymentMethod: string;
   paymentRef: string;
@@ -468,6 +478,8 @@ export async function createPaidServiceOrder(params: {
     serviceName: catalog.name,
     serviceDetail: params.serviceDetail?.trim() || (params.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
     scheduledAt: params.scheduledAt?.trim() || 'Dès que possible',
+    ...(params.scheduledDate?.trim() ? { scheduledDate: params.scheduledDate.trim() } : {}),
+    ...(params.scheduledTime?.trim() ? { scheduledTime: params.scheduledTime.trim() } : {}),
     totalAmount: catalog.clientPrice,
     providerShare: catalog.providerShare,
     commissionAmount: catalog.commissionAmount,
@@ -476,6 +488,7 @@ export async function createPaidServiceOrder(params: {
     paymentStatus: paidOnline ? 'paid' : 'pending',
     escrowStatus: paidOnline ? 'held' : 'pending',
     payoutDone: false,
+    rated: false,
     paymentMethod: params.paymentMethod,
     paymentRef: params.paymentRef,
     ...(paidOnline ? { paidAt: nowIso } : {}),
@@ -852,6 +865,99 @@ export async function completeMissionAndReleaseEscrow(
 }
 
 // ============================================================================
+// CLIENT STAR RATING & REVIEW SUBMISSION (1..5 STARS + BADGES)
+// ============================================================================
+export async function submitOrderRating(params: {
+  orderId: string;
+  clientId: string;
+  rating: number;
+  reviewTags: string[];
+}): Promise<{ averageRating: number | null; totalReviews: number }> {
+  const safeRating = Math.round(Number(params.rating) || 0);
+  if (safeRating < 1 || safeRating > 5) {
+    throw new Error('Veuillez sélectionner une note entre 1 et 5 étoiles.');
+  }
+  const cleanTags = Array.from(
+    new Set(
+      (params.reviewTags || [])
+        .map((t) => String(t || '').trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 5);
+
+  const orderRef = doc(db, 'service_orders', params.orderId);
+  const nowIso = new Date().toISOString();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      const order = orderSnap.data() as ServiceOrder;
+
+      if (order.clientId !== params.clientId) {
+        throw new Error('Vous ne pouvez noter que vos propres réservations.');
+      }
+      if (order.status !== 'completed') {
+        throw new Error('La prestation doit être terminée avant d’envoyer votre avis.');
+      }
+      if (order.rated === true) {
+        throw new Error('Vous avez déjà envoyé un avis pour cette prestation.');
+      }
+
+      let nextAverage: number | null = null;
+      let nextTotalReviews = 0;
+
+      if (order.providerId) {
+        const providerRef = doc(db, 'users', order.providerId);
+        const providerSnap = await tx.get(providerRef);
+        if (providerSnap.exists()) {
+          const pData = providerSnap.data() as Partial<HomeUserAccount>;
+          const prevTotal = typeof pData.totalReviews === 'number' ? pData.totalReviews : 0;
+          const prevSum =
+            typeof pData.ratingSum === 'number'
+              ? pData.ratingSum
+              : typeof pData.averageRating === 'number' && prevTotal > 0
+                ? Math.round(pData.averageRating * prevTotal)
+                : 0;
+          nextTotalReviews = prevTotal + 1;
+          const nextSum = prevSum + safeRating;
+          nextAverage = Math.round((nextSum / nextTotalReviews) * 10) / 10;
+
+          tx.update(providerRef, {
+            averageRating: nextAverage,
+            totalReviews: nextTotalReviews,
+            ratingSum: nextSum,
+            lastRatedOrderId: params.orderId,
+            updatedAt: nowIso
+          });
+        }
+      }
+
+      tx.update(orderRef, {
+        rating: safeRating,
+        reviewTags: cleanTags,
+        rated: true,
+        ratedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      return { averageRating: nextAverage, totalReviews: nextTotalReviews };
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (
+      msg.includes('étoiles') ||
+      msg.includes('propres réservations') ||
+      msg.includes('terminée') ||
+      msg.includes('déjà envoyé')
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${params.orderId}`);
+  }
+}
+
+// ============================================================================
 // PROVIDER WITHDRAWAL REQUESTS (MINIMUM 1 000 FCFA)
 // ============================================================================
 export async function submitWithdrawalRequest(params: {
@@ -981,6 +1087,8 @@ export function subscribeToAllUsers(onData: (users: HomeUserAccount[]) => void):
           isSuspended: Boolean(data.isSuspended),
           walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
           totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
+          averageRating: typeof data.averageRating === 'number' ? data.averageRating : undefined,
+          totalReviews: typeof data.totalReviews === 'number' ? data.totalReviews : 0,
           referralCode: data.referralCode,
           createdAt: toIsoDate(data.createdAt, new Date().toISOString()),
           updatedAt: toIsoDate(data.updatedAt, new Date().toISOString())
@@ -1015,6 +1123,8 @@ export function subscribeToAllProviders(onData: (providers: HomeUserAccount[]) =
           isSuspended: Boolean(data.isSuspended),
           walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
           totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
+          averageRating: typeof data.averageRating === 'number' ? data.averageRating : undefined,
+          totalReviews: typeof data.totalReviews === 'number' ? data.totalReviews : 0,
           createdAt: data.createdAt || new Date().toISOString(),
           updatedAt: data.updatedAt || new Date().toISOString()
         });

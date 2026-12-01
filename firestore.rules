@@ -128,7 +128,8 @@ service cloud.firestore {
         isOwner(userId) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'walletBalance', 'totalEarned', 'role', 'isApproved', 'isSuspended',
-          'lastCreditedOrderId', 'lastWithdrawalId', 'uid'
+          'lastCreditedOrderId', 'lastWithdrawalId', 'uid',
+          'averageRating', 'totalReviews', 'ratingSum', 'lastRatedOrderId'
         ]) &&
         (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71)) &&
         !(resource.data.get('isSuspended', false) == true && request.resource.data.get('isOnline', false) == true)
@@ -186,6 +187,25 @@ service cloud.firestore {
         getAfter(/databases/$(database)/documents/withdrawal_requests/$(request.resource.data.lastWithdrawalId)).data.amount >= 1000 &&
         request.resource.data.walletBalance >= 0 &&
         request.resource.data.walletBalance == resource.data.get('walletBalance', 0) - getAfter(/databases/$(database)/documents/withdrawal_requests/$(request.resource.data.lastWithdrawalId)).data.amount
+      ) || (
+        // Case E: Atomic provider star rating update upon client submitting review on a completed order
+        isSignedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'averageRating', 'totalReviews', 'ratingSum', 'lastRatedOrderId', 'updatedAt'
+        ]) &&
+        request.resource.data.lastRatedOrderId is string &&
+        request.resource.data.lastRatedOrderId != resource.data.get('lastRatedOrderId', '') &&
+        exists(/databases/$(database)/documents/service_orders/$(request.resource.data.lastRatedOrderId)) &&
+        get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastRatedOrderId)).data.clientId == request.auth.uid &&
+        get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastRatedOrderId)).data.providerId == userId &&
+        get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastRatedOrderId)).data.status == 'completed' &&
+        get(/databases/$(database)/documents/service_orders/$(request.resource.data.lastRatedOrderId)).data.get('rated', false) == false &&
+        getAfter(/databases/$(database)/documents/service_orders/$(request.resource.data.lastRatedOrderId)).data.rated == true &&
+        request.resource.data.totalReviews == resource.data.get('totalReviews', 0) + 1 &&
+        request.resource.data.ratingSum == resource.data.get('ratingSum', 0) + getAfter(/databases/$(database)/documents/service_orders/$(request.resource.data.lastRatedOrderId)).data.rating &&
+        request.resource.data.averageRating is number &&
+        request.resource.data.averageRating >= 1 &&
+        request.resource.data.averageRating <= 5
       );
 
       allow delete: if isAdmin();
@@ -224,6 +244,9 @@ service cloud.firestore {
         request.resource.data.clientPhone.size() >= 6 &&
         request.resource.data.paymentRef is string &&
         request.resource.data.paymentRef.size() >= 4 &&
+        request.resource.data.get('rated', false) == false &&
+        (!('scheduledDate' in request.resource.data) || (request.resource.data.scheduledDate is string && request.resource.data.scheduledDate.size() <= 32)) &&
+        (!('scheduledTime' in request.resource.data) || (request.resource.data.scheduledTime is string && request.resource.data.scheduledTime.size() <= 16)) &&
         isValidCatalogOrder(request.resource.data);
 
       allow update: if isAdmin() || (
@@ -343,6 +366,26 @@ service cloud.firestore {
         request.resource.data.get('paymentStatus', 'pending') == 'pending' &&
         request.resource.data.get('escrowStatus', 'pending') == 'pending' &&
         request.resource.data.get('payoutDone', false) == false
+      ) || (
+        // Step 4: Client submits star rating (1..5) and quick review tags once after mission completion
+        isSignedIn() &&
+        resource.data.clientId == request.auth.uid &&
+        resource.data.status == 'completed' &&
+        resource.data.get('rated', false) == false &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'rating', 'reviewTags', 'rated', 'ratedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.rated == true &&
+        request.resource.data.rating is number &&
+        request.resource.data.rating >= 1 &&
+        request.resource.data.rating <= 5 &&
+        request.resource.data.reviewTags is list &&
+        request.resource.data.reviewTags.size() <= 5 &&
+        request.resource.data.ratedAt is string &&
+        (
+          resource.data.get('providerId', null) == null ||
+          getAfter(/databases/$(database)/documents/users/$(resource.data.providerId)).data.lastRatedOrderId == orderId
+        )
       );
 
       allow delete: if isAdmin();

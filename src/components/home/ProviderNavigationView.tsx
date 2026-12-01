@@ -387,6 +387,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 </h1>
                 <p className="text-xs text-slate-600 truncate">
                   {catalog.name} · {mission.serviceDetail || 'Standard'}
+                  {mission.scheduledAt ? ` · ${mission.scheduledAt}` : ''}
                 </p>
               </div>
             </div>

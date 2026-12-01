@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   Car,
   Sparkles,
   Settings,
   Bell,
+  BellRing,
   Star,
   CheckCircle2,
   ArrowRight,
@@ -33,7 +34,8 @@ import {
   AlertTriangle,
   Lock,
   Eye,
-  EyeOff
+  EyeOff,
+  Volume2
 } from 'lucide-react';
 import {
   HomeUserAccount,
@@ -52,6 +54,14 @@ import {
   subscribeToProviderWithdrawals,
   toggleProviderOnlineStatus
 } from '../../lib/homeServicesDb';
+import {
+  getNotificationPermissionState,
+  requestNotificationPermission,
+  sendBackgroundMissionNotification,
+  startLoopingMissionAlert,
+  stopLoopingMissionAlert,
+  unlockAlertAudio
+} from '../../lib/providerAlerts';
 import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { PIN_REGEX, isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
@@ -155,6 +165,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  // Yango-style live incoming mission alert state
+  const [incomingAlertOrder, setIncomingAlertOrder] = useState<ServiceOrder | null>(null);
+  const [alertAudioBlocked, setAlertAudioBlocked] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getNotificationPermissionState()
+  );
+  const ignoredAlertIdsRef = useRef<Set<string>>(new Set());
+  const alertedOrderIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     const unsubAvail = subscribeToAvailableProviderOrders(serviceType, setAvailableOrders);
     const unsubAssigned = subscribeToProviderAssignedOrders(account.uid, setAssignedOrders);
@@ -163,8 +182,28 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       unsubAvail();
       unsubAssigned();
       unsubWithdrawals();
+      stopLoopingMissionAlert();
     };
   }, [account.uid, serviceType]);
+
+  // Unlock browser audio on first user interaction so incoming alerts can ring immediately
+  useEffect(() => {
+    const handleFirstGesture = () => {
+      void unlockAlertAudio().then((ok) => {
+        if (ok && incomingAlertOrder && alertAudioBlocked) {
+          void startLoopingMissionAlert().then(({ audioBlocked }) =>
+            setAlertAudioBlocked(audioBlocked)
+          );
+        }
+      });
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    window.addEventListener('keydown', handleFirstGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+    };
+  }, [incomingAlertOrder, alertAudioBlocked]);
 
   const activeMissions = useMemo(
     () =>
@@ -208,14 +247,101 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
     return `${pct}%`;
   }, [assignedOrders, completedMissions.length]);
 
+  const providerRatingStats = useMemo(() => {
+    if (
+      typeof account.totalReviews === 'number' &&
+      account.totalReviews > 0 &&
+      typeof account.averageRating === 'number' &&
+      account.averageRating > 0
+    ) {
+      return {
+        average: Number(account.averageRating.toFixed(1)),
+        totalReviews: account.totalReviews
+      };
+    }
+    const ratedMissions = completedMissions.filter(
+      (o) => typeof o.rating === 'number' && o.rating >= 1 && o.rating <= 5
+    );
+    if (ratedMissions.length === 0) {
+      return { average: null as number | null, totalReviews: 0 };
+    }
+    const sum = ratedMissions.reduce((acc, o) => acc + Number(o.rating || 0), 0);
+    return {
+      average: Math.round((sum / ratedMissions.length) * 10) / 10,
+      totalReviews: ratedMissions.length
+    };
+  }, [account.averageRating, account.totalReviews, completedMissions]);
+
+  const ratedMissionsList = useMemo(
+    () =>
+      completedMissions.filter(
+        (o) => o.rated === true && typeof o.rating === 'number' && o.rating >= 1 && o.rating <= 5
+      ),
+    [completedMissions]
+  );
+
   const canWithdraw = !account.isSuspended && account.walletBalance >= 1000;
   const primaryActiveMission = activeMissions[0] || null;
   const notificationCount = availableOrders.length + activeMissions.length;
+
+  // Trigger Yango-style sound + vibration + background notification on newly arriving pending orders
+  useEffect(() => {
+    if (account.isSuspended) {
+      stopLoopingMissionAlert();
+      setIncomingAlertOrder(null);
+      return;
+    }
+
+    if (
+      incomingAlertOrder &&
+      !availableOrders.some((order) => order.id === incomingAlertOrder.id)
+    ) {
+      stopLoopingMissionAlert();
+      setIncomingAlertOrder(null);
+      setAlertAudioBlocked(false);
+    }
+
+    const nextCandidate = availableOrders.find(
+      (order) =>
+        !ignoredAlertIdsRef.current.has(order.id) &&
+        !alertedOrderIdsRef.current.has(order.id)
+    );
+
+    if (!nextCandidate || navigatingMissionId) return;
+
+    alertedOrderIdsRef.current.add(nextCandidate.id);
+    setIncomingAlertOrder(nextCandidate);
+
+    void startLoopingMissionAlert().then(({ audioBlocked }) => {
+      setAlertAudioBlocked(audioBlocked);
+    });
+
+    if (typeof document !== 'undefined' && document.hidden) {
+      void sendBackgroundMissionNotification({
+        orderId: nextCandidate.id,
+        title: `Nouvelle mission ${catalog.name} !`,
+        body: `${nextCandidate.neighborhood} · ${nextCandidate.scheduledAt || 'Dès que possible'} · +${formatFCFA(nextCandidate.providerShare)}`
+      });
+    }
+  }, [availableOrders, account.isSuspended, incomingAlertOrder, navigatingMissionId, catalog.name]);
+
+  const handleEnableSystemNotifications = async () => {
+    await unlockAlertAudio();
+    const perm = await requestNotificationPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      setSuccessMsg('Alertes sonores et notifications en arrière-plan activées.');
+    }
+  };
 
   const handleToggleOnline = async () => {
     if (account.isSuspended) {
       setErrorMsg('Votre compte est suspendu par l’administrateur.');
       return;
+    }
+    void unlockAlertAudio();
+    if (!account.isOnline && notifPermission === 'default') {
+      void requestNotificationPermission().then(setNotifPermission);
     }
     setTogglingOnline(true);
     setErrorMsg(null);
@@ -228,10 +354,23 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
     }
   };
 
+  const handleDismissIncomingAlert = (orderId: string) => {
+    stopLoopingMissionAlert();
+    setAlertAudioBlocked(false);
+    ignoredAlertIdsRef.current.add(orderId);
+    setIncomingAlertOrder(null);
+  };
+
   const handleAcceptMission = async (orderId: string) => {
     if (account.isSuspended) {
       setErrorMsg('Votre compte est suspendu : acceptation impossible.');
       return;
+    }
+    stopLoopingMissionAlert();
+    setAlertAudioBlocked(false);
+    ignoredAlertIdsRef.current.add(orderId);
+    if (incomingAlertOrder?.id === orderId) {
+      setIncomingAlertOrder(null);
     }
     setBusyOrderId(orderId);
     setErrorMsg(null);
@@ -635,18 +774,26 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
 
               {/* Stats Block: Note moyenne & Nombre de missions réalisées */}
               <div className="grid grid-cols-2 gap-3.5">
-                <div className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal('reviews')}
+                  className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-xs text-left hover:border-amber-300 transition-colors cursor-pointer"
+                >
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold text-slate-500">Note moyenne</p>
                     <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
                   </div>
                   <p className="mt-2 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900">
-                    {completedMissions.length > 0 ? '4.8' : '5.0'}
+                    {providerRatingStats.average !== null
+                      ? `${providerRatingStats.average.toFixed(1)} ★`
+                      : '—'}
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
-                    {completedMissions.length > 0 ? 'Basée sur vos avis clients' : 'Score initial vérifié'}
+                    {providerRatingStats.totalReviews > 0
+                      ? `${providerRatingStats.totalReviews} avis client${providerRatingStats.totalReviews > 1 ? 's' : ''}`
+                      : 'En attente de premier avis'}
                   </p>
-                </div>
+                </button>
 
                 <div className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-xs">
                   <div className="flex items-center justify-between">
@@ -1299,10 +1446,25 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   },
                   {
                     label: 'Mes avis clients',
-                    sub: 'Note moyenne & retours d’intervention',
+                    sub:
+                      providerRatingStats.average !== null
+                        ? `${providerRatingStats.average.toFixed(1)} ★ · ${providerRatingStats.totalReviews} avis`
+                        : 'Aucun avis reçu pour le moment',
                     icon: MessageSquare,
                     onClick: () => setActiveModal('reviews')
                   },
+                  ...(notifPermission === 'default'
+                    ? [
+                        {
+                          label: 'Activer alertes sonores & notifications',
+                          sub: 'Recevoir les commandes style Yango même en arrière-plan',
+                          icon: BellRing,
+                          onClick: () => {
+                            void handleEnableSystemNotifications();
+                          }
+                        }
+                      ]
+                    : []),
                   {
                     label: 'Demande de retrait (min 1 000 FCFA)',
                     sub: `Solde disponible : ${formatFCFA(account.walletBalance)}`,
@@ -1679,10 +1841,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-4 animate-sheetUp"
+            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-4 animate-sheetUp max-h-[88dvh] flex flex-col"
           >
-            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
-            <div className="flex items-center justify-between">
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1 shrink-0" />
+            <div className="flex items-center justify-between shrink-0">
               <h3 className="text-lg font-extrabold text-slate-900">Mes avis clients</h3>
               <button
                 type="button"
@@ -1692,26 +1854,66 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="rounded-xl bg-[#F5F7FA] p-4 flex items-center justify-between">
+            <div className="rounded-xl bg-[#F5F7FA] p-4 flex items-center justify-between shrink-0">
               <div>
-                <p className="text-xs text-slate-500">Note globale</p>
-                <p className="text-2xl font-extrabold font-mono text-slate-900">
-                  {completedMissions.length > 0 ? '4.8 / 5' : '5.0 / 5'}
+                <p className="text-xs text-slate-500">
+                  Note globale ({providerRatingStats.totalReviews} avis)
+                </p>
+                <p className="text-2xl font-extrabold font-mono text-slate-900 tabular-nums">
+                  {providerRatingStats.average !== null
+                    ? `${providerRatingStats.average.toFixed(1)} / 5`
+                    : '— / 5'}
                 </p>
               </div>
               <div className="flex items-center gap-1">
-                {[1, 2, 3, 4, 5].map((s) => (
-                  <Star key={s} className="w-5 h-5 text-amber-400 fill-amber-400" />
-                ))}
+                {[1, 2, 3, 4, 5].map((s) => {
+                  const filled =
+                    providerRatingStats.average !== null &&
+                    s <= Math.round(providerRatingStats.average);
+                  return (
+                    <Star
+                      key={s}
+                      className={`w-5 h-5 ${
+                        filled ? 'text-amber-400 fill-amber-400' : 'text-slate-300'
+                      }`}
+                    />
+                  );
+                })}
               </div>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Chaque mission clôturée contribue automatiquement à votre réputation et votre taux de complétion sur Dokya.
-            </p>
+            <div className="overflow-y-auto space-y-2.5 pr-1">
+              {ratedMissionsList.length === 0 ? (
+                <p className="text-xs text-slate-600 leading-relaxed py-3 text-center">
+                  Les notes et commentaires de vos clients apparaîtront ici automatiquement après chaque intervention notée.
+                </p>
+              ) : (
+                ratedMissionsList.map((m) => (
+                  <div
+                    key={m.id}
+                    className="rounded-xl border border-slate-200 p-3.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-slate-900 truncate">
+                        {m.clientName} · {m.serviceName}
+                      </span>
+                      <span className="font-mono text-xs font-extrabold text-amber-600 inline-flex items-center gap-1 shrink-0 tabular-nums">
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                        {m.rating}/5
+                      </span>
+                    </div>
+                    {m.reviewTags && m.reviewTags.length > 0 && (
+                      <p className="text-[11px] font-semibold text-slate-600">
+                        {m.reviewTags.join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
             <button
               type="button"
               onClick={() => setActiveModal(null)}
-              className="w-full min-h-[44px] rounded-xl bg-[#0052D4] text-white text-sm font-bold cursor-pointer"
+              className="w-full min-h-[44px] rounded-xl bg-[#0052D4] text-white text-sm font-bold cursor-pointer shrink-0"
             >
               Fermer
             </button>
@@ -1855,6 +2057,127 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   Aucune nouvelle notification pour le moment.
                 </p>
               )}
+            </div>
+            {notifPermission !== 'granted' && notifPermission !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={() => void handleEnableSystemNotifications()}
+                className="w-full min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <BellRing className="w-4 h-4 text-amber-400" />
+                <span>Activer alertes sonores & notifications système</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* FULL-SCREEN YANGO-STYLE LIVE INCOMING MISSION ALERT */}
+      {incomingAlertOrder && !navigatingMission && (
+        <div className="fixed inset-0 z-[60] bg-slate-950/92 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
+          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden animate-sheetUp">
+            <div
+              className={`bg-gradient-to-br ${providerTheme.brandGradient} text-white p-6 text-center space-y-3`}
+            >
+              <div className="w-16 h-16 rounded-full bg-white/20 border-2 border-white/50 flex items-center justify-center mx-auto animate-pulse">
+                <BellRing className="w-8 h-8 text-white" />
+              </div>
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-widest text-white/85">
+                  Nouvelle commande en direct · {incomingAlertOrder.id}
+                </p>
+                <h2 className="mt-1 text-2xl font-extrabold tracking-tight">
+                  {incomingAlertOrder.serviceName}
+                </h2>
+                <p className="mt-1 font-mono text-3xl font-extrabold text-emerald-300 tabular-nums">
+                  +{formatFCFA(incomingAlertOrder.providerShare)}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-4">
+              {alertAudioBlocked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void startLoopingMissionAlert().then(({ audioBlocked }) =>
+                      setAlertAudioBlocked(audioBlocked)
+                    );
+                  }}
+                  className="w-full min-h-[42px] rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Volume2 className="w-4 h-4 text-amber-600" />
+                  <span>Sonnerie bloquée par le navigateur · Toucher pour activer le son</span>
+                </button>
+              )}
+
+              <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200 p-4 space-y-3 text-sm">
+                <div className="flex items-start gap-2.5">
+                  <MapPin className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-500">Secteur & Adresse</p>
+                    <p className="font-extrabold text-slate-900">{incomingAlertOrder.neighborhood}</p>
+                    <p className="text-xs text-slate-600">{incomingAlertOrder.address}</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200/80 text-xs">
+                  <div>
+                    <p className="text-slate-500">{roleLabels.detailLabel}</p>
+                    <p className="font-bold text-slate-900">
+                      {incomingAlertOrder.serviceDetail || catalog.name}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500">Intervention prévue</p>
+                    <p className="font-bold text-[#0052D4]">
+                      {incomingAlertOrder.scheduledAt || 'Dès que possible'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200/80 text-xs flex items-center justify-between">
+                  <span className="text-slate-500">Statut paiement</span>
+                  {incomingAlertOrder.paymentStatus === 'paid' ||
+                  (incomingAlertOrder.hasPaidOnline !== false &&
+                    incomingAlertOrder.paymentStatus !== 'pending') ? (
+                    <span className="font-extrabold text-emerald-600">
+                      Payée (Séquestre OK)
+                    </span>
+                  ) : (
+                    <span className="font-extrabold text-orange-600">
+                      Paiement en attente du client
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={busyOrderId === incomingAlertOrder.id}
+                  onClick={() => void handleAcceptMission(incomingAlertOrder.id)}
+                  className="w-full min-h-[54px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer disabled:opacity-60 android-press"
+                >
+                  {busyOrderId === incomingAlertOrder.id ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-5 h-5" />
+                      <span>Accepter la mission (+{formatFCFA(incomingAlertOrder.providerShare)})</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyOrderId === incomingAlertOrder.id}
+                  onClick={() => handleDismissIncomingAlert(incomingAlertOrder.id)}
+                  className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-bold cursor-pointer transition-colors"
+                >
+                  Ignorer
+                </button>
+              </div>
             </div>
           </div>
         </div>

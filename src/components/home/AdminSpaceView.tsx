@@ -1324,8 +1324,16 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                         ? 'bg-emerald-50 text-emerald-600'
                         : 'bg-slate-100 text-slate-700';
                   const mStats = userMissionStats[user.uid] || { missionsCount: 0, ratingSum: 0, ratingCount: 0 };
+                  const reviewCount =
+                    typeof user.totalReviews === 'number' && user.totalReviews > 0
+                      ? user.totalReviews
+                      : mStats.ratingCount;
                   const avgRating =
-                    mStats.ratingCount > 0 ? (mStats.ratingSum / mStats.ratingCount).toFixed(1) : null;
+                    typeof user.averageRating === 'number' && user.averageRating > 0 && reviewCount > 0
+                      ? user.averageRating.toFixed(1)
+                      : mStats.ratingCount > 0
+                        ? (mStats.ratingSum / mStats.ratingCount).toFixed(1)
+                        : null;
 
                   return (
                     <div
@@ -1352,8 +1360,19 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           </p>
                           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-600">
                             <span className="inline-flex items-center gap-1">
-                              <Star className="w-3.5 h-3.5 text-amber-500" />
-                              <span className="font-mono tabular-nums">{avgRating ? `${avgRating}/5` : '—'}</span>
+                              <Star
+                                className={`w-3.5 h-3.5 ${
+                                  avgRating ? 'text-amber-500 fill-amber-400' : 'text-slate-300'
+                                }`}
+                              />
+                              <span className="font-mono tabular-nums font-bold text-slate-900">
+                                {avgRating ? `${avgRating} ★` : '—'}
+                              </span>
+                              {reviewCount > 0 && (
+                                <span className="text-[11px] text-slate-500">
+                                  ({reviewCount} avis)
+                                </span>
+                              )}
                             </span>
                             <span className="text-slate-300">·</span>
                             <span>
@@ -1551,6 +1570,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                             </span>
                             {' · '}
                             Paiement : {order.paymentMethod} ({order.paymentRef})
+                            {order.scheduledAt ? ` · Prévue : ${order.scheduledAt}` : ''}
                             {typeof order.durationSeconds === 'number' && order.durationSeconds > 0 && (
                               <span className="inline-flex items-center gap-1 ml-2 font-mono font-bold text-slate-700 tabular-nums">
                                 <Timer className="w-3 h-3 text-[#0052D4]" />
@@ -1558,6 +1578,17 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                               </span>
                             )}
                           </p>
+                          {order.rated && typeof order.rating === 'number' && (
+                            <p className="text-xs font-semibold text-amber-700 inline-flex items-center gap-1.5">
+                              <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                              <span className="font-mono tabular-nums">{order.rating}/5</span>
+                              {order.reviewTags && order.reviewTags.length > 0 && (
+                                <span className="text-slate-600 font-medium">
+                                  · {order.reviewTags.join(' · ')}
+                                </span>
+                              )}
+                            </p>
+                          )}
                           {order.refundReason && (
                             <p className="text-xs text-rose-700 font-medium">Motif litige : {order.refundReason}</p>
                           )}

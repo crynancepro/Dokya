@@ -161,6 +161,10 @@ export interface HomeUserAccount {
   referralCode?: string;
   lastCreditedOrderId?: string;
   lastWithdrawalId?: string;
+  averageRating?: number;
+  totalReviews?: number;
+  ratingSum?: number;
+  lastRatedOrderId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -178,6 +182,8 @@ export interface ServiceOrder {
   serviceName: string;
   serviceDetail?: string;
   scheduledAt?: string;
+  scheduledDate?: string;
+  scheduledTime?: string;
   totalAmount: number;
   providerShare: number;
   commissionAmount: number;
@@ -197,6 +203,10 @@ export interface ServiceOrder {
   providerPhone?: string | null;
   arrivedAt?: string;
   durationSeconds?: number;
+  rating?: number;
+  reviewTags?: string[];
+  rated?: boolean;
+  ratedAt?: string;
   forceValidatedByAdmin?: boolean;
   refundReason?: string;
   createdAt: string;
