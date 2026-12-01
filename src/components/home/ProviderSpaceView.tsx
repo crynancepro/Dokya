@@ -338,7 +338,68 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-slate-900 md:flex">
+    <div className="min-h-dvh bg-[#F5F7FA] text-slate-900 md:flex">
+      {/* ANDROID MOBILE TOP APPBAR (< 768px) */}
+      <header className="md:hidden sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
+        <div className="h-14 px-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#0052D4] to-[#1E3A8A] text-white flex items-center justify-center font-extrabold text-sm shrink-0">
+              D
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold tracking-tight text-slate-900 truncate leading-tight">
+                Dokya Pro
+              </p>
+              <p className="text-[11px] font-medium text-slate-500 truncate leading-tight">
+                {catalog.providerLabel}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleOnline}
+              disabled={togglingOnline || account.isSuspended}
+              className={`min-h-[36px] px-3 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 android-press ${
+                account.isOnline
+                  ? 'bg-emerald-500 text-white'
+                  : 'bg-slate-100 text-slate-700 border border-slate-200'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  account.isOnline ? 'bg-white' : 'bg-slate-400'
+                }`}
+              />
+              <span>{account.isOnline ? 'En ligne' : 'Hors ligne'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveModal('notifications')}
+              aria-label="Notifications"
+              className="relative min-h-[38px] min-w-[38px] rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-800 cursor-pointer android-press"
+            >
+              <Bell className="w-4 h-4" />
+              {notificationCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                  {notificationCount}
+                </span>
+              )}
+            </button>
+            {onSwitchAdminView && (
+              <button
+                type="button"
+                onClick={onSwitchAdminView}
+                className="min-h-[36px] px-2.5 rounded-xl bg-slate-900 text-white text-[11px] font-bold cursor-pointer android-press"
+              >
+                Admin
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
       {/* DESKTOP SIDEBAR (>= 768px) */}
       <aside className="hidden md:flex md:w-64 lg:w-72 md:flex-col md:justify-between bg-white border-r border-slate-200/80 p-5 sticky top-0 h-screen shrink-0">
         <div className="space-y-6">
@@ -523,7 +584,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   >
                     <span
                       className={`w-2.5 h-2.5 rounded-full ${
-                        account.isOnline ? 'bg-white animate-pulse' : 'bg-slate-300'
+                        account.isOnline ? 'bg-white' : 'bg-slate-300'
                       }`}
                     />
                     <span>{account.isOnline ? 'Disponible' : 'Hors ligne'}</span>
@@ -737,7 +798,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                     Paiement en ligne validé (Séquestre OK)
                                   </span>
                                 ) : (
-                                  <span className="text-orange-600 font-bold animate-pulse">
+                                  <span className="text-orange-600 font-bold">
                                     Paiement en attente du client
                                   </span>
                                 )}
@@ -1200,9 +1261,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
         </div>
       </div>
 
-      {/* MOBILE BOTTOM TAB BAR (< 768px) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe">
-        <div className="grid grid-cols-3 h-16">
+      {/* ANDROID MATERIAL 3 BOTTOM NAVIGATION BAR (< 768px) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-[0_-4px_20px_rgba(15,23,42,0.06)]">
+        <div className="grid grid-cols-3 h-[68px]">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -1211,19 +1272,23 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors cursor-pointer android-press ${
                   active ? 'text-[#0052D4]' : 'text-slate-500'
                 }`}
               >
-                <div className="relative">
+                <div
+                  className={`relative px-5 py-1 rounded-full transition-colors ${
+                    active ? 'bg-[#0052D4]/12' : 'bg-transparent'
+                  }`}
+                >
                   <Icon className="w-5 h-5" />
                   {item.badge !== undefined && item.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                    <span className="absolute -top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center">
                       {item.badge}
                     </span>
                   )}
                 </div>
-                <span className="truncate max-w-[100px]">{item.label}</span>
+                <span className="truncate max-w-[104px]">{item.label}</span>
               </button>
             );
           })}
@@ -1231,11 +1296,18 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       </nav>
 
       {/* ================================================================== */}
-      {/* MODALS & DRAWERS */}
+      {/* MODALS & ANDROID BOTTOM SHEETS */}
       {/* ================================================================== */}
       {activeModal === 'withdraw' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5">
+        <div
+          onClick={() => setActiveModal(null)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-5 animate-sheetUp max-h-[92dvh] overflow-y-auto"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <button
               type="button"
               onClick={() => setActiveModal(null)}
@@ -1363,8 +1435,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       )}
 
       {activeModal === 'change_pin' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5">
+        <div
+          onClick={() => setActiveModal(null)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-5 animate-sheetUp max-h-[92dvh] overflow-y-auto"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <button
               type="button"
               onClick={() => setActiveModal(null)}
@@ -1399,8 +1478,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       )}
 
       {activeModal === 'earnings' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="relative w-full max-w-lg rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+        <div
+          onClick={() => setActiveModal(null)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-4 max-h-[88dvh] flex flex-col animate-sheetUp"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1 shrink-0" />
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-extrabold text-slate-900">Historique des gains & retraits</h3>
@@ -1479,8 +1565,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       )}
 
       {activeModal === 'reviews' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4">
+        <div
+          onClick={() => setActiveModal(null)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-4 animate-sheetUp"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-slate-900">Mes avis clients</h3>
               <button
@@ -1519,8 +1612,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       )}
 
       {activeModal === 'referral' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4">
+        <div
+          onClick={() => setActiveModal(null)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-4 animate-sheetUp"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-slate-900">Programme de parrainage</h3>
               <button
@@ -1549,8 +1649,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       )}
 
       {activeModal === 'support' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4">
+        <div
+          onClick={() => setActiveModal(null)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-4 animate-sheetUp"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-slate-900">Aide & Support Dokya</h3>
               <button
@@ -1585,8 +1692,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       )}
 
       {activeModal === 'notifications' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4">
+        <div
+          onClick={() => setActiveModal(null)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-4 animate-sheetUp"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-slate-900">Notifications en direct</h3>
               <button

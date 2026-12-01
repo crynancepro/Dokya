@@ -13,7 +13,8 @@ import {
   Lock,
   Eye,
   EyeOff,
-  Mail
+  Mail,
+  Check
 } from 'lucide-react';
 import {
   User as FirebaseUser,
@@ -358,8 +359,15 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fadeIn">
-      <div className="relative w-full max-w-lg rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 sm:p-8 max-h-[92vh] overflow-y-auto">
+    <div
+      onClick={handleCloseModal}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 shadow-2xl p-5 sm:p-8 pb-safe sm:pb-8 max-h-[92dvh] overflow-y-auto animate-sheetUp"
+      >
+        <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto mb-3" />
         <button
           type="button"
           onClick={handleCloseModal}
@@ -465,6 +473,11 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                           <p className="text-sm font-bold text-slate-900">{roleItem.title}</p>
                           <p className="text-xs text-slate-600 truncate">{dynamicSubtitle}</p>
                         </div>
+                        {active && (
+                          <div className="w-6 h-6 rounded-full bg-[#0052D4] text-white flex items-center justify-center shrink-0">
+                            <Check className="w-3.5 h-3.5" />
+                          </div>
+                        )}
                       </button>
                     );
                   })}
@@ -548,6 +561,7 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                     <input
                       id="auth-identifier"
                       type="text"
+                      inputMode={isAdminIdentifier || isOtherEmail ? 'email' : 'tel'}
                       required
                       autoComplete="username"
                       value={identifierInput}
@@ -556,7 +570,7 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                         if (error) setError(null);
                       }}
                       placeholder="77 123 45 67"
-                      className={`w-full min-h-[46px] pl-10 pr-4 rounded-xl border bg-white text-slate-900 text-sm font-semibold focus:outline-none focus:ring-2 ${
+                      className={`w-full min-h-[48px] pl-10 pr-4 rounded-xl border bg-white text-slate-900 text-sm font-semibold focus:outline-none focus:ring-2 ${
                         isAdminIdentifier
                           ? 'border-slate-900 focus:border-slate-900 focus:ring-slate-900/15'
                           : 'border-slate-300 font-mono focus:border-[#0052D4] focus:ring-[#0052D4]/20'

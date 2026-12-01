@@ -1,6 +1,6 @@
 {
   "name": "Dokya",
-  "description": "Dokya Services à Domicile — Lavage Auto Mobile & Nettoyage Maison avec paiement sécurisé en ligne, séquestre et validation par code PIN.",
+  "description": "Dokya Services à Domicile — Lavage Auto Mobile & Nettoyage Maison avec paiement sécurisé en ligne, séquestre et suivi en direct.",
   "requestFramePermissions": ["camera", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

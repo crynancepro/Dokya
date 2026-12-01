@@ -79,9 +79,16 @@ service cloud.firestore {
 
     function isValidPricingConfig(data) {
       return data.keys().hasAll(['car_wash', 'home_cleaning']) &&
-        data.keys().hasOnly(['car_wash', 'home_cleaning', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly([
+          'car_wash', 'home_cleaning',
+          'car_wash_available', 'home_cleaning_available', 'maintenance_message',
+          'updatedAt', 'updatedBy'
+        ]) &&
         isValidPricingEntry(data.car_wash) &&
         isValidPricingEntry(data.home_cleaning) &&
+        (!('car_wash_available' in data) || data.car_wash_available is bool) &&
+        (!('home_cleaning_available' in data) || data.home_cleaning_available is bool) &&
+        (!('maintenance_message' in data) || (data.maintenance_message is string && data.maintenance_message.size() <= 280)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
         (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 160));
     }

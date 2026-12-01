@@ -140,11 +140,14 @@
     },
     "PricingSettings": {
       "title": "PricingSettings",
-      "description": "Dynamic service pricing & commission configuration managed by Super-Admin",
+      "description": "Dynamic service pricing, availability toggles, and commission configuration managed by Super-Admin",
       "type": "object",
       "properties": {
         "car_wash": { "type": "object", "description": "Car wash clientPrice, providerShare, commissionAmount" },
         "home_cleaning": { "type": "object", "description": "Home cleaning clientPrice, providerShare, commissionAmount" },
+        "car_wash_available": { "type": "boolean", "description": "Whether Car Wash service is open for client bookings" },
+        "home_cleaning_available": { "type": "boolean", "description": "Whether Home Cleaning service is open for client bookings" },
+        "maintenance_message": { "type": "string", "maxLength": 280, "description": "Optional maintenance notice shown to clients when a service is unavailable" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "updatedBy": { "type": "string" }
       },

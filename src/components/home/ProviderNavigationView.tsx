@@ -331,15 +331,15 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] flex flex-col">
+    <div className="min-h-dvh bg-[#F5F7FA] flex flex-col">
       {/* LIVE PAYMENT STATUS BAR */}
       {isPaidOnline ? (
-        <div className="bg-emerald-600 text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm z-20">
+        <div className="bg-emerald-600 text-white px-4 py-2.5 pt-safe text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm z-20">
           <ShieldCheck className="w-4 h-4 shrink-0" />
           <span>Paiement en ligne validé (Séquestre OK) · +{formatFCFA(mission.providerShare)}</span>
         </div>
       ) : (
-        <div className="bg-orange-500 text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm z-20">
+        <div className="bg-orange-500 text-white px-4 py-2.5 pt-safe text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm z-20">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>Paiement en attente du client · Gain +{formatFCFA(mission.providerShare)} crédité dès confirmation</span>
         </div>
@@ -478,7 +478,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
       )}
 
       {/* FLUID 3-STEP EXECUTION COCKPIT */}
-      <div className="flex-1 bg-white rounded-t-3xl -mt-3 relative z-10 border-t border-slate-200 shadow-2xl">
+      <div className="flex-1 bg-white rounded-t-3xl -mt-3 relative z-10 border-t border-slate-200 shadow-2xl pb-safe">
         <div className="max-w-3xl mx-auto p-5 sm:p-6 space-y-5">
           <div className="w-12 h-1.5 rounded-full bg-slate-200 mx-auto" />
 
@@ -519,7 +519,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
             <div className="rounded-2xl bg-gradient-to-r from-[#0F2758] to-[#1E3A8A] text-white p-5 flex items-center justify-between gap-4 shadow-md">
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center text-emerald-300 shrink-0">
-                  <Timer className="w-6 h-6 animate-pulse" />
+                  <Timer className="w-6 h-6" />
                 </div>
                 <div>
                   <p className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
@@ -546,7 +546,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={handleConfirmArrival}
-                className="w-full min-h-[56px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[56px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-60 android-press"
               >
                 {submitting ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
@@ -570,7 +570,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={handleStartService}
-                className="w-full min-h-[56px] rounded-2xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[56px] rounded-2xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-60 android-press"
               >
                 {submitting ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
@@ -601,7 +601,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={handleFinishWork}
-                className="w-full min-h-[56px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[56px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md transition-colors cursor-pointer disabled:opacity-60 android-press"
               >
                 {submitting ? (
                   <Loader2 className="w-5 h-5 animate-spin" />

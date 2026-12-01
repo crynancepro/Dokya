@@ -72,9 +72,15 @@ export interface ServicePricingEntry {
   commissionAmount: number;
 }
 
+export const DEFAULT_MAINTENANCE_MESSAGE =
+  'Service temporairement indisponible pour mise à jour.';
+
 export interface DynamicPricingConfig {
   car_wash: ServicePricingEntry;
   home_cleaning: ServicePricingEntry;
+  car_wash_available: boolean;
+  home_cleaning_available: boolean;
+  maintenance_message: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -89,8 +95,21 @@ export const DEFAULT_PRICING_CONFIG: DynamicPricingConfig = {
     clientPrice: SERVICE_CATALOG.home_cleaning.clientPrice,
     providerShare: SERVICE_CATALOG.home_cleaning.providerShare,
     commissionAmount: SERVICE_CATALOG.home_cleaning.commissionAmount
-  }
+  },
+  car_wash_available: true,
+  home_cleaning_available: true,
+  maintenance_message: DEFAULT_MAINTENANCE_MESSAGE
 };
+
+export function isServiceAvailableInConfig(
+  pricing: DynamicPricingConfig | null | undefined,
+  serviceType: HomeServiceType
+): boolean {
+  if (!pricing) return true;
+  return serviceType === 'car_wash'
+    ? pricing.car_wash_available !== false
+    : pricing.home_cleaning_available !== false;
+}
 
 export function buildDynamicServiceCatalog(
   pricing?: DynamicPricingConfig | null

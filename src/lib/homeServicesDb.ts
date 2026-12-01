@@ -30,6 +30,7 @@ import {
   isValidSecretPin
 } from './secretPin';
 import {
+  DEFAULT_MAINTENANCE_MESSAGE,
   DEFAULT_PRICING_CONFIG,
   DynamicPricingConfig,
   HomeServiceRole,
@@ -41,7 +42,8 @@ import {
   ServicePricingEntry,
   WithdrawalMethod,
   WithdrawalRequest,
-  buildDynamicServiceCatalog
+  buildDynamicServiceCatalog,
+  isServiceAvailableInConfig
 } from '../types/homeServices';
 
 export enum OperationType {
@@ -437,10 +439,15 @@ export async function createPaidServiceOrder(params: {
   paymentRef: string;
 }): Promise<{ orderId: string }> {
   const livePricing = await getLivePricingConfig();
+  const paidOnline = params.hasPaidOnline !== false;
+  if (!paidOnline && !isServiceAvailableInConfig(livePricing, params.serviceType)) {
+    throw new Error(
+      livePricing.maintenance_message || DEFAULT_MAINTENANCE_MESSAGE
+    );
+  }
   const catalog = buildDynamicServiceCatalog(livePricing)[params.serviceType];
   const orderId = `BOOK-${String(Date.now()).slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
   const nowIso = new Date().toISOString();
-  const paidOnline = params.hasPaidOnline !== false;
 
   const orderRef = doc(db, 'service_orders', orderId);
 
@@ -1313,9 +1320,16 @@ function normalizePricingEntry(
 }
 
 export function normalizePricingConfig(raw?: Record<string, any> | null): DynamicPricingConfig {
+  const rawMessage =
+    typeof raw?.maintenance_message === 'string' ? raw.maintenance_message.trim() : '';
   return {
     car_wash: normalizePricingEntry(raw?.car_wash, DEFAULT_PRICING_CONFIG.car_wash),
     home_cleaning: normalizePricingEntry(raw?.home_cleaning, DEFAULT_PRICING_CONFIG.home_cleaning),
+    car_wash_available:
+      typeof raw?.car_wash_available === 'boolean' ? raw.car_wash_available : true,
+    home_cleaning_available:
+      typeof raw?.home_cleaning_available === 'boolean' ? raw.home_cleaning_available : true,
+    maintenance_message: rawMessage || DEFAULT_MAINTENANCE_MESSAGE,
     updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt : undefined,
     updatedBy: typeof raw?.updatedBy === 'string' ? raw.updatedBy : undefined
   };
@@ -1332,7 +1346,10 @@ export async function getLivePricingConfig(): Promise<DynamicPricingConfig> {
   }
   return {
     car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
-    home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
+    home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning },
+    car_wash_available: true,
+    home_cleaning_available: true,
+    maintenance_message: DEFAULT_MAINTENANCE_MESSAGE
   };
 }
 
@@ -1346,7 +1363,10 @@ export function subscribeToPricingConfig(
       if (!snap.exists()) {
         onData({
           car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
-          home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
+          home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning },
+          car_wash_available: true,
+          home_cleaning_available: true,
+          maintenance_message: DEFAULT_MAINTENANCE_MESSAGE
         });
         return;
       }
@@ -1366,6 +1386,9 @@ export async function ensureDefaultPricingConfig(adminEmail: string): Promise<vo
       await setDoc(ref, {
         car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
         home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning },
+        car_wash_available: true,
+        home_cleaning_available: true,
+        maintenance_message: DEFAULT_MAINTENANCE_MESSAGE,
         updatedAt: new Date().toISOString(),
         updatedBy: adminEmail
       });
@@ -1376,7 +1399,13 @@ export async function ensureDefaultPricingConfig(adminEmail: string): Promise<vo
 }
 
 export async function adminUpdatePricingConfig(
-  config: Pick<DynamicPricingConfig, 'car_wash' | 'home_cleaning'>,
+  config: Pick<DynamicPricingConfig, 'car_wash' | 'home_cleaning'> &
+    Partial<
+      Pick<
+        DynamicPricingConfig,
+        'car_wash_available' | 'home_cleaning_available' | 'maintenance_message'
+      >
+    >,
   adminEmail: string
 ): Promise<DynamicPricingConfig> {
   const validateEntry = (label: string, entry: ServicePricingEntry): ServicePricingEntry => {
@@ -1401,9 +1430,62 @@ export async function adminUpdatePricingConfig(
     return { clientPrice, providerShare, commissionAmount };
   };
 
+  const current = await getLivePricingConfig();
+  const resolvedMessage =
+    typeof config.maintenance_message === 'string'
+      ? config.maintenance_message.trim().slice(0, 280) || DEFAULT_MAINTENANCE_MESSAGE
+      : current.maintenance_message;
+
   const payload: DynamicPricingConfig = {
     car_wash: validateEntry('Lavage Auto Mobile', config.car_wash),
     home_cleaning: validateEntry('Nettoyage Maison', config.home_cleaning),
+    car_wash_available:
+      typeof config.car_wash_available === 'boolean'
+        ? config.car_wash_available
+        : current.car_wash_available,
+    home_cleaning_available:
+      typeof config.home_cleaning_available === 'boolean'
+        ? config.home_cleaning_available
+        : current.home_cleaning_available,
+    maintenance_message: resolvedMessage,
+    updatedAt: new Date().toISOString(),
+    updatedBy: adminEmail
+  };
+
+  try {
+    await setDoc(doc(db, 'settings', 'pricing'), payload);
+    return payload;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/pricing');
+  }
+}
+
+export async function adminUpdateServiceAvailability(
+  params: {
+    car_wash_available?: boolean;
+    home_cleaning_available?: boolean;
+    maintenance_message?: string;
+  },
+  adminEmail: string
+): Promise<DynamicPricingConfig> {
+  const current = await getLivePricingConfig();
+  const nextMessage =
+    typeof params.maintenance_message === 'string'
+      ? params.maintenance_message.trim().slice(0, 280) || DEFAULT_MAINTENANCE_MESSAGE
+      : current.maintenance_message;
+
+  const payload: DynamicPricingConfig = {
+    car_wash: current.car_wash,
+    home_cleaning: current.home_cleaning,
+    car_wash_available:
+      typeof params.car_wash_available === 'boolean'
+        ? params.car_wash_available
+        : current.car_wash_available,
+    home_cleaning_available:
+      typeof params.home_cleaning_available === 'boolean'
+        ? params.home_cleaning_available
+        : current.home_cleaning_available,
+    maintenance_message: nextMessage,
     updatedAt: new Date().toISOString(),
     updatedBy: adminEmail
   };

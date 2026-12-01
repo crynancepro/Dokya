@@ -29,6 +29,7 @@ import {
   Save
 } from 'lucide-react';
 import {
+  DEFAULT_MAINTENANCE_MESSAGE,
   DEFAULT_PRICING_CONFIG,
   DynamicPricingConfig,
   HomeServiceType,
@@ -50,6 +51,7 @@ import {
   adminToggleProviderApproval,
   adminToggleProviderSuspension,
   adminUpdatePricingConfig,
+  adminUpdateServiceAvailability,
   ensureDefaultPricingConfig,
   subscribeToAllOrders,
   subscribeToAllUsers,
@@ -124,7 +126,13 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
     home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
   });
+  const [maintenanceMessageDraft, setMaintenanceMessageDraft] = useState<string>(
+    DEFAULT_MAINTENANCE_MESSAGE
+  );
   const [savingPricing, setSavingPricing] = useState(false);
+  const [togglingAvailabilityKey, setTogglingAvailabilityKey] = useState<
+    HomeServiceType | 'message' | null
+  >(null);
 
   // Manual Balance Adjustment Modal
   const [adjustModalUser, setAdjustModalUser] = useState<HomeUserAccount | null>(null);
@@ -155,6 +163,10 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     livePricing.home_cleaning.providerShare,
     livePricing.home_cleaning.commissionAmount
   ]);
+
+  useEffect(() => {
+    setMaintenanceMessageDraft(livePricing.maintenance_message || DEFAULT_MAINTENANCE_MESSAGE);
+  }, [livePricing.maintenance_message]);
 
   useEffect(() => {
     if (!isAuthorizedAdmin) return;
@@ -455,10 +467,18 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     e.preventDefault();
     setSavingPricing(true);
     try {
-      await adminUpdatePricingConfig(pricingForm, account.email);
+      await adminUpdatePricingConfig(
+        {
+          ...pricingForm,
+          car_wash_available: livePricing.car_wash_available,
+          home_cleaning_available: livePricing.home_cleaning_available,
+          maintenance_message: maintenanceMessageDraft
+        },
+        account.email
+      );
       notify(
         'success',
-        'Nouveaux tarifs enregistrés et appliqués en direct côté Clients & Prestataires.'
+        'Nouveaux tarifs et paramètres enregistrés et appliqués en direct côté Clients & Prestataires.'
       );
     } catch (err: any) {
       notify('error', err?.message || 'Impossible d’enregistrer les nouveaux tarifs.');
@@ -467,80 +487,149 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     }
   };
 
-  const navTabs: Array<{ id: AdminTab; label: string; badge?: number; icon: React.FC<{ className?: string }> }> = [
-    { id: 'overview', label: 'Vue Financière & Revenus', icon: TrendingUp },
+  const handleToggleServiceAvailability = async (serviceKey: HomeServiceType) => {
+    const currentAvailable =
+      serviceKey === 'car_wash'
+        ? livePricing.car_wash_available !== false
+        : livePricing.home_cleaning_available !== false;
+    const nextAvailable = !currentAvailable;
+    const serviceLabel =
+      serviceKey === 'car_wash' ? 'Lavage de Voiture' : 'Nettoyage de Maison';
+
+    setTogglingAvailabilityKey(serviceKey);
+    try {
+      await adminUpdateServiceAvailability(
+        serviceKey === 'car_wash'
+          ? { car_wash_available: nextAvailable, maintenance_message: maintenanceMessageDraft }
+          : { home_cleaning_available: nextAvailable, maintenance_message: maintenanceMessageDraft },
+        account.email
+      );
+      notify(
+        'success',
+        `${serviceLabel} : ${
+          nextAvailable
+            ? 'marqué Disponible sur l’application Client.'
+            : 'désactivé (Indisponible) sur l’application Client.'
+        }`
+      );
+    } catch (err: any) {
+      notify('error', err?.message || 'Impossible de modifier la disponibilité du service.');
+    } finally {
+      setTogglingAvailabilityKey(null);
+    }
+  };
+
+  const handleSaveMaintenanceMessage = async () => {
+    setTogglingAvailabilityKey('message');
+    try {
+      await adminUpdateServiceAvailability(
+        { maintenance_message: maintenanceMessageDraft },
+        account.email
+      );
+      notify('success', 'Message de maintenance mis à jour en temps réel sur l’application Client.');
+    } catch (err: any) {
+      notify('error', err?.message || 'Impossible de mettre à jour le message.');
+    } finally {
+      setTogglingAvailabilityKey(null);
+    }
+  };
+
+  const navTabs: Array<{
+    id: AdminTab;
+    label: string;
+    mobileLabel: string;
+    badge?: number;
+    icon: React.FC<{ className?: string }>;
+  }> = [
+    { id: 'overview', label: 'Vue Financière & Revenus', mobileLabel: 'Revenus', icon: TrendingUp },
     {
       id: 'withdrawals',
       label: 'Demandes de Retrait',
+      mobileLabel: 'Retraits',
       badge: stats.pendingWithdrawalsCount > 0 ? stats.pendingWithdrawalsCount : undefined,
       icon: ArrowDownToLine
     },
-    { id: 'users', label: 'Contrôle Utilisateurs', badge: users.length, icon: Users },
+    { id: 'users', label: 'Contrôle Utilisateurs', mobileLabel: 'Comptes', badge: users.length, icon: Users },
     {
       id: 'orders',
       label: 'Commandes & Litiges',
+      mobileLabel: 'Missions',
       badge: stats.escrowCount > 0 ? stats.escrowCount : undefined,
       icon: ClipboardList
     },
-    { id: 'pricing', label: 'Tarifs & Commissions', icon: Tag }
+    { id: 'pricing', label: 'Tarifs & Commissions', mobileLabel: 'Tarifs', icon: Tag }
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-16">
+    <div className="min-h-dvh bg-slate-50 text-slate-900 pb-24 md:pb-16">
       {/* Admin Top Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5 text-emerald-400" />
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-extrabold text-slate-900 truncate">Dokya · Admin</p>
+                <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">
+                  {account.email}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-sm font-extrabold text-slate-900">Dokya · Administration</p>
-              <p className="text-xs text-slate-500 font-medium">
-                {account.email} · Contrôle financier & opérations
-              </p>
+
+            <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+              <PWAInstallButton variant="header" />
+              <button
+                type="button"
+                onClick={onSignOut}
+                aria-label="Déconnexion"
+                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center justify-center cursor-pointer android-press"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <PWAInstallButton variant="header" />
-            <span className="hidden md:inline text-xs font-semibold text-slate-400 mr-1">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+            <PWAInstallButton variant="header" className="hidden sm:inline-flex" />
+            <span className="hidden md:inline text-xs font-semibold text-slate-400 mr-1 shrink-0">
               Aperçu espace :
             </span>
             <button
               type="button"
               onClick={() => onPreviewRole('client')}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+              className="shrink-0 min-h-[36px] sm:min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer android-press"
             >
               Client
             </button>
             <button
               type="button"
               onClick={() => onPreviewRole('operator')}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+              className="shrink-0 min-h-[36px] sm:min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer android-press"
             >
               Opérateur Auto
             </button>
             <button
               type="button"
               onClick={() => onPreviewRole('cleaner')}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+              className="shrink-0 min-h-[36px] sm:min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer android-press"
             >
               Agent Entretien
             </button>
             <button
               type="button"
               onClick={onSignOut}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="hidden sm:inline-flex min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 items-center gap-1.5 transition-colors cursor-pointer shrink-0"
             >
               <LogOut className="w-4 h-4" />
-              <span className="hidden sm:inline">Déconnexion</span>
+              <span>Déconnexion</span>
             </button>
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-100 flex items-center gap-1 overflow-x-auto">
+        {/* Desktop Navigation Tabs (>= 768px) */}
+        <div className="hidden md:flex max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-100 items-center gap-1 overflow-x-auto no-scrollbar">
           {navTabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -1004,7 +1093,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           <span className="text-xs font-semibold text-slate-500">· {roleLabel}</span>
                           {isProvider && user.isOnline && !user.isSuspended && (
                             <span className="text-xs font-bold text-emerald-700 inline-flex items-center gap-1">
-                              · <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> En ligne
+                              · <span className="w-2 h-2 rounded-full bg-emerald-500" /> En ligne
                             </span>
                           )}
                         </div>
@@ -1295,6 +1384,134 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
               </div>
             </div>
 
+            {/* Service Availability ON/OFF Controls */}
+            <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Disponibilité des services sur l’application Client
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Activez ou désactivez chaque service en un clic. Chaque changement est immédiatement répercuté en direct dans Firestore et bloque les nouvelles réservations côté client.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {([
+                  {
+                    key: 'car_wash' as HomeServiceType,
+                    label: 'Lavage de Voiture',
+                    fieldLabel: 'car_wash_available',
+                    available: livePricing.car_wash_available !== false,
+                    icon: Car
+                  },
+                  {
+                    key: 'home_cleaning' as HomeServiceType,
+                    label: 'Nettoyage de Maison',
+                    fieldLabel: 'home_cleaning_available',
+                    available: livePricing.home_cleaning_available !== false,
+                    icon: Sparkles
+                  }
+                ]).map((item) => {
+                  const Icon = item.icon;
+                  const isBusy = togglingAvailabilityKey === item.key;
+
+                  return (
+                    <div
+                      key={item.key}
+                      className={`rounded-2xl border p-4 flex items-center justify-between gap-4 transition-colors ${
+                        item.available
+                          ? 'border-emerald-200 bg-emerald-50/40'
+                          : 'border-rose-200 bg-rose-50/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            item.available
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-rose-100 text-rose-700'
+                          }`}
+                        >
+                          <Icon className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-extrabold text-slate-900 truncate">
+                            {item.label}
+                          </p>
+                          <p className="text-xs font-bold mt-0.5 flex items-center gap-2">
+                            <span
+                              className={
+                                item.available ? 'text-emerald-700' : 'text-rose-700'
+                              }
+                            >
+                              {item.available ? 'Disponible' : 'Indisponible'}
+                            </span>
+                            <span className="text-slate-300">·</span>
+                            <span className="font-mono text-[11px] font-medium text-slate-500">
+                              {item.fieldLabel}: {String(item.available)}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={item.available}
+                        aria-label={`${item.label} : ${item.available ? 'Disponible' : 'Indisponible'}`}
+                        disabled={isBusy}
+                        onClick={() => void handleToggleServiceAvailability(item.key)}
+                        className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-slate-900/20 cursor-pointer disabled:opacity-60 ${
+                          item.available ? 'bg-emerald-600' : 'bg-rose-600'
+                        }`}
+                      >
+                        <span
+                          className={`inline-flex h-6 w-6 transform items-center justify-center rounded-full bg-white shadow-sm transition-transform ${
+                            item.available ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        >
+                          {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="pt-1 space-y-2">
+                <label
+                  htmlFor="admin-maintenance-message"
+                  className="block text-xs font-bold text-slate-700"
+                >
+                  Message affiché aux clients lorsqu’un service est désactivé (maintenance_message)
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    id="admin-maintenance-message"
+                    type="text"
+                    maxLength={280}
+                    value={maintenanceMessageDraft}
+                    onChange={(e) => setMaintenanceMessageDraft(e.target.value)}
+                    placeholder={DEFAULT_MAINTENANCE_MESSAGE}
+                    className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                  />
+                  <button
+                    type="button"
+                    disabled={togglingAvailabilityKey === 'message'}
+                    onClick={() => void handleSaveMaintenanceMessage()}
+                    className="min-h-[44px] px-4 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+                  >
+                    {togglingAvailabilityKey === 'message' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5 text-slate-600" />
+                    )}
+                    <span>Enregistrer le message</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {([
                 {
@@ -1428,10 +1645,51 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
         )}
       </main>
 
-      {/* Manual Balance Adjustment Modal */}
+      {/* ANDROID MATERIAL 3 BOTTOM NAVIGATION BAR (< 768px) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-[0_-4px_20px_rgba(15,23,42,0.06)]">
+        <div className="grid grid-cols-5 h-[68px]">
+          {navTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors cursor-pointer android-press ${
+                  active ? 'text-[#0052D4]' : 'text-slate-500'
+                }`}
+              >
+                <div
+                  className={`relative px-3 py-1 rounded-full transition-colors ${
+                    active ? 'bg-[#0052D4]/12' : 'bg-transparent'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  {tab.badge !== undefined && tab.badge > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-orange-500 text-white text-[9px] font-mono font-bold flex items-center justify-center">
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </span>
+                  )}
+                </div>
+                <span className="truncate max-w-[68px]">{tab.mobileLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Manual Balance Adjustment Modal (Android Bottom Sheet on mobile) */}
       {adjustModalUser && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 space-y-5">
+        <div
+          onClick={() => setAdjustModalUser(null)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 pb-safe sm:pb-6 space-y-5 animate-sheetUp max-h-[92dvh] overflow-y-auto"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <div className="flex items-start justify-between">
               <div>
                 <h3 className="text-lg font-extrabold text-slate-900">Ajuster le solde Wallet</h3>
@@ -1514,10 +1772,17 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
         </div>
       )}
 
-      {/* Confirmation / Dispute / Delete Modal */}
+      {/* Confirmation / Dispute / Delete Modal (Android Bottom Sheet on mobile) */}
       {confirmAction && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 space-y-4">
+        <div
+          onClick={() => setConfirmAction(null)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 pb-safe sm:pb-6 space-y-4 animate-sheetUp max-h-[92dvh] overflow-y-auto"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-lg font-extrabold text-slate-900">{confirmAction.title}</h3>

@@ -24,10 +24,12 @@ export default defineConfig(() => {
           name: 'Dokya — Services à Domicile',
           short_name: 'Dokya',
           description:
-            'Lavage auto mobile et nettoyage maison à domicile avec paiement sécurisé en ligne et validation par code PIN.',
+            'Lavage auto mobile et nettoyage maison à domicile avec paiement sécurisé en ligne, séquestre et suivi en direct.',
           theme_color: '#0052D4',
           background_color: '#F5F7FA',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          prefer_related_applications: false,
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
@@ -152,7 +154,19 @@ export default defineConfig(() => {
     },
     build: {
       target: 'esnext',
-      outDir: 'dist'
+      outDir: 'dist',
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/three') || id.includes('node_modules/@react-three')) {
+              return 'vendor-3d';
+            }
+            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+              return 'vendor-firebase';
+            }
+          }
+        }
+      }
     },
     server: {
       hmr: false,

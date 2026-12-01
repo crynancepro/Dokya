@@ -32,11 +32,13 @@ import {
   RefreshCw
 } from 'lucide-react';
 import {
+  DEFAULT_MAINTENANCE_MESSAGE,
   HomeServiceType,
   HomeUserAccount,
   ServiceOrder,
   formatDurationHMS,
-  formatFCFA
+  formatFCFA,
+  isServiceAvailableInConfig
 } from '../../types/homeServices';
 import {
   confirmPendingOrderOnlinePayment,
@@ -50,6 +52,23 @@ import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { SecretPinSetupForm } from './SecretPinSetupForm';
+import { BookingStatus3DScene, BookingVisualStatus } from './BookingStatus3DScene';
+
+function mapOrderStatusTo3D(status?: ServiceOrder['status']): BookingVisualStatus {
+  switch (status) {
+    case 'paid_pending_dispatch':
+      return 'pending';
+    case 'accepted':
+    case 'arrived':
+      return 'accepted';
+    case 'in_progress':
+      return 'in_progress';
+    case 'completed':
+      return 'completed';
+    default:
+      return 'welcome';
+  }
+}
 
 interface ClientSpaceViewProps {
   account: HomeUserAccount;
@@ -72,6 +91,17 @@ const CRYPTO_NETWORKS = [
   { id: 'USDTBSC', label: 'USDT (BEP20)' },
   { id: 'SOL', label: 'Solana (SOL)' },
   { id: 'USDCBSC', label: 'USDC (BEP20)' }
+];
+
+const QUICK_NEIGHBORHOODS = [
+  'Almadies',
+  'Plateau',
+  'Mermoz',
+  'Sacré-Cœur',
+  'Ngor',
+  'Yoff',
+  'Ouakam',
+  'Liberté 6'
 ];
 
 export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
@@ -134,6 +164,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
   const [checkoutSession, setCheckoutSession] = useState<CheckoutSessionState | null>(null);
   const [checkingOrderId, setCheckingOrderId] = useState<string | null>(null);
+  const [focusedOrderId, setFocusedOrderId] = useState<string | null>(null);
+  const [preview3DStatus, setPreview3DStatus] = useState<BookingVisualStatus | null>(null);
 
   const verifyingLockRef = useRef(false);
   const checkedTokensRef = useRef<Set<string>>(new Set());
@@ -184,8 +216,13 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     return () => unsub();
   }, [account.uid]);
 
-  const { catalog: dynamicCatalog } = useDynamicPricing();
+  const { pricing: livePricing, catalog: dynamicCatalog } = useDynamicPricing();
   const activeCatalog = dynamicCatalog[selectedService];
+  const isCarWashAvailable = isServiceAvailableInConfig(livePricing, 'car_wash');
+  const isHomeCleaningAvailable = isServiceAvailableInConfig(livePricing, 'home_cleaning');
+  const isSelectedServiceAvailable = isServiceAvailableInConfig(livePricing, selectedService);
+  const maintenanceMessage =
+    livePricing.maintenance_message?.trim() || DEFAULT_MAINTENANCE_MESSAGE;
   const activeOrdersCount = useMemo(
     () =>
       orders.filter(
@@ -211,6 +248,38 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     }
     return orders.filter((o) => o.status === 'completed' || o.status === 'cancelled_refunded');
   }, [orders, bookingFilter]);
+
+  // Determine the live Firestore order driving the evolving 3D stage
+  const featuredOrder = useMemo(() => {
+    if (focusedOrderId) {
+      const explicit = orders.find((o) => o.id === focusedOrderId);
+      if (explicit && explicit.status !== 'cancelled_refunded') {
+        return explicit;
+      }
+    }
+    const inProgress = orders.find((o) => o.status === 'in_progress');
+    if (inProgress) return inProgress;
+
+    const acceptedOrArrived = orders.find((o) => o.status === 'accepted' || o.status === 'arrived');
+    if (acceptedOrArrived) return acceptedOrArrived;
+
+    const pending = orders.find((o) => o.status === 'paid_pending_dispatch');
+    if (pending) return pending;
+
+    const recentlyCompleted = orders.find((o) => {
+      if (o.status !== 'completed') return false;
+      if (activeTab === 'bookings') return true;
+      const completedTime = o.completedAt ? Date.parse(o.completedAt) : NaN;
+      return !Number.isNaN(completedTime) && Date.now() - completedTime < 30 * 60 * 1000;
+    });
+    return recentlyCompleted || null;
+  }, [orders, focusedOrderId, activeTab]);
+
+  const liveVisualStatus: BookingVisualStatus = featuredOrder
+    ? mapOrderStatusTo3D(featuredOrder.status)
+    : 'welcome';
+  const effectiveVisualStatus: BookingVisualStatus = preview3DStatus || liveVisualStatus;
+  const effectiveServiceType: HomeServiceType = featuredOrder?.serviceType || selectedService;
 
   const handleCaptureGps = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -240,6 +309,13 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
+
+    if (!isSelectedServiceAvailable) {
+      setErrorMsg(
+        `Le service ${activeCatalog.name} est temporairement indisponible : ${maintenanceMessage}`
+      );
+      return;
+    }
 
     if (neighborhood.trim().length < 2) {
       setErrorMsg('Veuillez indiquer votre quartier.');
@@ -804,7 +880,39 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   ];
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-slate-900 md:flex">
+    <div className="min-h-dvh bg-[#F5F7FA] text-slate-900 md:flex">
+      {/* ANDROID MOBILE TOP APPBAR (< 768px) */}
+      <header className="md:hidden sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
+        <div className="h-14 px-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#0052D4] to-[#1E3A8A] text-white flex items-center justify-center font-extrabold text-sm shrink-0">
+              D
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold tracking-tight text-slate-900 truncate leading-tight">
+                Dokya Client
+              </p>
+              <p className="text-[11px] font-medium text-slate-500 truncate leading-tight">
+                {firstName}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
+            {onSwitchAdminView && (
+              <button
+                type="button"
+                onClick={onSwitchAdminView}
+                className="min-h-[38px] px-3 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer android-press"
+              >
+                Admin
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
       {/* DESKTOP SIDEBAR (>= 768px) */}
       <aside className="hidden md:flex md:w-64 lg:w-72 md:flex-col md:justify-between bg-white border-r border-slate-200/80 p-5 sticky top-0 h-screen shrink-0">
         <div className="space-y-6">
@@ -907,7 +1015,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           {activeTab === 'home' && (
             <div className="space-y-5 animate-fadeIn">
               {/* Blue Gradient Header */}
-              <div className="rounded-2xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md flex flex-wrap items-center justify-between gap-4">
+              <div className="rounded-3xl bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-md flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
                     Bonjour {firstName}
@@ -917,19 +1025,26 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 md:hidden">
-                  <PWAInstallButton variant="header" />
-                  {onSwitchAdminView && (
-                    <button
-                      type="button"
-                      onClick={onSwitchAdminView}
-                      className="min-h-[40px] px-3 rounded-xl bg-white/15 text-xs font-bold text-white cursor-pointer"
-                    >
-                      Admin
-                    </button>
-                  )}
+                <div className="flex items-center gap-2">
+                  <span className="px-3 py-1.5 rounded-full bg-white/15 border border-white/20 text-[11px] font-bold text-white">
+                    {activeOrdersCount > 0
+                      ? `${activeOrdersCount} mission${activeOrdersCount > 1 ? 's' : ''} en cours`
+                      : 'Disponible 7j/7'}
+                  </span>
                 </div>
               </div>
+
+              {/* Evolving 3D Status Stage */}
+              <BookingStatus3DScene
+                bookingStatus={effectiveVisualStatus}
+                serviceType={effectiveServiceType}
+                startedAt={featuredOrder?.startedAt}
+                orderId={featuredOrder?.id}
+                providerName={featuredOrder?.providerName}
+                isLiveOrder={Boolean(featuredOrder)}
+                previewOverride={preview3DStatus}
+                onSelectPreviewStatus={setPreview3DStatus}
+              />
 
               {/* Active Booking Banner if any */}
               {activeOrdersCount > 0 && (
@@ -957,39 +1072,60 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 {(['car_wash', 'home_cleaning'] as HomeServiceType[]).map((sKey) => {
                   const item = dynamicCatalog[sKey];
                   const selected = selectedService === sKey;
+                  const available = sKey === 'car_wash' ? isCarWashAvailable : isHomeCleaningAvailable;
                   const Icon = sKey === 'car_wash' ? Car : Sparkles;
                   return (
                     <button
                       key={sKey}
                       type="button"
                       onClick={() => setSelectedService(sKey)}
-                      className={`p-5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between min-h-[148px] bg-white ${
+                      className={`p-5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between min-h-[156px] bg-white ${
+                        !available ? 'opacity-60' : ''
+                      } ${
                         selected
-                          ? 'border-[#0052D4] ring-2 ring-[#0052D4]/15 shadow-sm'
+                          ? !available
+                            ? 'border-rose-300 ring-2 ring-rose-200/60 shadow-xs'
+                            : 'border-[#0052D4] ring-2 ring-[#0052D4]/15 shadow-sm'
                           : 'border-slate-200/80 hover:border-slate-300'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div
                           className={`w-11 h-11 rounded-xl flex items-center justify-center ${
-                            selected
-                              ? 'bg-[#0052D4] text-white'
-                              : sKey === 'car_wash'
-                                ? 'bg-blue-50 text-[#0052D4]'
-                                : 'bg-emerald-50 text-emerald-600'
+                            !available
+                              ? 'bg-slate-100 text-slate-400'
+                              : selected
+                                ? 'bg-[#0052D4] text-white'
+                                : sKey === 'car_wash'
+                                  ? 'bg-blue-50 text-[#0052D4]'
+                                  : 'bg-emerald-50 text-emerald-600'
                           }`}
                         >
                           <Icon className="w-5 h-5" />
                         </div>
-                        <span className="font-mono text-lg font-extrabold text-slate-900 tabular-nums">
-                          {formatFCFA(item.clientPrice)}
-                        </span>
+                        <div className="text-right">
+                          <span className="font-mono text-lg font-extrabold text-slate-900 tabular-nums">
+                            {formatFCFA(item.clientPrice)}
+                          </span>
+                          {!available && (
+                            <div className="mt-1">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200">
+                                Temporairement indisponible
+                              </span>
+                            </div>
+                          )}
+                        </div>
                       </div>
                       <div className="mt-4">
                         <p className="text-base font-extrabold text-slate-900">{item.name}</p>
                         <p className="mt-0.5 text-xs text-slate-500">
                           {item.tagline} · {item.durationEstimate}
                         </p>
+                        {!available && (
+                          <p className="mt-2 text-xs font-semibold text-rose-700">
+                            {maintenanceMessage}
+                          </p>
+                        )}
                       </div>
                     </button>
                   );
@@ -1011,6 +1147,20 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   </p>
                 </div>
 
+                {!isSelectedServiceAvailable && (
+                  <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 flex items-start gap-3">
+                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200">
+                        Temporairement indisponible
+                      </span>
+                      <p className="text-xs font-semibold text-rose-800">
+                        {maintenanceMessage}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -1024,8 +1174,27 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                         value={neighborhood}
                         onChange={(e) => setNeighborhood(e.target.value)}
                         placeholder="Ex: Almadies, Plateau, Mermoz..."
-                        className="w-full min-h-[46px] pl-10 pr-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/15"
+                        className="w-full min-h-[48px] pl-10 pr-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/15"
                       />
+                    </div>
+                    <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                      {QUICK_NEIGHBORHOODS.map((q) => {
+                        const selectedChip = neighborhood.trim().toLowerCase() === q.toLowerCase();
+                        return (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => setNeighborhood(q)}
+                            className={`shrink-0 min-h-[32px] px-3 rounded-full text-[11px] font-bold border transition-colors cursor-pointer android-press ${
+                              selectedChip
+                                ? 'bg-[#0052D4] text-white border-[#0052D4]'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {q}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -1254,15 +1423,22 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
                 <button
                   type="submit"
-                  disabled={isInitiating}
-                  className={`w-full min-h-[50px] rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 ${
-                    payNowMode === 'immediate'
-                      ? 'bg-[#0052D4] hover:bg-[#1E3A8A]'
-                      : 'bg-orange-600 hover:bg-orange-700'
+                  disabled={isInitiating || !isSelectedServiceAvailable}
+                  className={`w-full min-h-[50px] rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50 ${
+                    !isSelectedServiceAvailable
+                      ? 'bg-slate-400 cursor-not-allowed'
+                      : payNowMode === 'immediate'
+                        ? 'bg-[#0052D4] hover:bg-[#1E3A8A] cursor-pointer'
+                        : 'bg-orange-600 hover:bg-orange-700 cursor-pointer'
                   }`}
                 >
                   {isInitiating ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : !isSelectedServiceAvailable ? (
+                    <>
+                      <AlertCircle className="w-4 h-4" />
+                      <span>Commander · Temporairement indisponible</span>
+                    </>
                   ) : (
                     <>
                       <ShieldCheck className="w-4 h-4" />
@@ -1318,6 +1494,18 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 </div>
               </div>
 
+              {/* Live 3D Stage in Bookings Tab */}
+              <BookingStatus3DScene
+                bookingStatus={effectiveVisualStatus}
+                serviceType={effectiveServiceType}
+                startedAt={featuredOrder?.startedAt}
+                orderId={featuredOrder?.id}
+                providerName={featuredOrder?.providerName}
+                isLiveOrder={Boolean(featuredOrder)}
+                previewOverride={preview3DStatus}
+                onSelectPreviewStatus={setPreview3DStatus}
+              />
+
               {filteredOrders.length === 0 ? (
                 <div className="rounded-2xl bg-white border border-slate-200/80 p-8 text-center">
                   <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
@@ -1337,11 +1525,22 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 <div className="space-y-4">
                   {filteredOrders.map((order) => {
                     const statusMeta = renderStatusMeta(order.status);
+                    const isFocusedIn3D = featuredOrder?.id === order.id;
 
                     return (
                       <div
                         key={order.id}
-                        className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 space-y-4 shadow-xs"
+                        onClick={() => {
+                          if (order.status !== 'cancelled_refunded') {
+                            setPreview3DStatus(null);
+                            setFocusedOrderId(order.id);
+                          }
+                        }}
+                        className={`rounded-2xl bg-white border p-5 sm:p-6 space-y-4 shadow-xs transition-colors ${
+                          isFocusedIn3D
+                            ? 'border-[#0052D4] ring-1 ring-[#0052D4]/15'
+                            : 'border-slate-200/80 hover:border-slate-300'
+                        } ${order.status !== 'cancelled_refunded' ? 'cursor-pointer' : ''}`}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div>
@@ -1368,6 +1567,53 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                           </div>
                         </div>
 
+                        {/* 5-Step Live Progress Stepper */}
+                        {order.status !== 'cancelled_refunded' && (() => {
+                          const stepIndex =
+                            order.status === 'paid_pending_dispatch'
+                              ? 0
+                              : order.status === 'accepted'
+                                ? 1
+                                : order.status === 'arrived'
+                                  ? 2
+                                  : order.status === 'in_progress'
+                                    ? 3
+                                    : 4;
+                          const labels = ['Créée', 'En route', 'Arrivé', 'En cours', 'Terminée'];
+                          return (
+                            <div className="grid grid-cols-5 gap-1 pt-1">
+                              {labels.map((lbl, idx) => {
+                                const passed = idx <= stepIndex;
+                                const activeStep = idx === stepIndex && order.status !== 'completed';
+                                return (
+                                  <div key={lbl} className="space-y-1 text-center">
+                                    <div
+                                      className={`h-1.5 rounded-full transition-colors ${
+                                        activeStep
+                                          ? 'bg-[#0052D4]'
+                                          : passed
+                                            ? 'bg-emerald-500'
+                                            : 'bg-slate-200'
+                                      }`}
+                                    />
+                                    <p
+                                      className={`text-[10px] font-bold truncate ${
+                                        activeStep
+                                          ? 'text-[#0052D4]'
+                                          : passed
+                                            ? 'text-emerald-700'
+                                            : 'text-slate-400'
+                                      }`}
+                                    >
+                                      {lbl}
+                                    </p>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+
                         {/* Live Online Payment Banner / Delayed Checkout */}
                         {order.status !== 'cancelled_refunded' && (() => {
                           const isPendingPayment =
@@ -1379,7 +1625,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                             return (
                               <div className="rounded-xl bg-orange-50 border border-orange-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                 <div className="flex items-start gap-2.5">
-                                  <AlertTriangle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5 animate-pulse" />
+                                  <AlertTriangle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5" />
                                   <div>
                                     <p className="text-xs font-extrabold text-orange-800">
                                       Paiement en attente de confirmation en ligne
@@ -1394,8 +1640,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                     <button
                                       type="button"
                                       disabled={checkingOrderId === order.id}
-                                      onClick={() => handleCheckExistingOrderPayment(order, { silent: false })}
-                                      className="min-h-[44px] px-3.5 rounded-xl bg-white border border-orange-300 hover:bg-orange-100 text-orange-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void handleCheckExistingOrderPayment(order, { silent: false });
+                                      }}
+                                      className="min-h-[44px] px-3.5 rounded-xl bg-white border border-orange-300 hover:bg-orange-100 text-orange-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 android-press"
                                     >
                                       {checkingOrderId === order.id ? (
                                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -1408,8 +1657,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                   <button
                                     type="button"
                                     disabled={isInitiating || checkingOrderId === order.id}
-                                    onClick={() => handlePayExistingOrderOnline(order)}
-                                    className="min-h-[44px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handlePayExistingOrderOnline(order);
+                                    }}
+                                    className="min-h-[44px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 android-press"
                                   >
                                     <ShieldCheck className="w-4 h-4" />
                                     <span>Payer en ligne ({formatFCFA(order.totalAmount)})</span>
@@ -1453,12 +1705,34 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                             {order.providerPhone && (
                               <a
                                 href={`tel:${order.providerPhone}`}
-                                className="font-mono font-bold text-[#0052D4] hover:underline"
+                                onClick={(e) => e.stopPropagation()}
+                                className="min-h-[38px] px-3 rounded-xl bg-blue-50 border border-blue-200 inline-flex items-center gap-1.5 font-mono font-bold text-[#0052D4] hover:bg-blue-100 android-press"
                               >
-                                {order.providerPhone}
+                                <Phone className="w-3.5 h-3.5" />
+                                <span>{order.providerPhone}</span>
                               </a>
                             )}
                           </div>
+                        )}
+
+                        {order.status === 'completed' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedService(order.serviceType);
+                              setNeighborhood(order.neighborhood || '');
+                              setAddress(order.address || '');
+                              setServiceDetail(order.serviceDetail || '');
+                              if (order.clientPhone) setPhone(order.clientPhone);
+                              setActiveTab('home');
+                              setSuccessMsg('Adresse et prestation pré-remplies pour une nouvelle commande.');
+                            }}
+                            className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-800 flex items-center justify-center gap-1.5 cursor-pointer android-press"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5 text-[#0052D4]" />
+                            <span>Commander à nouveau</span>
+                          </button>
                         )}
                       </div>
                     );
@@ -1628,9 +1902,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         </div>
       </div>
 
-      {/* MOBILE BOTTOM TAB BAR (< 768px) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe">
-        <div className="grid grid-cols-3 h-16">
+      {/* ANDROID MATERIAL 3 BOTTOM NAVIGATION BAR (< 768px) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-[0_-4px_20px_rgba(15,23,42,0.06)]">
+        <div className="grid grid-cols-3 h-[68px]">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -1639,14 +1913,18 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors cursor-pointer android-press ${
                   active ? 'text-[#0052D4]' : 'text-slate-500'
                 }`}
               >
-                <div className="relative">
+                <div
+                  className={`relative px-5 py-1 rounded-full transition-colors ${
+                    active ? 'bg-[#0052D4]/12' : 'bg-transparent'
+                  }`}
+                >
                   <Icon className="w-5 h-5" />
                   {item.badge !== undefined && item.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                    <span className="absolute -top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center">
                       {item.badge}
                     </span>
                   )}
@@ -1658,10 +1936,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         </div>
       </nav>
 
-      {/* Online Payment Gateway Modal */}
+      {/* Online Payment Gateway Modal (Android Bottom Sheet on mobile) */}
       {checkoutSession && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn">
+          <div className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-5 animate-sheetUp max-h-[92dvh] overflow-y-auto">
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <button
               type="button"
               onClick={() => {
