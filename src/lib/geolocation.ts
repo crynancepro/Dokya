@@ -13,6 +13,27 @@ export interface ReverseGeocodedPlace {
 }
 
 export type GpsPermissionState = 'checking' | 'prompt' | 'granted' | 'denied' | 'unsupported';
+export type GeolocationErrorCode =
+  | 'PERMISSION_DENIED'
+  | 'POSITION_UNAVAILABLE'
+  | 'TIMEOUT'
+  | 'UNSUPPORTED';
+export type ClientPlatform = 'ios' | 'android' | 'desktop';
+
+export function detectClientPlatform(): ClientPlatform {
+  if (typeof navigator === 'undefined') return 'desktop';
+  const ua = navigator.userAgent || '';
+  if (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  ) {
+    return 'ios';
+  }
+  if (/Android/i.test(ua)) {
+    return 'android';
+  }
+  return 'desktop';
+}
 
 export function buildGoogleMapsSearchLink(lat: number, lng: number): string {
   return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;

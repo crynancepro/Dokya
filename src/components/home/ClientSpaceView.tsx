@@ -31,7 +31,10 @@ import {
   AlertTriangle,
   RefreshCw,
   Star,
-  Navigation
+  Navigation,
+  Settings,
+  ShieldAlert,
+  Monitor
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -57,8 +60,10 @@ import {
   getSmartSchedulingState
 } from '../../lib/smartScheduling';
 import {
+  GeolocationErrorCode,
   GpsPermissionState,
   HIGH_ACCURACY_GEO_OPTIONS,
+  detectClientPlatform,
   queryGeolocationPermissionState,
   reverseGeocodeNominatim
 } from '../../lib/geolocation';
@@ -170,12 +175,15 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const [capturingGps, setCapturingGps] = useState(false);
   const [geocodingAddress, setGeocodingAddress] = useState(false);
   const [gpsPermission, setGpsPermission] = useState<GpsPermissionState>('checking');
+  const [gpsErrorCode, setGpsErrorCode] = useState<GeolocationErrorCode | null>(null);
   const [gpsErrorDetail, setGpsErrorDetail] = useState<string | null>(null);
+  const [showLocationSettingsModal, setShowLocationSettingsModal] = useState(false);
   const [gpsSource, setGpsSource] = useState<'gps' | 'manual' | null>(null);
   const [clientCoords, setClientCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [payNowMode, setPayNowMode] = useState<'immediate' | 'on_site'>('immediate');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const clientPlatform = useMemo(() => detectClientPlatform(), []);
 
   interface CheckoutSessionState {
     mode: 'moneyfusion' | 'sandbox';
@@ -213,6 +221,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const handledReturnUrlRef = useRef(false);
   const lastGeocodedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const gpsSourceRef = useRef<'gps' | 'manual' | null>(null);
+  const hasAttemptedGpsRef = useRef(false);
+  const capturingGpsRef = useRef(false);
+  const clientCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  clientCoordsRef.current = clientCoords;
 
   const checkoutStorageKey = `dokya_pending_hs_checkout_${account.uid}`;
 
@@ -443,21 +455,27 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
   const requestHighAccuracyGps = useCallback(
     (options?: { showFeedback?: boolean; forceGeocode?: boolean }) => {
+      hasAttemptedGpsRef.current = true;
       if (typeof navigator === 'undefined' || !navigator.geolocation) {
         setGpsPermission('unsupported');
+        setGpsErrorCode('UNSUPPORTED');
         setGpsErrorDetail('La géolocalisation GPS n’est pas disponible sur cet appareil.');
         return;
       }
+      capturingGpsRef.current = true;
       setCapturingGps(true);
       setGpsErrorDetail(null);
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          capturingGpsRef.current = false;
           const lat = Number(pos.coords.latitude.toFixed(6));
           const lng = Number(pos.coords.longitude.toFixed(6));
           gpsSourceRef.current = 'gps';
           setGpsSource('gps');
           setGpsPermission('granted');
+          setGpsErrorCode(null);
           setGpsErrorDetail(null);
+          setShowLocationSettingsModal(false);
           setClientCoords({ lat, lng });
           setCapturingGps(false);
           void runReverseGeocode(lat, lng, options?.forceGeocode ?? true);
@@ -466,20 +484,33 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           }
         },
         (err) => {
+          capturingGpsRef.current = false;
           setCapturingGps(false);
-          if (err.code === 1) {
+          if (err.code === err.PERMISSION_DENIED || err.code === 1) {
             setGpsPermission('denied');
+            setGpsErrorCode('PERMISSION_DENIED');
             setGpsErrorDetail(
-              'L’accès à votre localisation a été bloqué par le navigateur.'
+              'Votre navigateur ou votre téléphone bloque l’accès à votre position.'
             );
-          } else if (err.code === 3) {
-            setGpsErrorDetail(
-              'Le signal GPS met trop de temps à répondre. Activez la localisation sur votre téléphone puis réessayez.'
-            );
+            setShowLocationSettingsModal(true);
+          } else if (err.code === err.POSITION_UNAVAILABLE || err.code === 2) {
+            const msg =
+              'Signal GPS indisponible pour le moment. Vérifiez que la localisation de votre appareil est activée puis réessayez.';
+            setGpsErrorCode('POSITION_UNAVAILABLE');
+            setGpsErrorDetail(msg);
+            if (options?.showFeedback && clientCoordsRef.current) setErrorMsg(msg);
+          } else if (err.code === err.TIMEOUT || err.code === 3) {
+            const msg =
+              'Délai de détection GPS dépassé. Vérifiez que la localisation est activée sur votre téléphone puis réessayez.';
+            setGpsErrorCode('TIMEOUT');
+            setGpsErrorDetail(msg);
+            if (options?.showFeedback && clientCoordsRef.current) setErrorMsg(msg);
           } else {
-            setGpsErrorDetail(
-              'Impossible d’obtenir votre position GPS exacte pour le moment. Réessayez.'
-            );
+            const msg =
+              'Impossible d’obtenir votre position GPS exacte pour le moment. Réessayez.';
+            setGpsErrorCode('POSITION_UNAVAILABLE');
+            setGpsErrorDetail(msg);
+            if (options?.showFeedback && clientCoordsRef.current) setErrorMsg(msg);
           }
         },
         HIGH_ACCURACY_GEO_OPTIONS
@@ -493,7 +524,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     requestHighAccuracyGps({ showFeedback: true, forceGeocode: true });
   }, [requestHighAccuracyGps]);
 
-  // Check geolocation permission on mount & auto-acquire if already granted
+  // Check geolocation permission on mount, react to settings changes, and auto-resume when user returns to page
   useEffect(() => {
     let active = true;
     let permissionStatusRef: PermissionStatus | null = null;
@@ -504,6 +535,13 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       setGpsPermission(state);
       if (state === 'granted') {
         requestHighAccuracyGps({ forceGeocode: true });
+      } else if (state === 'denied') {
+        hasAttemptedGpsRef.current = true;
+        setGpsErrorCode('PERMISSION_DENIED');
+        setGpsErrorDetail(
+          'Votre navigateur ou votre téléphone bloque l’accès à votre position.'
+        );
+        setShowLocationSettingsModal(true);
       }
     });
 
@@ -518,8 +556,14 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             const nextState = status.state as GpsPermissionState;
             setGpsPermission(nextState);
             if (nextState === 'granted') {
+              setGpsErrorCode(null);
               setGpsErrorDetail(null);
+              setShowLocationSettingsModal(false);
               requestHighAccuracyGps({ forceGeocode: true });
+            } else if (nextState === 'denied') {
+              hasAttemptedGpsRef.current = true;
+              setGpsErrorCode('PERMISSION_DENIED');
+              setShowLocationSettingsModal(true);
             }
           };
           status.addEventListener?.('change', handlePermChange);
@@ -527,8 +571,26 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         .catch(() => {});
     }
 
+    const handleReturnToPage = () => {
+      if (!active || clientCoordsRef.current || capturingGpsRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+      void queryGeolocationPermissionState().then((state) => {
+        if (!active || clientCoordsRef.current || capturingGpsRef.current) return;
+        setGpsPermission(state);
+        if (state === 'granted' || hasAttemptedGpsRef.current) {
+          requestHighAccuracyGps({ forceGeocode: true });
+        }
+      });
+    };
+
+    window.addEventListener('focus', handleReturnToPage);
+    document.addEventListener('visibilitychange', handleReturnToPage);
+
     return () => {
       active = false;
+      window.removeEventListener('focus', handleReturnToPage);
+      document.removeEventListener('visibilitychange', handleReturnToPage);
       if (permissionStatusRef && handlePermChange) {
         permissionStatusRef.removeEventListener?.('change', handlePermChange);
       }
@@ -2802,10 +2864,167 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         </div>
       )}
 
-      {/* Mandatory Yango-Style High-Precision GPS Prompt Modal on Home tab when coordinates are missing */}
+      {/* 1. Location Permission Blocked -> Step-by-Step Settings Guide Modal */}
+      {!checkoutSession &&
+        !pendingRatingOrder &&
+        (showLocationSettingsModal ||
+          (activeTab === 'home' &&
+            !clientCoords &&
+            (gpsPermission === 'denied' || gpsErrorCode === 'PERMISSION_DENIED'))) && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-0 sm:p-4 animate-backdropIn">
+            <div className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-5 animate-sheetUp max-h-[92dvh] overflow-y-auto">
+              <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1" />
+
+              {clientCoords && (
+                <button
+                  type="button"
+                  onClick={() => setShowLocationSettingsModal(false)}
+                  aria-label="Fermer"
+                  className="absolute top-4 right-4 min-h-[38px] min-w-[38px] rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              )}
+
+              <div className="flex flex-col items-center text-center space-y-2.5">
+                <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shadow-xs">
+                  <ShieldAlert className="w-7 h-7" />
+                </div>
+
+                <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900">
+                  Autorisation de localisation requise
+                </h2>
+
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Votre navigateur ou votre téléphone bloque l’accès à votre position. Pour trouver un prestataire près de chez vous comme sur Yango, veuillez autoriser la localisation dans vos réglages.
+                </p>
+              </div>
+
+              {/* Platform-adapted step-by-step guide */}
+              <div className="space-y-2.5 text-left">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <Settings className="w-3.5 h-3.5 text-[#0052D4]" />
+                  <span>Comment activer en 10 secondes :</span>
+                </p>
+
+                <div
+                  className={`rounded-2xl border p-3.5 space-y-1 transition-colors ${
+                    clientPlatform === 'ios'
+                      ? 'border-[#0052D4] bg-sky-50/70'
+                      : 'border-slate-200 bg-[#F5F7FA]'
+                  }`}
+                >
+                  <p className="text-xs font-extrabold text-slate-900 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5 text-[#0052D4]" />
+                      <span>Sur iPhone (Safari)</span>
+                    </span>
+                    {clientPlatform === 'ios' && (
+                      <span className="text-[10px] font-bold text-[#0052D4]">Votre appareil</span>
+                    )}
+                  </p>
+                  <p className="text-xs text-slate-700 leading-relaxed">
+                    <strong>Réglages</strong> &gt; <strong>Safari</strong> &gt; <strong>Localisation</strong> &gt; <strong>Autoriser</strong>{' '}
+                    <span className="text-slate-500">
+                      (ou Réglages &gt; Confidentialité &gt; Service de localisation).
+                    </span>
+                  </p>
+                </div>
+
+                <div
+                  className={`rounded-2xl border p-3.5 space-y-1 transition-colors ${
+                    clientPlatform === 'android'
+                      ? 'border-[#0052D4] bg-sky-50/70'
+                      : 'border-slate-200 bg-[#F5F7FA]'
+                  }`}
+                >
+                  <p className="text-xs font-extrabold text-slate-900 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Sur Android (Chrome)</span>
+                    </span>
+                    {clientPlatform === 'android' && (
+                      <span className="text-[10px] font-bold text-[#0052D4]">Votre appareil</span>
+                    )}
+                  </p>
+                  <p className="text-xs text-slate-700 leading-relaxed">
+                    Touchez l’icône à gauche de l’adresse &gt; <strong>Paramètres du site</strong> &gt; <strong>Autorisations</strong> &gt; <strong>Position</strong> &gt; <strong>Autoriser</strong>.
+                  </p>
+                </div>
+
+                {clientPlatform === 'desktop' && (
+                  <div className="rounded-2xl border border-[#0052D4] bg-sky-50/70 p-3.5 space-y-1">
+                    <p className="text-xs font-extrabold text-slate-900 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Monitor className="w-3.5 h-3.5 text-[#0052D4]" />
+                        <span>Sur ordinateur (Chrome / Safari / Edge)</span>
+                      </span>
+                      <span className="text-[10px] font-bold text-[#0052D4]">Votre appareil</span>
+                    </p>
+                    <p className="text-xs text-slate-700 leading-relaxed">
+                      Cliquez sur l’icône <strong>Paramètres / Cadenas</strong> à gauche de la barre d’adresse &gt; <strong>Localisation</strong> &gt; <strong>Autoriser</strong>.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => requestHighAccuracyGps({ showFeedback: true, forceGeocode: true })}
+                  disabled={capturingGps}
+                  className="w-full min-h-[50px] rounded-2xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer disabled:opacity-60 android-press"
+                >
+                  {capturingGps ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>Détection GPS en cours...</span>
+                    </>
+                  ) : (
+                    <>
+                      <LocateFixed className="w-5 h-5" />
+                      <span>Réessayer de détecter</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.location.reload();
+                    }
+                  }}
+                  className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors android-press"
+                >
+                  <RefreshCw className="w-4 h-4 text-[#0052D4]" />
+                  <span>J’ai activé / Actualiser la page</span>
+                </button>
+
+                {orders.length > 0 && !clientCoords && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLocationSettingsModal(false);
+                      setActiveTab('bookings');
+                    }}
+                    className="w-full min-h-[40px] rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 cursor-pointer transition-colors"
+                  >
+                    Consulter mes réservations ({orders.length})
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* 2. Standard Yango-Style High-Precision GPS Prompt Modal on Home tab when permission is prompt / transient GPS error */}
       {activeTab === 'home' &&
         !clientCoords &&
         gpsPermission !== 'checking' &&
+        gpsPermission !== 'denied' &&
+        gpsErrorCode !== 'PERMISSION_DENIED' &&
+        !showLocationSettingsModal &&
         !checkoutSession &&
         !pendingRatingOrder && (
           <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-sm p-0 sm:p-4 animate-backdropIn">
@@ -2826,16 +3045,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 </p>
               </div>
 
-              {(gpsPermission === 'denied' || gpsErrorDetail) && (
+              {gpsErrorDetail && (gpsErrorCode === 'POSITION_UNAVAILABLE' || gpsErrorCode === 'TIMEOUT' || gpsErrorCode === 'UNSUPPORTED') && (
                 <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-1.5 text-left">
                   <p className="text-xs font-extrabold text-amber-900 flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>{gpsErrorDetail || 'Localisation bloquée par votre navigateur'}</span>
-                  </p>
-                  <p className="text-xs text-amber-800 leading-relaxed">
-                    Sur Safari (iPhone) : Réglages &gt; Confidentialité &gt; Service de localisation &gt; Safari.
-                    <br />
-                    Sur Chrome (Android) : Touchez le cadenas à gauche de l’adresse &gt; Autorisations &gt; Position &gt; Autoriser.
+                    <span>{gpsErrorDetail}</span>
                   </p>
                 </div>
               )}
@@ -2852,10 +3066,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       <Loader2 className="w-5 h-5 animate-spin" />
                       <span>Recherche GPS haute précision...</span>
                     </>
-                  ) : gpsPermission === 'denied' || gpsErrorDetail ? (
+                  ) : gpsErrorDetail ? (
                     <>
                       <RefreshCw className="w-5 h-5" />
-                      <span>Réessayer</span>
+                      <span>Réessayer de détecter</span>
                     </>
                   ) : (
                     <>
