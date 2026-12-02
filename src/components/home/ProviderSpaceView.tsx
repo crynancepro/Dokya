@@ -35,8 +35,10 @@ import {
   Lock,
   Eye,
   EyeOff,
-  Volume2
+  Volume2,
+  ExternalLink
 } from 'lucide-react';
+import { buildGoogleMapsSearchLink } from '../../lib/geolocation';
 import {
   HomeUserAccount,
   ServiceOrder,
@@ -251,6 +253,17 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
     if (
       typeof account.totalReviews === 'number' &&
       account.totalReviews > 0 &&
+      typeof account.ratingSum === 'number' &&
+      account.ratingSum > 0
+    ) {
+      return {
+        average: Math.round((account.ratingSum / account.totalReviews) * 10) / 10,
+        totalReviews: account.totalReviews
+      };
+    }
+    if (
+      typeof account.totalReviews === 'number' &&
+      account.totalReviews > 0 &&
       typeof account.averageRating === 'number' &&
       account.averageRating > 0
     ) {
@@ -270,7 +283,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       average: Math.round((sum / ratedMissions.length) * 10) / 10,
       totalReviews: ratedMissions.length
     };
-  }, [account.averageRating, account.totalReviews, completedMissions]);
+  }, [account.averageRating, account.ratingSum, account.totalReviews, completedMissions]);
 
   const ratedMissionsList = useMemo(
     () =>
@@ -813,33 +826,67 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               </div>
 
               {/* Orange Alert Banner when Active Mission Exists */}
-              {primaryActiveMission && (
-                <div className="rounded-2xl bg-orange-50/90 border border-orange-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
-                  <div className="space-y-1 min-w-0">
-                    <p className="text-xs font-bold text-orange-700 font-mono">
-                      Mission en cours · {primaryActiveMission.id}
-                    </p>
-                    <p className="text-base font-extrabold text-slate-900 truncate">
-                      {roleLabels.activeBannerPrefix} - {primaryActiveMission.clientName}
-                    </p>
-                    <p className="text-xs text-slate-600 truncate">
-                      {primaryActiveMission.neighborhood} · {primaryActiveMission.serviceDetail || catalog.name}
-                    </p>
-                  </div>
+              {primaryActiveMission && (() => {
+                const bannerLat = primaryActiveMission.location?.lat ?? primaryActiveMission.clientLat;
+                const bannerLng = primaryActiveMission.location?.lng ?? primaryActiveMission.clientLng;
+                const bannerMapsLink =
+                  primaryActiveMission.location?.googleMapsLink ||
+                  primaryActiveMission.googleMapsLink ||
+                  (typeof bannerLat === 'number' && typeof bannerLng === 'number'
+                    ? buildGoogleMapsSearchLink(bannerLat, bannerLng)
+                    : '');
+                const bannerLandmark =
+                  primaryActiveMission.location?.landmark || primaryActiveMission.landmark || '';
+                const bannerNeighborhood =
+                  primaryActiveMission.location?.neighborhood || primaryActiveMission.neighborhood;
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNavigatingMissionId(primaryActiveMission.id);
-                    }}
-                    className="min-h-[46px] px-5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition-colors cursor-pointer android-press"
-                  >
-                    <Navigation className="w-4 h-4" />
-                    <span>Continuer navigation</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
+                return (
+                  <div className="rounded-2xl bg-orange-50/90 border border-orange-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-xs font-bold text-orange-700 font-mono">
+                        Mission en cours · {primaryActiveMission.id}
+                      </p>
+                      <p className="text-base font-extrabold text-slate-900 truncate">
+                        {roleLabels.activeBannerPrefix} - {primaryActiveMission.clientName}
+                      </p>
+                      <p className="text-xs text-slate-600 truncate">
+                        {bannerNeighborhood} · {primaryActiveMission.serviceDetail || catalog.name}
+                      </p>
+                      {bannerLandmark && (
+                        <p className="text-xs font-semibold text-orange-800 truncate">
+                          Repère : {bannerLandmark}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {bannerMapsLink && (
+                        <a
+                          href={bannerMapsLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[46px] px-4 rounded-xl bg-white border border-orange-300 hover:bg-orange-100 text-slate-900 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors android-press"
+                        >
+                          <MapPin className="w-4 h-4 text-[#0052D4]" />
+                          <span>Ouvrir l’itinéraire GPS</span>
+                          <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNavigatingMissionId(primaryActiveMission.id);
+                        }}
+                        className="min-h-[46px] px-5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition-colors cursor-pointer android-press"
+                      >
+                        <Navigation className="w-4 h-4" />
+                        <span>Continuer navigation</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Fintech Wallet Card */}
               <div
@@ -1017,6 +1064,18 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   ) : (
                     availableOrders.map((order) => {
                       const busy = busyOrderId === order.id;
+                      const orderNeighborhood = order.location?.neighborhood || order.neighborhood;
+                      const orderAddress = order.location?.address || order.address;
+                      const orderLandmark = order.location?.landmark || order.landmark || '';
+                      const orderLat = order.location?.lat ?? order.clientLat;
+                      const orderLng = order.location?.lng ?? order.clientLng;
+                      const orderGoogleMapsLink =
+                        order.location?.googleMapsLink ||
+                        order.googleMapsLink ||
+                        (typeof orderLat === 'number' && typeof orderLng === 'number'
+                          ? buildGoogleMapsSearchLink(orderLat, orderLng)
+                          : '');
+
                       return (
                         <div
                           key={order.id}
@@ -1042,9 +1101,14 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                   )}
                                 </p>
                                 <h3 className="mt-0.5 text-base font-extrabold text-slate-900">
-                                  {order.neighborhood}
+                                  {orderNeighborhood}
                                 </h3>
-                                <p className="text-xs text-slate-600 mt-0.5">{order.address}</p>
+                                <p className="text-xs text-slate-600 mt-0.5">{orderAddress}</p>
+                                {orderLandmark && (
+                                  <p className="text-xs font-semibold text-slate-800 mt-1">
+                                    Point de repère : {orderLandmark}
+                                  </p>
+                                )}
                               </div>
                             </div>
                             <div className="text-right shrink-0">
@@ -1070,18 +1134,33 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                             </div>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => handleAcceptMission(order.id)}
-                            disabled={busy || account.isSuspended}
-                            className={`w-full min-h-[48px] rounded-xl ${providerTheme.primaryBg} text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 android-press`}
-                          >
-                            {busy ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <span>Accepter la mission ({formatFCFA(order.providerShare)})</span>
+                          <div className="flex flex-col sm:flex-row gap-2.5">
+                            {orderGoogleMapsLink && (
+                              <a
+                                href={orderGoogleMapsLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="sm:w-auto min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-colors android-press"
+                              >
+                                <MapPin className="w-4 h-4 text-[#0052D4]" />
+                                <span>Ouvrir l’itinéraire GPS</span>
+                                <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                              </a>
                             )}
-                          </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleAcceptMission(order.id)}
+                              disabled={busy || account.isSuspended}
+                              className={`flex-1 min-h-[48px] rounded-xl ${providerTheme.primaryBg} text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 android-press`}
+                            >
+                              {busy ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <span>Accepter la mission ({formatFCFA(order.providerShare)})</span>
+                              )}
+                            </button>
+                          </div>
                         </div>
                       );
                     })
@@ -1227,14 +1306,23 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                 </div>
                               )}
 
-                              {!isFinished && (mission.neighborhood || mission.address) && (
+                              {!isFinished && (mission.location?.neighborhood || mission.neighborhood || mission.location?.address || mission.address) && (
                                 <div className="flex items-start justify-between gap-3">
                                   <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
                                     <MapPin className={`w-3.5 h-3.5 ${providerTheme.primaryText}`} />
-                                    <span>Adresse</span>
+                                    <span>Quartier & Adresse</span>
                                   </span>
                                   <span className="font-semibold text-slate-900 text-right">
-                                    {mission.neighborhood} — {mission.address}
+                                    {mission.location?.neighborhood || mission.neighborhood} — {mission.location?.address || mission.address}
+                                  </span>
+                                </div>
+                              )}
+
+                              {!isFinished && (mission.location?.landmark || mission.landmark) && (
+                                <div className="flex items-start justify-between gap-3">
+                                  <span className="text-slate-500 shrink-0">Point de repère</span>
+                                  <span className="font-bold text-slate-900 text-right">
+                                    {mission.location?.landmark || mission.landmark}
                                   </span>
                                 </div>
                               )}
@@ -1269,27 +1357,51 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               )
                             )}
 
-                            {/* Action Steps -> Open GPS Navigation & 3-Step Live Workflow */}
-                            {isActive && (
-                              <button
-                                type="button"
-                                onClick={() => setNavigatingMissionId(mission.id)}
-                                className={`w-full min-h-[48px] rounded-xl text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer android-press ${
-                                  mission.status === 'accepted'
-                                    ? 'bg-emerald-600 hover:bg-emerald-700'
-                                    : providerTheme.primaryBg
-                                }`}
-                              >
-                                <Navigation className="w-4 h-4" />
-                                <span>
-                                  {mission.status === 'accepted'
-                                    ? 'Ouvrir Navigation & « Je suis arrivé »'
-                                    : mission.status === 'arrived'
-                                      ? 'Démarrer le service'
-                                      : 'Chronomètre & Terminer le service'}
-                                </span>
-                              </button>
-                            )}
+                            {/* Action Steps -> Direct GPS Route Link + Live 3-Step Workflow */}
+                            {isActive && (() => {
+                              const mLat = mission.location?.lat ?? mission.clientLat;
+                              const mLng = mission.location?.lng ?? mission.clientLng;
+                              const mMapsLink =
+                                mission.location?.googleMapsLink ||
+                                mission.googleMapsLink ||
+                                (typeof mLat === 'number' && typeof mLng === 'number'
+                                  ? buildGoogleMapsSearchLink(mLat, mLng)
+                                  : '');
+                              return (
+                                <div className="flex flex-col sm:flex-row gap-2.5">
+                                  {mMapsLink && (
+                                    <a
+                                      href={mMapsLink}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="sm:w-auto min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-colors android-press"
+                                    >
+                                      <MapPin className="w-4 h-4 text-[#0052D4]" />
+                                      <span>Ouvrir l’itinéraire GPS</span>
+                                      <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setNavigatingMissionId(mission.id)}
+                                    className={`flex-1 min-h-[48px] rounded-xl text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer android-press ${
+                                      mission.status === 'accepted'
+                                        ? 'bg-emerald-600 hover:bg-emerald-700'
+                                        : providerTheme.primaryBg
+                                    }`}
+                                  >
+                                    <Navigation className="w-4 h-4" />
+                                    <span>
+                                      {mission.status === 'accepted'
+                                        ? 'Ouvrir Navigation & « Je suis arrivé »'
+                                        : mission.status === 'arrived'
+                                          ? 'Démarrer le service'
+                                          : 'Chronomètre & Terminer le service'}
+                                    </span>
+                                  </button>
+                                </div>
+                              );
+                            })()}
                           </div>
                         );
                       })}
@@ -2116,8 +2228,17 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   <MapPin className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-500">Secteur & Adresse</p>
-                    <p className="font-extrabold text-slate-900">{incomingAlertOrder.neighborhood}</p>
-                    <p className="text-xs text-slate-600">{incomingAlertOrder.address}</p>
+                    <p className="font-extrabold text-slate-900">
+                      {incomingAlertOrder.location?.neighborhood || incomingAlertOrder.neighborhood}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {incomingAlertOrder.location?.address || incomingAlertOrder.address}
+                    </p>
+                    {(incomingAlertOrder.location?.landmark || incomingAlertOrder.landmark) && (
+                      <p className="text-xs font-semibold text-slate-800 mt-1">
+                        Repère : {incomingAlertOrder.location?.landmark || incomingAlertOrder.landmark}
+                      </p>
+                    )}
                   </div>
                 </div>
 

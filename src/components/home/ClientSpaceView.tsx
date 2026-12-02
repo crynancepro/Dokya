@@ -30,7 +30,8 @@ import {
   LocateFixed,
   AlertTriangle,
   RefreshCw,
-  Star
+  Star,
+  Navigation
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -55,11 +56,18 @@ import {
   getSelectableSlotsForDate,
   getSmartSchedulingState
 } from '../../lib/smartScheduling';
+import {
+  GpsPermissionState,
+  HIGH_ACCURACY_GEO_OPTIONS,
+  queryGeolocationPermissionState,
+  reverseGeocodeNominatim
+} from '../../lib/geolocation';
 import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { SecretPinSetupForm } from './SecretPinSetupForm';
 import { BookingStatus3DScene, BookingVisualStatus } from './BookingStatus3DScene';
+import { LeafletLocationPicker } from './LeafletLocationPicker';
 
 function mapOrderStatusTo3D(status?: ServiceOrder['status']): BookingVisualStatus {
   switch (status) {
@@ -123,7 +131,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
   const [selectedService, setSelectedService] = useState<HomeServiceType>('car_wash');
   const [neighborhood, setNeighborhood] = useState('');
+  const [detectedNeighborhood, setDetectedNeighborhood] = useState('');
   const [address, setAddress] = useState('');
+  const [landmark, setLandmark] = useState('');
   const [serviceDetail, setServiceDetail] = useState('');
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
   const initialSchedule = getSmartSchedulingState();
@@ -158,6 +168,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const [isInitiating, setIsInitiating] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [capturingGps, setCapturingGps] = useState(false);
+  const [geocodingAddress, setGeocodingAddress] = useState(false);
+  const [gpsPermission, setGpsPermission] = useState<GpsPermissionState>('checking');
+  const [gpsErrorDetail, setGpsErrorDetail] = useState<string | null>(null);
+  const [gpsSource, setGpsSource] = useState<'gps' | 'manual' | null>(null);
   const [clientCoords, setClientCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [payNowMode, setPayNowMode] = useState<'immediate' | 'on_site'>('immediate');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -178,6 +192,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       clientPhone: string;
       neighborhood: string;
       address: string;
+      landmark?: string;
       clientLat?: number;
       clientLng?: number;
       serviceType: HomeServiceType;
@@ -196,6 +211,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const verifyingLockRef = useRef(false);
   const checkedTokensRef = useRef<Set<string>>(new Set());
   const handledReturnUrlRef = useRef(false);
+  const lastGeocodedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const gpsSourceRef = useRef<'gps' | 'manual' | null>(null);
 
   const checkoutStorageKey = `dokya_pending_hs_checkout_${account.uid}`;
 
@@ -322,6 +339,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       setRatingStars(0);
       setSelectedReviewTags([]);
       setRatingError(null);
+      setSuccessMsg((prev) =>
+        prev && prev.includes(pendingRatingOrder.id) && prev.includes('diffusée') ? null : prev
+      );
     }
   }, [pendingRatingOrder?.id]);
 
@@ -390,29 +410,170 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const effectiveVisualStatus: BookingVisualStatus = preview3DStatus || liveVisualStatus;
   const effectiveServiceType: HomeServiceType = featuredOrder?.serviceType || selectedService;
 
-  const handleCaptureGps = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setErrorMsg('La géolocalisation n’est pas disponible sur ce navigateur.');
+  const runReverseGeocode = useCallback(
+    async (lat: number, lng: number, force = false) => {
+      const prev = lastGeocodedCoordsRef.current;
+      if (
+        !force &&
+        prev &&
+        Math.abs(lat - prev.lat) < 0.00025 &&
+        Math.abs(lng - prev.lng) < 0.00025
+      ) {
+        return;
+      }
+      lastGeocodedCoordsRef.current = { lat, lng };
+      setGeocodingAddress(true);
+      try {
+        const place = await reverseGeocodeNominatim(lat, lng);
+        if (place.neighborhood) {
+          setDetectedNeighborhood(place.neighborhood);
+          setNeighborhood(place.neighborhood);
+        }
+        if (place.address) {
+          setAddress(place.address);
+        }
+      } catch {
+        // Fallback: keep user editable neighborhood/address if Nominatim is unreachable
+      } finally {
+        setGeocodingAddress(false);
+      }
+    },
+    []
+  );
+
+  const requestHighAccuracyGps = useCallback(
+    (options?: { showFeedback?: boolean; forceGeocode?: boolean }) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setGpsPermission('unsupported');
+        setGpsErrorDetail('La géolocalisation GPS n’est pas disponible sur cet appareil.');
+        return;
+      }
+      setCapturingGps(true);
+      setGpsErrorDetail(null);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          gpsSourceRef.current = 'gps';
+          setGpsSource('gps');
+          setGpsPermission('granted');
+          setGpsErrorDetail(null);
+          setClientCoords({ lat, lng });
+          setCapturingGps(false);
+          void runReverseGeocode(lat, lng, options?.forceGeocode ?? true);
+          if (options?.showFeedback) {
+            setSuccessMsg('Position GPS haute précision mise à jour.');
+          }
+        },
+        (err) => {
+          setCapturingGps(false);
+          if (err.code === 1) {
+            setGpsPermission('denied');
+            setGpsErrorDetail(
+              'L’accès à votre localisation a été bloqué par le navigateur.'
+            );
+          } else if (err.code === 3) {
+            setGpsErrorDetail(
+              'Le signal GPS met trop de temps à répondre. Activez la localisation sur votre téléphone puis réessayez.'
+            );
+          } else {
+            setGpsErrorDetail(
+              'Impossible d’obtenir votre position GPS exacte pour le moment. Réessayez.'
+            );
+          }
+        },
+        HIGH_ACCURACY_GEO_OPTIONS
+      );
+    },
+    [runReverseGeocode]
+  );
+
+  const handleCaptureGps = useCallback(() => {
+    setErrorMsg(null);
+    requestHighAccuracyGps({ showFeedback: true, forceGeocode: true });
+  }, [requestHighAccuracyGps]);
+
+  // Check geolocation permission on mount & auto-acquire if already granted
+  useEffect(() => {
+    let active = true;
+    let permissionStatusRef: PermissionStatus | null = null;
+    let handlePermChange: (() => void) | null = null;
+
+    void queryGeolocationPermissionState().then((state) => {
+      if (!active) return;
+      setGpsPermission(state);
+      if (state === 'granted') {
+        requestHighAccuracyGps({ forceGeocode: true });
+      }
+    });
+
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' as PermissionName })
+        .then((status) => {
+          if (!active) return;
+          permissionStatusRef = status;
+          handlePermChange = () => {
+            if (!active) return;
+            const nextState = status.state as GpsPermissionState;
+            setGpsPermission(nextState);
+            if (nextState === 'granted') {
+              setGpsErrorDetail(null);
+              requestHighAccuracyGps({ forceGeocode: true });
+            }
+          };
+          status.addEventListener?.('change', handlePermChange);
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      active = false;
+      if (permissionStatusRef && handlePermChange) {
+        permissionStatusRef.removeEventListener?.('change', handlePermChange);
+      }
+    };
+  }, [requestHighAccuracyGps]);
+
+  // Live watchPosition while client is preparing an order on Home tab
+  useEffect(() => {
+    if (
+      activeTab !== 'home' ||
+      gpsPermission !== 'granted' ||
+      typeof navigator === 'undefined' ||
+      !navigator.geolocation
+    ) {
       return;
     }
-    setCapturingGps(true);
-    setErrorMsg(null);
-    navigator.geolocation.getCurrentPosition(
+
+    const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        setClientCoords({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6))
-        });
-        setCapturingGps(false);
-        setSuccessMsg('Position GPS enregistrée pour guider le prestataire.');
+        if (gpsSourceRef.current === 'manual') return;
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setClientCoords({ lat, lng });
+        void runReverseGeocode(lat, lng, false);
       },
       () => {
-        setCapturingGps(false);
-        setErrorMsg('Autorisez la localisation GPS dans votre navigateur ou saisissez votre adresse.');
+        // Keep last valid coords on transient watch timeouts
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      HIGH_ACCURACY_GEO_OPTIONS
     );
-  };
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [activeTab, gpsPermission, runReverseGeocode]);
+
+  const handleMapCoordsChange = useCallback(
+    (coords: { lat: number; lng: number }, source: 'manual' | 'recenter') => {
+      gpsSourceRef.current = source === 'manual' ? 'manual' : 'gps';
+      setGpsSource(source === 'manual' ? 'manual' : 'gps');
+      setClientCoords(coords);
+      void runReverseGeocode(coords.lat, coords.lng, true);
+    },
+    [runReverseGeocode]
+  );
 
   const handleStartCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -426,12 +587,19 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       return;
     }
 
+    if (!clientCoords || !Number.isFinite(clientCoords.lat) || !Number.isFinite(clientCoords.lng)) {
+      setErrorMsg(
+        'Votre position GPS est obligatoire pour trouver un prestataire et le guider jusqu’à votre porte. Appuyez sur « Partager votre position ».'
+      );
+      requestHighAccuracyGps({ forceGeocode: true });
+      return;
+    }
     if (neighborhood.trim().length < 2) {
       setErrorMsg('Veuillez indiquer votre quartier.');
       return;
     }
     if (address.trim().length < 3) {
-      setErrorMsg('Veuillez préciser votre adresse exacte ou point de repère.');
+      setErrorMsg('Veuillez préciser votre adresse exacte.');
       return;
     }
     if (phone.trim().length < 6) {
@@ -469,8 +637,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           clientPhone: phone.trim(),
           neighborhood: neighborhood.trim(),
           address: address.trim(),
-          clientLat: clientCoords?.lat,
-          clientLng: clientCoords?.lng,
+          landmark: landmark.trim(),
+          clientLat: clientCoords.lat,
+          clientLng: clientCoords.lng,
           serviceType: selectedService,
           serviceDetail:
             serviceDetail.trim() ||
@@ -482,10 +651,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           paymentMethod: 'En attente de règlement en ligne',
           paymentRef: 'PENDING_ONLINE'
         });
-        setNeighborhood('');
-        setAddress('');
+        setLandmark('');
         setServiceDetail('');
-        setClientCoords(null);
         setActiveTab('bookings');
         setBookingFilter('all');
         setSuccessMsg(
@@ -549,8 +716,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           clientPhone: phone.trim(),
           neighborhood: neighborhood.trim(),
           address: address.trim(),
-          clientLat: clientCoords?.lat,
-          clientLng: clientCoords?.lng,
+          landmark: landmark.trim(),
+          clientLat: clientCoords.lat,
+          clientLng: clientCoords.lng,
           serviceType: selectedService,
           serviceDetail:
             serviceDetail.trim() ||
@@ -646,6 +814,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           clientPhone: draft?.clientPhone || phone.trim() || account.phone || '',
           neighborhood: draft?.neighborhood || neighborhood.trim() || 'Dakar',
           address: draft?.address || address.trim() || 'Adresse confirmée',
+          landmark: draft?.landmark ?? landmark.trim(),
           clientLat: draft?.clientLat ?? clientCoords?.lat,
           clientLng: draft?.clientLng ?? clientCoords?.lng,
           serviceType: draft?.serviceType || session.serviceType,
@@ -663,10 +832,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
         persistCheckoutSession(null);
         setCheckoutSession(null);
-        setNeighborhood('');
-        setAddress('');
+        setLandmark('');
         setServiceDetail('');
-        setClientCoords(null);
         setActiveTab('bookings');
         setBookingFilter('all');
         setSuccessMsg(`Réservation ${orderId} confirmée ! Paiement en ligne validé (Séquestre OK).`);
@@ -694,6 +861,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       phone,
       neighborhood,
       address,
+      landmark,
       clientCoords,
       serviceDetail
     ]
@@ -1042,9 +1210,19 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
               <p className="text-sm font-extrabold tracking-tight text-slate-900 truncate leading-tight">
                 Dokya Client
               </p>
-              <p className="text-[11px] font-medium text-slate-500 truncate leading-tight">
-                {firstName}
-              </p>
+              <button
+                type="button"
+                onClick={handleCaptureGps}
+                disabled={capturingGps}
+                className="flex items-center gap-1 text-[11px] font-bold text-[#0052D4] truncate leading-tight cursor-pointer disabled:opacity-60"
+                title="Actualiser votre position GPS"
+              >
+                <MapPin className="w-3 h-3 shrink-0" />
+                <span className="truncate">
+                  {detectedNeighborhood || neighborhood || (capturingGps ? 'Localisation...' : 'Activer GPS')}
+                </span>
+                <RefreshCw className={`w-2.5 h-2.5 shrink-0 ${capturingGps || geocodingAddress ? 'animate-spin' : ''}`} />
+              </button>
             </div>
           </div>
 
@@ -1066,13 +1244,35 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       {/* DESKTOP SIDEBAR (>= 768px) */}
       <aside className="hidden md:flex md:w-64 lg:w-72 md:flex-col md:justify-between bg-white border-r border-slate-200/80 p-5 sticky top-0 h-screen shrink-0">
         <div className="space-y-6">
-          <div className="flex items-center gap-3 px-1">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0052D4] to-[#1E3A8A] text-white flex items-center justify-center font-extrabold shadow-xs shrink-0">
-              D
+          <div className="space-y-2.5 px-1">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0052D4] to-[#1E3A8A] text-white flex items-center justify-center font-extrabold shadow-xs shrink-0">
+                D
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[15px] font-extrabold tracking-tight text-slate-900 whitespace-nowrap leading-tight">
+                  Dokya Client
+                </p>
+                <p className="text-xs font-medium text-slate-500 truncate">{account.displayName}</p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="text-base font-extrabold tracking-tight text-slate-900 truncate">Dokya Client</p>
-              <p className="text-xs font-medium text-slate-500 truncate">{account.displayName}</p>
+
+            <div className="rounded-xl bg-[#F5F7FA] border border-slate-200/80 px-3 py-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <MapPin className="w-3.5 h-3.5 text-[#0052D4] shrink-0" />
+                <span className="text-xs font-bold text-slate-900 truncate">
+                  {detectedNeighborhood || neighborhood || 'Quartier non détecté'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCaptureGps}
+                disabled={capturingGps}
+                className="text-[11px] font-extrabold text-[#0052D4] hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3 h-3 ${capturingGps || geocodingAddress ? 'animate-spin' : ''}`} />
+                <span>Actualiser</span>
+              </button>
             </div>
           </div>
 
@@ -1173,10 +1373,26 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       {initials}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-sky-100">
-                        Espace Client Dokya
-                      </p>
-                      <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight truncate">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-sky-100">
+                          Espace Client Dokya
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleCaptureGps}
+                          disabled={capturingGps}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 px-2.5 py-1 text-[11px] font-extrabold text-white transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          <MapPin className="w-3 h-3 text-emerald-300 shrink-0" />
+                          <span>
+                            {detectedNeighborhood || neighborhood || 'Localisation requise'}
+                          </span>
+                          <RefreshCw
+                            className={`w-3 h-3 text-sky-100 ${capturingGps || geocodingAddress ? 'animate-spin' : ''}`}
+                          />
+                        </button>
+                      </div>
+                      <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight truncate mt-0.5">
                         Bonjour {firstName}
                       </h1>
                       <p className="text-xs text-blue-100/95 mt-0.5">
@@ -1428,23 +1644,27 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center justify-between mb-1.5 gap-2">
                     <label className="block text-xs font-semibold text-slate-700">
-                      Adresse exacte / Point de repère
+                      Adresse exacte détectée par GPS
                     </label>
                     <button
                       type="button"
                       onClick={handleCaptureGps}
                       disabled={capturingGps}
-                      className="text-xs font-bold text-[#0052D4] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      className="text-xs font-bold text-[#0052D4] hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60"
                     >
-                      {capturingGps ? (
+                      {capturingGps || geocodingAddress ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
                         <LocateFixed className="w-3.5 h-3.5" />
                       )}
                       <span>
-                        {clientCoords ? 'Position GPS enregistrée ✓' : 'Ma position GPS'}
+                        {clientCoords
+                          ? gpsSource === 'manual'
+                            ? 'Position affinée · Recentrage GPS'
+                            : 'Actualiser ma position GPS'
+                          : 'Partager votre position'}
                       </span>
                     </button>
                   </div>
@@ -1453,7 +1673,70 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                     required
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
-                    placeholder="Rue, immeuble, villa, parking ou repère précis..."
+                    placeholder="Rue, avenue, quartier ou adresse complète..."
+                    className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/15"
+                  />
+                </div>
+
+                {/* Interactive Leaflet / OpenStreetMap Mini-Map Pin Refinement */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Affinez votre point exact sur la carte (obligatoire)
+                    </label>
+                    {clientCoords && (
+                      <span className="text-[11px] font-bold text-emerald-700 inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>GPS verrouillé</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {clientCoords ? (
+                    <LeafletLocationPicker
+                      lat={clientCoords.lat}
+                      lng={clientCoords.lng}
+                      onChangeCoords={handleMapCoordsChange}
+                      onRequestGpsRecenter={handleCaptureGps}
+                      recentering={capturingGps || geocodingAddress}
+                    />
+                  ) : (
+                    <div className="rounded-2xl border border-dashed border-[#0052D4]/40 bg-sky-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-extrabold text-slate-900">
+                          Position GPS requise pour valider la commande
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          Partagez votre position pour afficher la carte interactive devant votre porte.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCaptureGps}
+                        disabled={capturingGps}
+                        className="min-h-[42px] px-4 rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 android-press disabled:opacity-60"
+                      >
+                        {capturingGps ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Navigation className="w-4 h-4" />
+                        )}
+                        <span>Partager votre position</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Point de repère / Indication pour le travailleur (facultatif)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={240}
+                    value={landmark}
+                    onChange={(e) => setLandmark(e.target.value)}
+                    placeholder="Ex: Portail noir, à côté de la boulangerie"
                     className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/15"
                   />
                 </div>
@@ -2040,6 +2323,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                 setSelectedService(order.serviceType);
                                 setNeighborhood(order.neighborhood || '');
                                 setAddress(order.address || '');
+                                setLandmark(order.location?.landmark || order.landmark || '');
                                 setServiceDetail(order.serviceDetail || '');
                                 if (order.clientPhone) setPhone(order.clientPhone);
                                 setActiveTab('home');
@@ -2273,8 +2557,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
       {/* Online Payment Gateway Modal (Android Bottom Sheet on mobile) */}
       {checkoutSession && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-5 animate-sheetUp max-h-[92dvh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-sm p-0 sm:p-4 animate-backdropIn">
+          <div className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-5 sm:p-6 pb-safe sm:pb-6 shadow-2xl space-y-4 animate-sheetUp max-h-[90dvh] overflow-y-auto">
             <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <button
               type="button"
@@ -2377,12 +2661,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
       {/* Client Star Rating Modal (appears automatically when a booking completes and rated !== true) */}
       {pendingRatingOrder && !checkoutSession && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-sm p-0 sm:p-4 animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-sm p-0 sm:p-4 animate-backdropIn">
           <form
             onSubmit={handleSubmitRating}
-            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-5 animate-sheetUp max-h-[92dvh] overflow-y-auto"
+            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 shadow-2xl animate-sheetUp max-h-[88dvh] flex flex-col overflow-hidden"
           >
-            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-1" />
             <button
               type="button"
               disabled={submittingRating}
@@ -2393,100 +2676,104 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 setExplicitRatingOrderId(null);
               }}
               aria-label="Fermer"
-              className="absolute top-4 right-4 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              className="absolute top-3 right-3 z-10 min-h-[38px] min-w-[38px] rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="text-center space-y-1.5 pt-1">
-              <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-500 flex items-center justify-center mx-auto">
-                <Star className="w-6 h-6 fill-amber-400" />
+            <div className="p-4 sm:p-5 space-y-3.5 overflow-y-auto flex-1">
+              <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1" />
+
+              <div className="text-center space-y-1 pt-0.5">
+                <div className="w-10 h-10 rounded-2xl bg-amber-50 border border-amber-200 text-amber-500 flex items-center justify-center mx-auto">
+                  <Star className="w-5 h-5 fill-amber-400" />
+                </div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-600">
+                  Prestation terminée · {pendingRatingOrder.id}
+                </p>
+                <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-snug">
+                  Comment s’est passée l’intervention ?
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {pendingRatingOrder.serviceName} par{' '}
+                  <strong className="text-slate-800">
+                    {pendingRatingOrder.providerName || 'votre prestataire Dokya'}
+                  </strong>
+                </p>
               </div>
-              <p className="text-xs font-bold uppercase tracking-wider text-amber-600">
-                Prestation terminée · {pendingRatingOrder.id}
-              </p>
-              <h3 className="text-xl font-extrabold text-slate-900">
-                Comment s’est passée l’intervention ?
-              </h3>
-              <p className="text-xs text-slate-500">
-                {pendingRatingOrder.serviceName} par{' '}
-                <strong className="text-slate-800">
-                  {pendingRatingOrder.providerName || 'votre prestataire Dokya'}
-                </strong>
-              </p>
+
+              {/* 1 to 5 Interactive Stars */}
+              <div className="space-y-1.5 text-center">
+                <div className="flex items-center justify-center gap-2">
+                  {[1, 2, 3, 4, 5].map((starVal) => {
+                    const active = starVal <= ratingStars;
+                    return (
+                      <button
+                        key={starVal}
+                        type="button"
+                        onClick={() => {
+                          setRatingStars(starVal);
+                          setRatingError(null);
+                        }}
+                        aria-label={`${starVal} étoile${starVal > 1 ? 's' : ''}`}
+                        className={`min-h-[44px] min-w-[44px] rounded-2xl border flex items-center justify-center transition-all cursor-pointer android-press ${
+                          active
+                            ? 'bg-amber-50 border-amber-300 text-amber-500 scale-105'
+                            : 'bg-slate-50 border-slate-200 text-slate-300 hover:text-amber-400'
+                        }`}
+                      >
+                        <Star
+                          className={`w-6 h-6 ${active ? 'fill-amber-400 text-amber-500' : ''}`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs font-bold text-slate-600 font-mono tabular-nums">
+                  {ratingStars > 0
+                    ? `${ratingStars} / 5 étoile${ratingStars > 1 ? 's' : ''}`
+                    : 'Touchez une étoile pour noter'}
+                </p>
+              </div>
+
+              {/* Quick Selectable Badges */}
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-slate-700 text-center">
+                  Points forts (facultatif)
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {QUICK_REVIEW_TAGS.map((tag) => {
+                    const active = selectedReviewTags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => handleToggleReviewTag(tag)}
+                        className={`min-h-[36px] px-3 rounded-xl border text-xs font-bold transition-colors cursor-pointer android-press ${
+                          active
+                            ? 'bg-[#0052D4] border-[#0052D4] text-white shadow-xs'
+                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {active ? `✓ ${tag}` : tag}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {ratingError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 text-center">
+                  {ratingError}
+                </div>
+              )}
             </div>
 
-            {/* 1 to 5 Interactive Stars */}
-            <div className="space-y-2 text-center">
-              <div className="flex items-center justify-center gap-2">
-                {[1, 2, 3, 4, 5].map((starVal) => {
-                  const active = starVal <= ratingStars;
-                  return (
-                    <button
-                      key={starVal}
-                      type="button"
-                      onClick={() => {
-                        setRatingStars(starVal);
-                        setRatingError(null);
-                      }}
-                      aria-label={`${starVal} étoile${starVal > 1 ? 's' : ''}`}
-                      className={`min-h-[48px] min-w-[48px] rounded-2xl border flex items-center justify-center transition-all cursor-pointer android-press ${
-                        active
-                          ? 'bg-amber-50 border-amber-300 text-amber-500 scale-105'
-                          : 'bg-slate-50 border-slate-200 text-slate-300 hover:text-amber-400'
-                      }`}
-                    >
-                      <Star
-                        className={`w-7 h-7 ${active ? 'fill-amber-400 text-amber-500' : ''}`}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-xs font-bold text-slate-600 font-mono tabular-nums">
-                {ratingStars > 0
-                  ? `${ratingStars} / 5 étoile${ratingStars > 1 ? 's' : ''}`
-                  : 'Touchez une étoile pour noter'}
-              </p>
-            </div>
-
-            {/* Quick Selectable Badges */}
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-slate-700 text-center">
-                Points forts (facultatif)
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {QUICK_REVIEW_TAGS.map((tag) => {
-                  const active = selectedReviewTags.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => handleToggleReviewTag(tag)}
-                      className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer android-press ${
-                        active
-                          ? 'bg-[#0052D4] border-[#0052D4] text-white shadow-xs'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {active ? `✓ ${tag}` : tag}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {ratingError && (
-              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-700 text-center">
-                {ratingError}
-              </div>
-            )}
-
-            <div className="space-y-2 pt-1">
+            <div className="shrink-0 px-4 sm:px-5 pt-2.5 pb-4 pb-safe sm:pb-4 border-t border-slate-100 bg-white space-y-1.5">
               <button
                 type="submit"
                 disabled={submittingRating || ratingStars < 1}
-                className="w-full min-h-[50px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed android-press"
+                className="w-full min-h-[46px] rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed android-press"
               >
                 {submittingRating ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -2506,7 +2793,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   );
                   setExplicitRatingOrderId(null);
                 }}
-                className="w-full min-h-[42px] rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="w-full min-h-[38px] rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 cursor-pointer"
               >
                 Plus tard
               </button>
@@ -2514,6 +2801,83 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           </form>
         </div>
       )}
+
+      {/* Mandatory Yango-Style High-Precision GPS Prompt Modal on Home tab when coordinates are missing */}
+      {activeTab === 'home' &&
+        !clientCoords &&
+        gpsPermission !== 'checking' &&
+        !checkoutSession &&
+        !pendingRatingOrder && (
+          <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-sm p-0 sm:p-4 animate-backdropIn">
+            <div className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white border border-slate-200 p-6 pb-safe sm:pb-6 shadow-2xl space-y-5 animate-sheetUp">
+              <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1" />
+
+              <div className="flex flex-col items-center text-center space-y-3">
+                <div className="w-16 h-16 rounded-3xl bg-gradient-to-br from-[#0052D4] to-[#0284C7] text-white flex items-center justify-center shadow-lg">
+                  <Navigation className="w-8 h-8" />
+                </div>
+
+                <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 leading-snug uppercase">
+                  PARTAGEZ VOTRE POSITION AFIN QUE NOUS PUISSIONS TROUVER PLUS RAPIDEMENT UN PRESTATAIRE DISPONIBLE
+                </h2>
+
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Nous utilisons votre position GPS exacte pour identifier votre quartier et guider le travailleur jusqu’à votre porte.
+                </p>
+              </div>
+
+              {(gpsPermission === 'denied' || gpsErrorDetail) && (
+                <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-1.5 text-left">
+                  <p className="text-xs font-extrabold text-amber-900 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>{gpsErrorDetail || 'Localisation bloquée par votre navigateur'}</span>
+                  </p>
+                  <p className="text-xs text-amber-800 leading-relaxed">
+                    Sur Safari (iPhone) : Réglages &gt; Confidentialité &gt; Service de localisation &gt; Safari.
+                    <br />
+                    Sur Chrome (Android) : Touchez le cadenas à gauche de l’adresse &gt; Autorisations &gt; Position &gt; Autoriser.
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => requestHighAccuracyGps({ showFeedback: true, forceGeocode: true })}
+                  disabled={capturingGps}
+                  className="w-full min-h-[52px] rounded-2xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm sm:text-base font-extrabold flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer disabled:opacity-60 android-press"
+                >
+                  {capturingGps ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>Recherche GPS haute précision...</span>
+                    </>
+                  ) : gpsPermission === 'denied' || gpsErrorDetail ? (
+                    <>
+                      <RefreshCw className="w-5 h-5" />
+                      <span>Réessayer</span>
+                    </>
+                  ) : (
+                    <>
+                      <LocateFixed className="w-5 h-5" />
+                      <span>Partager votre position</span>
+                    </>
+                  )}
+                </button>
+
+                {orders.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('bookings')}
+                    className="w-full min-h-[42px] rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer transition-colors"
+                  >
+                    Consulter mes réservations ({orders.length})
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
     </div>
   );
 };

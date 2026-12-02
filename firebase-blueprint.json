@@ -42,8 +42,11 @@
         "clientPhone": { "type": "string" },
         "neighborhood": { "type": "string" },
         "address": { "type": "string" },
+        "landmark": { "type": "string", "description": "Optional landmark or indication for the provider" },
         "clientLat": { "type": "number" },
         "clientLng": { "type": "number" },
+        "googleMapsLink": { "type": "string", "description": "Direct Google Maps coordinates URL" },
+        "location": { "type": "object", "description": "Structured GPS location with lat, lng, neighborhood, address, landmark, googleMapsLink, capturedAt" },
         "serviceType": { "type": "string", "enum": ["car_wash", "home_cleaning"] },
         "serviceName": { "type": "string" },
         "serviceDetail": { "type": "string", "description": "Vehicle model or housing size" },
@@ -162,6 +165,20 @@
         "updatedBy": { "type": "string" }
       },
       "required": ["car_wash", "home_cleaning"]
+    },
+    "ProviderRatingSummary": {
+      "title": "ProviderRatingSummary",
+      "description": "Public non-PII star rating aggregates for a service provider",
+      "type": "object",
+      "properties": {
+        "providerId": { "type": "string", "description": "Provider Firebase Auth UID" },
+        "averageRating": { "type": "number", "description": "Provider average star rating (1..5)" },
+        "totalReviews": { "type": "number", "description": "Total number of client reviews received" },
+        "ratingSum": { "type": "number", "description": "Cumulative sum of star ratings" },
+        "lastRatedOrderId": { "type": "string", "description": "ID of the last order that updated this rating summary" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["providerId", "averageRating", "totalReviews", "ratingSum", "lastRatedOrderId", "updatedAt"]
     }
   },
   "firestore": {
@@ -192,6 +209,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/PricingSettings" },
       "description": "Platform configuration documents including settings/pricing"
+    },
+    "/provider_ratings/{providerId}": {
+      "schema": { "$ref": "#/entities/ProviderRatingSummary" },
+      "description": "Non-PII provider star rating aggregates readable by signed-in users"
     }
   }
 }

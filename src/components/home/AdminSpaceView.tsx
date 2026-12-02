@@ -1329,11 +1329,13 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                       ? user.totalReviews
                       : mStats.ratingCount;
                   const avgRating =
-                    typeof user.averageRating === 'number' && user.averageRating > 0 && reviewCount > 0
-                      ? user.averageRating.toFixed(1)
-                      : mStats.ratingCount > 0
-                        ? (mStats.ratingSum / mStats.ratingCount).toFixed(1)
-                        : null;
+                    typeof user.ratingSum === 'number' && user.ratingSum > 0 && reviewCount > 0
+                      ? (user.ratingSum / reviewCount).toFixed(1)
+                      : typeof user.averageRating === 'number' && user.averageRating > 0 && reviewCount > 0
+                        ? user.averageRating.toFixed(1)
+                        : mStats.ratingCount > 0
+                          ? (mStats.ratingSum / mStats.ratingCount).toFixed(1)
+                          : null;
 
                   return (
                     <div

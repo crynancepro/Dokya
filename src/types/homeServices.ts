@@ -169,6 +169,16 @@ export interface HomeUserAccount {
   updatedAt: string;
 }
 
+export interface ServiceOrderLocation {
+  lat: number;
+  lng: number;
+  neighborhood: string;
+  address: string;
+  landmark: string;
+  googleMapsLink: string;
+  capturedAt?: any;
+}
+
 export interface ServiceOrder {
   id: string;
   clientId: string;
@@ -176,8 +186,11 @@ export interface ServiceOrder {
   clientPhone: string;
   neighborhood: string;
   address: string;
+  landmark?: string;
   clientLat?: number;
   clientLng?: number;
+  googleMapsLink?: string;
+  location?: ServiceOrderLocation;
   serviceType: HomeServiceType;
   serviceName: string;
   serviceDetail?: string;

@@ -8,6 +8,7 @@ import {
   onSnapshot,
   query,
   runTransaction,
+  serverTimestamp,
   setDoc,
   updateDoc,
   where,
@@ -22,6 +23,7 @@ import {
 } from 'firebase/auth';
 import { auth, db } from './firebase';
 import { isAdminEmail } from './adminAuth';
+import { buildGoogleMapsSearchLink } from './geolocation';
 import {
   derivePhoneAuthPassword,
   extractPhoneFromSyntheticEmail,
@@ -437,6 +439,7 @@ export async function createPaidServiceOrder(params: {
   clientPhone: string;
   neighborhood: string;
   address: string;
+  landmark?: string;
   clientLat?: number;
   clientLng?: number;
   serviceType: HomeServiceType;
@@ -448,6 +451,17 @@ export async function createPaidServiceOrder(params: {
   paymentMethod: string;
   paymentRef: string;
 }): Promise<{ orderId: string }> {
+  if (
+    typeof params.clientLat !== 'number' ||
+    !Number.isFinite(params.clientLat) ||
+    typeof params.clientLng !== 'number' ||
+    !Number.isFinite(params.clientLng)
+  ) {
+    throw new Error(
+      'Votre position GPS exacte (latitude/longitude) est requise avant de valider la commande.'
+    );
+  }
+
   const livePricing = await getLivePricingConfig();
   const paidOnline = params.hasPaidOnline !== false;
   if (!paidOnline && !isServiceAvailableInConfig(livePricing, params.serviceType)) {
@@ -459,6 +473,11 @@ export async function createPaidServiceOrder(params: {
   const orderId = `BOOK-${String(Date.now()).slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
   const nowIso = new Date().toISOString();
 
+  const cleanNeighborhood = params.neighborhood.trim();
+  const cleanAddress = params.address.trim();
+  const cleanLandmark = (params.landmark || '').trim();
+  const googleMapsLink = buildGoogleMapsSearchLink(params.clientLat, params.clientLng);
+
   const orderRef = doc(db, 'service_orders', orderId);
 
   const orderDoc: ServiceOrder = {
@@ -466,14 +485,21 @@ export async function createPaidServiceOrder(params: {
     clientId: params.clientId,
     clientName: params.clientName.trim() || 'Client Dokya',
     clientPhone: params.clientPhone.trim(),
-    neighborhood: params.neighborhood.trim(),
-    address: params.address.trim(),
-    ...(typeof params.clientLat === 'number' && Number.isFinite(params.clientLat)
-      ? { clientLat: params.clientLat }
-      : {}),
-    ...(typeof params.clientLng === 'number' && Number.isFinite(params.clientLng)
-      ? { clientLng: params.clientLng }
-      : {}),
+    neighborhood: cleanNeighborhood,
+    address: cleanAddress,
+    landmark: cleanLandmark,
+    clientLat: params.clientLat,
+    clientLng: params.clientLng,
+    googleMapsLink,
+    location: {
+      lat: params.clientLat,
+      lng: params.clientLng,
+      neighborhood: cleanNeighborhood,
+      address: cleanAddress,
+      landmark: cleanLandmark,
+      googleMapsLink,
+      capturedAt: serverTimestamp()
+    },
     serviceType: params.serviceType,
     serviceName: catalog.name,
     serviceDetail: params.serviceDetail?.trim() || (params.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
@@ -560,6 +586,19 @@ export async function confirmPendingOrderOnlinePayment(
         return;
       }
 
+      if (order.status === 'completed' && order.payoutDone === true) {
+        tx.update(orderRef, {
+          hasPaidOnline: true,
+          paymentStatus: 'paid',
+          escrowStatus: 'released',
+          paymentMethod: safePaymentMethod,
+          paymentRef: safePaymentRef,
+          paidAt: nowIso,
+          updatedAt: nowIso
+        });
+        return;
+      }
+
       if (order.status === 'completed' && order.payoutDone !== true) {
         tx.update(orderRef, {
           hasPaidOnline: true,
@@ -597,7 +636,7 @@ export async function confirmPendingOrderOnlinePayment(
       tx.update(orderRef, {
         hasPaidOnline: true,
         paymentStatus: 'paid',
-        escrowStatus: order.status === 'completed' ? 'released' : 'held',
+        escrowStatus: 'held',
         paymentMethod: safePaymentMethod,
         paymentRef: safePaymentRef,
         paidAt: nowIso,
@@ -672,6 +711,9 @@ export function subscribeToProviderAssignedOrders(
             clientPhone: _phone,
             address: _addr,
             neighborhood: _nb,
+            landmark: _lm,
+            googleMapsLink: _gml,
+            location: _loc,
             beforePhotoUrl: _beforePhoto,
             afterPhotoUrl: _afterPhoto,
             arrivalVideoUrl: _arrivalVideo,
@@ -908,29 +950,41 @@ export async function submitOrderRating(params: {
       let nextTotalReviews = 0;
 
       if (order.providerId) {
-        const providerRef = doc(db, 'users', order.providerId);
-        const providerSnap = await tx.get(providerRef);
-        if (providerSnap.exists()) {
-          const pData = providerSnap.data() as Partial<HomeUserAccount>;
-          const prevTotal = typeof pData.totalReviews === 'number' ? pData.totalReviews : 0;
-          const prevSum =
-            typeof pData.ratingSum === 'number'
-              ? pData.ratingSum
-              : typeof pData.averageRating === 'number' && prevTotal > 0
-                ? Math.round(pData.averageRating * prevTotal)
-                : 0;
-          nextTotalReviews = prevTotal + 1;
-          const nextSum = prevSum + safeRating;
-          nextAverage = Math.round((nextSum / nextTotalReviews) * 10) / 10;
+        // Read non-PII provider_ratings summary (clients cannot read users/{providerId} due to PII isolation)
+        const ratingSummaryRef = doc(db, 'provider_ratings', order.providerId);
+        const ratingSummarySnap = await tx.get(ratingSummaryRef);
+        const rData = ratingSummarySnap.exists()
+          ? (ratingSummarySnap.data() as Record<string, any>)
+          : {};
+        const prevTotal =
+          typeof rData.totalReviews === 'number' && Number.isFinite(rData.totalReviews) && rData.totalReviews >= 0
+            ? rData.totalReviews
+            : 0;
+        const prevSum =
+          typeof rData.ratingSum === 'number' && Number.isFinite(rData.ratingSum) && rData.ratingSum >= 0
+            ? rData.ratingSum
+            : 0;
 
-          tx.update(providerRef, {
-            averageRating: nextAverage,
-            totalReviews: nextTotalReviews,
-            ratingSum: nextSum,
-            lastRatedOrderId: params.orderId,
-            updatedAt: nowIso
-          });
-        }
+        nextTotalReviews = prevTotal + 1;
+        const nextSum = prevSum + safeRating;
+        nextAverage = Math.round((nextSum / nextTotalReviews) * 10) / 10;
+
+        tx.set(ratingSummaryRef, {
+          providerId: order.providerId,
+          averageRating: nextAverage,
+          totalReviews: nextTotalReviews,
+          ratingSum: nextSum,
+          lastRatedOrderId: params.orderId,
+          updatedAt: nowIso
+        });
+
+        tx.update(doc(db, 'users', order.providerId), {
+          averageRating: nextAverage,
+          totalReviews: increment(1),
+          ratingSum: increment(safeRating),
+          lastRatedOrderId: params.orderId,
+          updatedAt: nowIso
+        });
       }
 
       tx.update(orderRef, {
@@ -1089,6 +1143,7 @@ export function subscribeToAllUsers(onData: (users: HomeUserAccount[]) => void):
           totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
           averageRating: typeof data.averageRating === 'number' ? data.averageRating : undefined,
           totalReviews: typeof data.totalReviews === 'number' ? data.totalReviews : 0,
+          ratingSum: typeof data.ratingSum === 'number' ? data.ratingSum : 0,
           referralCode: data.referralCode,
           createdAt: toIsoDate(data.createdAt, new Date().toISOString()),
           updatedAt: toIsoDate(data.updatedAt, new Date().toISOString())
@@ -1125,6 +1180,7 @@ export function subscribeToAllProviders(onData: (providers: HomeUserAccount[]) =
           totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
           averageRating: typeof data.averageRating === 'number' ? data.averageRating : undefined,
           totalReviews: typeof data.totalReviews === 'number' ? data.totalReviews : 0,
+          ratingSum: typeof data.ratingSum === 'number' ? data.ratingSum : 0,
           createdAt: data.createdAt || new Date().toISOString(),
           updatedAt: data.updatedAt || new Date().toISOString()
         });

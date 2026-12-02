@@ -34,6 +34,7 @@ import {
   markProviderArrived,
   startProviderService
 } from '../../lib/homeServicesDb';
+import { buildGoogleMapsSearchLink } from '../../lib/geolocation';
 
 interface ProviderNavigationViewProps {
   mission: ServiceOrder;
@@ -153,8 +154,10 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     lng: -17.4467
   });
   const [clientPos, setClientPos] = useState<LatLngPoint>(() => {
-    if (!isPrivacyLocked && typeof mission.clientLat === 'number' && typeof mission.clientLng === 'number') {
-      return { lat: mission.clientLat, lng: mission.clientLng };
+    const lat = mission.location?.lat ?? mission.clientLat;
+    const lng = mission.location?.lng ?? mission.clientLng;
+    if (!isPrivacyLocked && typeof lat === 'number' && typeof lng === 'number') {
+      return { lat, lng };
     }
     return DEFAULT_DAKAR_CENTER;
   });
@@ -211,8 +214,10 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
   // Geocode client destination only while mission is not yet completed/closed
   useEffect(() => {
     if (isPrivacyLocked) return;
-    if (typeof mission.clientLat === 'number' && typeof mission.clientLng === 'number') {
-      setClientPos({ lat: mission.clientLat, lng: mission.clientLng });
+    const lat = mission.location?.lat ?? mission.clientLat;
+    const lng = mission.location?.lng ?? mission.clientLng;
+    if (typeof lat === 'number' && typeof lng === 'number') {
+      setClientPos({ lat, lng });
       return;
     }
     if (!mission.address && !mission.neighborhood) return;
@@ -247,7 +252,16 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     return () => {
       active = false;
     };
-  }, [isPrivacyLocked, mission.id, mission.address, mission.neighborhood, mission.clientLat, mission.clientLng]);
+  }, [
+    isPrivacyLocked,
+    mission.id,
+    mission.address,
+    mission.neighborhood,
+    mission.clientLat,
+    mission.clientLng,
+    mission.location?.lat,
+    mission.location?.lng
+  ]);
 
   // Live provider GPS tracking while mission is active
   useEffect(() => {
@@ -269,12 +283,30 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
 
   const externalGoogleMapsUrl = useMemo(() => {
     if (isPrivacyLocked) return '';
-    const destQuery =
-      typeof mission.clientLat === 'number' && typeof mission.clientLng === 'number'
-        ? `${mission.clientLat},${mission.clientLng}`
-        : `${mission.address}, ${mission.neighborhood}, Sénégal`;
-    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destQuery)}&travelmode=driving`;
-  }, [isPrivacyLocked, mission.address, mission.neighborhood, mission.clientLat, mission.clientLng]);
+    if (mission.location?.googleMapsLink) {
+      return mission.location.googleMapsLink;
+    }
+    if (mission.googleMapsLink) {
+      return mission.googleMapsLink;
+    }
+    const lat = mission.location?.lat ?? mission.clientLat;
+    const lng = mission.location?.lng ?? mission.clientLng;
+    if (typeof lat === 'number' && typeof lng === 'number') {
+      return buildGoogleMapsSearchLink(lat, lng);
+    }
+    const destQuery = `${mission.address}, ${mission.neighborhood}, Sénégal`;
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(destQuery)}`;
+  }, [
+    isPrivacyLocked,
+    mission.address,
+    mission.neighborhood,
+    mission.clientLat,
+    mission.clientLng,
+    mission.googleMapsLink,
+    mission.location?.googleMapsLink,
+    mission.location?.lat,
+    mission.location?.lng
+  ]);
 
   const isPaidOnline =
     mission.paymentStatus === 'paid' ||
@@ -392,48 +424,64 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
               </div>
             </div>
 
-            {!isPrivacyLocked && mission.clientPhone && (
+            {!isPrivacyLocked && (mission.clientPhone || externalGoogleMapsUrl) && (
               <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={`tel:${mission.clientPhone}`}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-sm shrink-0"
-                >
-                  <PhoneCall className="w-4 h-4" />
-                  <span className="font-mono">{mission.clientPhone}</span>
-                </a>
-                <a
-                  href={externalGoogleMapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[44px] px-3.5 rounded-xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs shrink-0"
-                >
-                  <Navigation className="w-4 h-4 text-[#0052D4]" />
-                  <span>Google Maps</span>
-                  <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-                </a>
+                {mission.clientPhone && (
+                  <a
+                    href={`tel:${mission.clientPhone}`}
+                    className="min-h-[44px] px-4 rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-sm shrink-0"
+                  >
+                    <PhoneCall className="w-4 h-4" />
+                    <span className="font-mono">{mission.clientPhone}</span>
+                  </a>
+                )}
+                {externalGoogleMapsUrl && (
+                  <a
+                    href={externalGoogleMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] px-3.5 rounded-xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs shrink-0"
+                  >
+                    <Navigation className="w-4 h-4 text-[#0052D4]" />
+                    <span>Ouvrir l’itinéraire GPS</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                  </a>
+                )}
               </div>
             )}
           </div>
 
-          {!isPrivacyLocked && (mission.neighborhood || mission.address) && (
-            <div className="rounded-xl bg-[#F5F7FA] border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-start gap-2 min-w-0">
-                <MapPin className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <span className="font-bold text-slate-900">{mission.neighborhood}</span>
-                  {mission.address && <span className="text-slate-600"> — {mission.address}</span>}
-                  {typeof mission.clientLat === 'number' && typeof mission.clientLng === 'number' && (
-                    <span className="block font-mono text-[11px] text-slate-500 mt-0.5">
-                      GPS : {mission.clientLat.toFixed(5)}, {mission.clientLng.toFixed(5)}
-                    </span>
-                  )}
+          {!isPrivacyLocked && (mission.location?.neighborhood || mission.neighborhood || mission.location?.address || mission.address) && (() => {
+            const navNeighborhood = mission.location?.neighborhood || mission.neighborhood;
+            const navAddress = mission.location?.address || mission.address;
+            const navLandmark = mission.location?.landmark || mission.landmark || '';
+            const navLat = mission.location?.lat ?? mission.clientLat;
+            const navLng = mission.location?.lng ?? mission.clientLng;
+            return (
+              <div className="rounded-xl bg-[#F5F7FA] border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-start gap-2 min-w-0">
+                  <MapPin className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="font-bold text-slate-900">{navNeighborhood}</span>
+                    {navAddress && <span className="text-slate-600"> — {navAddress}</span>}
+                    {navLandmark && (
+                      <span className="block font-semibold text-slate-800 mt-0.5">
+                        Point de repère : {navLandmark}
+                      </span>
+                    )}
+                    {typeof navLat === 'number' && typeof navLng === 'number' && (
+                      <span className="block font-mono text-[11px] text-slate-500 mt-0.5">
+                        GPS : {navLat.toFixed(5)}, {navLng.toFixed(5)}
+                      </span>
+                    )}
+                  </div>
                 </div>
+                <span className="font-mono font-extrabold text-emerald-600 shrink-0">
+                  +{formatFCFA(mission.providerShare)}
+                </span>
               </div>
-              <span className="font-mono font-extrabold text-emerald-600 shrink-0">
-                +{formatFCFA(mission.providerShare)}
-              </span>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
 
@@ -468,10 +516,15 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
             <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-[#0F2758] text-white flex flex-col items-center justify-center p-6 text-center">
               <MapPin className="w-9 h-9 text-orange-400 mb-2.5" />
               <p className="text-sm sm:text-base font-extrabold">
-                Destination : {mission.neighborhood} — {mission.address}
+                Destination : {mission.location?.neighborhood || mission.neighborhood} — {mission.location?.address || mission.address}
               </p>
+              {(mission.location?.landmark || mission.landmark) && (
+                <p className="text-xs font-semibold text-amber-300 mt-1">
+                  Point de repère : {mission.location?.landmark || mission.landmark}
+                </p>
+              )}
               <p className="text-xs text-slate-300 mt-1 max-w-sm">
-                Appuyez sur « Google Maps » ci-dessus pour lancer le guidage GPS direct vers le client.
+                Appuyez sur « Ouvrir l’itinéraire GPS » ci-dessus pour lancer le guidage direct jusqu’au client.
               </p>
             </div>
           )}
