@@ -16,6 +16,7 @@
         "hasSecretPin": { "type": "boolean", "description": "Whether the 4-digit secret PIN has been configured" },
         "isOnline": { "type": "boolean", "description": "Provider availability toggle" },
         "isApproved": { "type": "boolean", "description": "Admin verification approval status" },
+        "isCertified": { "type": "boolean", "description": "Admin certification status required to view and accept service missions (default false)" },
         "isSuspended": { "type": "boolean", "description": "Admin 1-click suspension flag" },
         "walletBalance": { "type": "number", "description": "Available earnings balance in FCFA" },
         "totalEarned": { "type": "number", "description": "Cumulative provider earnings in FCFA" },

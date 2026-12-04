@@ -90,6 +90,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   onSwitchAdminView
 }) => {
   const isOperator = providerRole === 'operator';
+  const isCertified = account.isCertified === true;
   const serviceType = isOperator ? 'car_wash' : 'home_cleaning';
   const { catalog: dynamicCatalog } = useDynamicPricing();
   const catalog = dynamicCatalog[serviceType];
@@ -190,16 +191,27 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   }, [account.walletBalance]);
 
   useEffect(() => {
-    const unsubAvail = subscribeToAvailableProviderOrders(serviceType, setAvailableOrders);
     const unsubAssigned = subscribeToProviderAssignedOrders(account.uid, setAssignedOrders);
     const unsubWithdrawals = subscribeToProviderWithdrawals(account.uid, setWithdrawals);
+    if (!isCertified) {
+      setAvailableOrders([]);
+      stopLoopingMissionAlert();
+      setIncomingAlertOrder(null);
+      setAlertAudioBlocked(false);
+      return () => {
+        unsubAssigned();
+        unsubWithdrawals();
+        stopLoopingMissionAlert();
+      };
+    }
+    const unsubAvail = subscribeToAvailableProviderOrders(serviceType, setAvailableOrders);
     return () => {
       unsubAvail();
       unsubAssigned();
       unsubWithdrawals();
       stopLoopingMissionAlert();
     };
-  }, [account.uid, serviceType]);
+  }, [account.uid, serviceType, isCertified]);
 
   // Unlock browser audio on first user interaction so incoming alerts can ring immediately
   useEffect(() => {
@@ -249,9 +261,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
     let score = 25; // email/account created
     if (account.displayName && account.displayName.length >= 2) score += 25;
     if (account.phone && account.phone.length >= 6) score += 25;
-    if (account.isApproved) score += 25;
+    if (isCertified) score += 25;
     return score;
-  }, [account.displayName, account.phone, account.isApproved]);
+  }, [account.displayName, account.phone, isCertified]);
 
   const completionRate = useMemo(() => {
     const finalized = assignedOrders.filter(
@@ -312,7 +324,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
 
   // Trigger Yango-style sound + vibration + background notification on newly arriving pending orders
   useEffect(() => {
-    if (account.isSuspended) {
+    if (account.isSuspended || !isCertified) {
       stopLoopingMissionAlert();
       setIncomingAlertOrder(null);
       return;
@@ -349,7 +361,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
         body: `${nextCandidate.neighborhood} · ${nextCandidate.scheduledAt || 'Dès que possible'} · +${formatFCFA(nextCandidate.providerShare)}`
       });
     }
-  }, [availableOrders, account.isSuspended, incomingAlertOrder, navigatingMissionId, catalog.name]);
+  }, [availableOrders, account.isSuspended, isCertified, incomingAlertOrder, navigatingMissionId, catalog.name]);
 
   const handleEnableSystemNotifications = async () => {
     await unlockAlertAudio();
@@ -390,6 +402,10 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   const handleAcceptMission = async (orderId: string) => {
     if (account.isSuspended) {
       setErrorMsg('Votre compte est suspendu : acceptation impossible.');
+      return;
+    }
+    if (!isCertified) {
+      setErrorMsg('Compte en attente de certification administrative pour accéder aux missions.');
       return;
     }
     stopLoopingMissionAlert();
@@ -701,6 +717,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
               <span>
                 Votre compte est suspendu par l’administration. Vous ne pouvez pas accepter de missions ni retirer vos gains.
+              </span>
+            </div>
+          )}
+
+          {!account.isSuspended && !isCertified && (
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-amber-950 text-sm font-semibold flex items-center gap-3">
+              <Lock className="w-5 h-5 text-amber-600 shrink-0" />
+              <span>
+                Compte en attente de certification administrative pour accéder aux missions.
               </span>
             </div>
           )}
@@ -1049,7 +1074,19 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               {/* SUB-TAB 1: EN ATTENTE (PAID ORDERS READY TO ACCEPT) */}
               {missionsSubTab === 'pending' && (
                 <div className="space-y-3.5">
-                  {availableOrders.length === 0 ? (
+                  {!isCertified ? (
+                    <div className="rounded-3xl bg-amber-50/80 border border-amber-200 p-8 text-center shadow-xs space-y-3">
+                      <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+                        <Lock className="w-6 h-6" />
+                      </div>
+                      <p className="text-sm sm:text-base font-extrabold text-slate-900">
+                        Compte en attente de certification administrative pour accéder aux missions.
+                      </p>
+                      <p className="text-xs text-slate-600 max-w-md mx-auto">
+                        Dès que l’administration Dokya valide la certification de votre profil, les commandes disponibles apparaîtront automatiquement ici.
+                      </p>
+                    </div>
+                  ) : availableOrders.length === 0 ? (
                     <div className="rounded-3xl bg-white border border-slate-200/80 p-8 text-center shadow-xs">
                       <div className={`w-12 h-12 rounded-2xl ${providerTheme.softIconBg} flex items-center justify-center mx-auto mb-3`}>
                         <ServiceIcon className="w-6 h-6" />
@@ -1172,7 +1209,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleAcceptMission(order.id)}
-                              disabled={busy || account.isSuspended}
+                              disabled={busy || account.isSuspended || !isCertified}
                               className={`flex-1 min-h-[48px] rounded-xl ${providerTheme.primaryBg} text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 android-press`}
                             >
                               {busy ? (
@@ -1469,15 +1506,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 <div className="flex items-center justify-between gap-4">
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex items-center gap-2 text-xs font-bold">
-                      {account.isApproved ? (
+                      {isCertified ? (
                         <span className="inline-flex items-center gap-1.5 text-emerald-600">
                           <ShieldCheck className="w-4 h-4" />
-                          <span>Compte vérifié</span>
+                          <span>Compte certifié</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 text-amber-600">
                           <Clock className="w-4 h-4" />
-                          <span>Vérification en cours</span>
+                          <span>En attente de certification</span>
                         </span>
                       )}
                       <span className="text-slate-300">·</span>
@@ -2194,24 +2231,30 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   <p className="text-sm font-bold text-slate-900">{m.clientName} · {m.neighborhood}</p>
                 </button>
               ))}
-              {availableOrders.map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveModal(null);
-                    setActiveTab('missions');
-                    setMissionsSubTab('pending');
-                  }}
-                  className="w-full text-left rounded-xl bg-[#F5F7FA] border border-slate-200 p-3.5 cursor-pointer"
-                >
-                  <p className="text-xs font-bold text-[#0052D4]">
-                    {o.isUrgent ? '⚡ Lavage Urgent' : 'Nouvelle commande payée'} · +{formatFCFA(o.providerShare)}
-                  </p>
-                  <p className="text-sm font-bold text-slate-900">{o.neighborhood} · {o.serviceDetail || o.serviceName}</p>
-                </button>
-              ))}
-              {notificationCount === 0 && (
+              {isCertified &&
+                availableOrders.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveModal(null);
+                      setActiveTab('missions');
+                      setMissionsSubTab('pending');
+                    }}
+                    className="w-full text-left rounded-xl bg-[#F5F7FA] border border-slate-200 p-3.5 cursor-pointer"
+                  >
+                    <p className="text-xs font-bold text-[#0052D4]">
+                      {o.isUrgent ? '⚡ Lavage Urgent' : 'Nouvelle commande payée'} · +{formatFCFA(o.providerShare)}
+                    </p>
+                    <p className="text-sm font-bold text-slate-900">{o.neighborhood} · {o.serviceDetail || o.serviceName}</p>
+                  </button>
+                ))}
+              {!isCertified && activeMissions.length === 0 && (
+                <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-center">
+                  Compte en attente de certification administrative pour accéder aux missions.
+                </p>
+              )}
+              {isCertified && notificationCount === 0 && (
                 <p className="text-sm text-slate-500 py-4 text-center">
                   Aucune nouvelle notification pour le moment.
                 </p>

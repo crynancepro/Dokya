@@ -48,6 +48,10 @@ service cloud.firestore {
       return !userExists() || currentUserData().get('isSuspended', false) != true;
     }
 
+    function isCertifiedProvider() {
+      return isSignedIn() && userExists() && currentUserData().get('isCertified', false) == true;
+    }
+
     function pricingDocExists() {
       return exists(/databases/$(database)/documents/settings/pricing);
     }
@@ -249,6 +253,8 @@ service cloud.firestore {
         request.resource.data.get('walletBalance', 0) == 0 &&
         request.resource.data.get('totalEarned', 0) == 0 &&
         request.resource.data.get('isSuspended', false) == false &&
+        request.resource.data.get('isApproved', false) == false &&
+        request.resource.data.get('isCertified', false) == false &&
         (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71))
       );
 
@@ -257,7 +263,7 @@ service cloud.firestore {
         isOwner(userId) &&
         isValidId(userId) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'walletBalance', 'totalEarned', 'role', 'isApproved', 'isSuspended',
+          'walletBalance', 'totalEarned', 'role', 'isApproved', 'isCertified', 'isSuspended',
           'lastCreditedOrderId', 'lastWithdrawalId', 'uid',
           'averageRating', 'totalReviews', 'ratingSum', 'lastRatedOrderId'
         ]) &&
@@ -395,7 +401,7 @@ service cloud.firestore {
         isSignedIn() && isValidId(orderId) && resource != null && (
           resource.data.clientId == request.auth.uid ||
           resource.data.get('providerId', null) == request.auth.uid ||
-          (resource.data.status == 'paid_pending_dispatch' && canProviderViewServiceType(resource.data.serviceType))
+          (resource.data.status == 'paid_pending_dispatch' && isCertifiedProvider() && canProviderViewServiceType(resource.data.serviceType))
         )
       );
 
@@ -403,7 +409,7 @@ service cloud.firestore {
         isSignedIn() && (
           resource.data.clientId == request.auth.uid ||
           resource.data.get('providerId', null) == request.auth.uid ||
-          (resource.data.status == 'paid_pending_dispatch' && canProviderViewServiceType(resource.data.serviceType))
+          (resource.data.status == 'paid_pending_dispatch' && isCertifiedProvider() && canProviderViewServiceType(resource.data.serviceType))
         )
       );
 
@@ -531,9 +537,10 @@ service cloud.firestore {
             (!('pendingTxId' in request.resource.data) || (request.resource.data.pendingTxId is string && request.resource.data.pendingTxId.size() <= 160)) &&
             (!('pendingPaymentMethod' in request.resource.data) || (request.resource.data.pendingPaymentMethod is string && request.resource.data.pendingPaymentMethod.size() <= 120))
           ) || (
-            // Step 1: Eligible non-suspended provider accepts order
+            // Step 1: Eligible certified, non-suspended provider accepts order
             isSignedIn() &&
             isNotSuspended() &&
+            isCertifiedProvider() &&
             resource.data.status == 'paid_pending_dispatch' &&
             resource.data.get('providerId', null) == null &&
             canProviderViewServiceType(resource.data.serviceType) &&

@@ -52,7 +52,7 @@ import {
   adminForceValidateOrder,
   adminMarkWithdrawalPaid,
   adminRejectWithdrawalAndRefund,
-  adminToggleProviderApproval,
+  adminToggleProviderCertification,
   adminToggleProviderSuspension,
   adminUpdatePricingConfig,
   adminUpdateServiceAvailability,
@@ -327,15 +327,16 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     setFeedback({ type, text });
   };
 
-  const handleToggleApprove = async (provider: HomeUserAccount) => {
-    setBusyId(`approve-${provider.uid}`);
+  const handleToggleCertify = async (provider: HomeUserAccount) => {
+    setBusyId(`certify-${provider.uid}`);
+    const nextCertified = !provider.isCertified;
     try {
-      await adminToggleProviderApproval(provider.uid, !provider.isApproved);
+      await adminToggleProviderCertification(provider.uid, nextCertified);
       notify(
         'success',
-        !provider.isApproved
-          ? `${provider.displayName} est maintenant approuvé.`
-          : `Approbation retirée pour ${provider.displayName}.`
+        nextCertified
+          ? `${provider.displayName} est maintenant certifié.`
+          : `Certification révoquée pour ${provider.displayName}.`
       );
     } catch (err: any) {
       notify('error', err?.message || 'Erreur lors de la mise à jour.');
@@ -1503,8 +1504,8 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                             {isProvider && (
                               <>
                                 <span className="text-slate-300">·</span>
-                                <span className={user.isApproved ? 'text-emerald-700 font-semibold' : 'text-amber-700'}>
-                                  {user.isApproved ? 'Certifié' : 'Non certifié'}
+                                <span className={user.isCertified ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                                  {user.isCertified ? 'Certifié' : 'Non certifié'}
                                 </span>
                               </>
                             )}
@@ -1529,20 +1530,20 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                         {isProvider && (
                           <button
                             type="button"
-                            disabled={busyId === `approve-${user.uid}`}
-                            onClick={() => handleToggleApprove(user)}
+                            disabled={busyId === `certify-${user.uid}`}
+                            onClick={() => handleToggleCertify(user)}
                             className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                              user.isApproved
-                                ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                              user.isCertified
+                                ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
                                 : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                             }`}
                           >
-                            {busyId === `approve-${user.uid}` ? (
+                            {busyId === `certify-${user.uid}` ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
                               <BadgeCheck className="w-3.5 h-3.5" />
                             )}
-                            <span>{user.isApproved ? 'Certifié ✓' : 'Certifier'}</span>
+                            <span>{user.isCertified ? 'Révoquer' : 'Certifier'}</span>
                           </button>
                         )}
 

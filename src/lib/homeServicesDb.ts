@@ -194,6 +194,7 @@ export async function ensureHomeUserAccount(
         ...(hashedSecretPin ? { secretPin: hashedSecretPin, hasSecretPin: true } : { hasSecretPin: false }),
         isOnline: false,
         isApproved: isAdmin,
+        isCertified: isAdmin,
         isSuspended: false,
         walletBalance: 0,
         totalEarned: 0,
@@ -225,10 +226,11 @@ export async function ensureHomeUserAccount(
     const resolvedPhone = options?.phone?.trim() || data.phoneNumber || data.phone || firebaseUser.phoneNumber || '';
 
     // Force role: 'admin' in Firestore for the sole authorized Super-Admin email
-    if (isAdmin && (data.role !== 'admin' || !data.isApproved)) {
+    if (isAdmin && (data.role !== 'admin' || !data.isApproved || !data.isCertified)) {
       await updateDoc(userRef, {
         role: 'admin',
         isApproved: true,
+        isCertified: true,
         isSuspended: false,
         email: firebaseUser.email || data.email || '',
         updatedAt: nowIso
@@ -269,6 +271,7 @@ export async function ensureHomeUserAccount(
       hasSecretPin: Boolean(data.secretPin || hashedSecretPin || data.hasSecretPin),
       isOnline: Boolean(data.isOnline),
       isApproved: Boolean(data.isApproved),
+      isCertified: Boolean(data.isCertified),
       isSuspended: Boolean(data.isSuspended),
       walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
       totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
@@ -323,6 +326,7 @@ export function subscribeToCurrentUserAccount(
         hasSecretPin: Boolean(data.secretPin || data.hasSecretPin),
         isOnline: Boolean(data.isOnline),
         isApproved: Boolean(data.isApproved),
+        isCertified: Boolean(data.isCertified),
         isSuspended: Boolean(data.isSuspended),
         walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
         totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
@@ -859,12 +863,32 @@ export async function acceptServiceOrder(
   provider: { uid: string; displayName: string; phone: string }
 ): Promise<void> {
   const orderRef = doc(db, 'service_orders', orderId);
+  const providerRef = doc(db, 'users', provider.uid);
   const nowIso = new Date().toISOString();
   try {
     await runTransaction(db, async (tx) => {
-      const snap = await tx.get(orderRef);
+      const [snap, providerSnap] = await Promise.all([tx.get(orderRef), tx.get(providerRef)]);
+      if (!providerSnap.exists()) {
+        throw new Error('Profil prestataire introuvable.');
+      }
+      const providerData = providerSnap.data() as Partial<HomeUserAccount>;
+      if (providerData.isSuspended) {
+        throw new Error('Votre compte est suspendu : acceptation impossible.');
+      }
+      if (providerData.role !== 'operator' && providerData.role !== 'cleaner') {
+        throw new Error('Seuls les prestataires certifiés peuvent accepter une mission.');
+      }
+      if (providerData.isCertified !== true) {
+        throw new Error('Compte en attente de certification administrative pour accéder aux missions.');
+      }
       if (!snap.exists()) throw new Error('Commande introuvable.');
       const data = snap.data() as ServiceOrder;
+      if (
+        (data.serviceType === 'car_wash' && providerData.role !== 'operator') ||
+        (data.serviceType === 'home_cleaning' && providerData.role !== 'cleaner')
+      ) {
+        throw new Error('Cette mission ne correspond pas à votre rôle de prestataire.');
+      }
       if (data.status !== 'paid_pending_dispatch' || data.providerId) {
         throw new Error('Cette mission vient déjà d’être acceptée par un autre prestataire.');
       }
@@ -878,7 +902,17 @@ export async function acceptServiceOrder(
       });
     });
   } catch (err: any) {
-    if (err?.message?.includes('mission vient déjà')) throw err;
+    const msg = String(err?.message || '');
+    if (
+      msg.includes('mission vient déjà') ||
+      msg.includes('en attente de certification') ||
+      msg.includes('suspendu') ||
+      msg.includes('prestataires certifiés') ||
+      msg.includes('ne correspond pas') ||
+      msg.includes('introuvable')
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
   }
 }
@@ -1298,6 +1332,7 @@ export function subscribeToAllUsers(onData: (users: HomeUserAccount[]) => void):
           hasSecretPin: Boolean((data as any).secretPin || data.hasSecretPin),
           isOnline: Boolean(data.isOnline),
           isApproved: Boolean(data.isApproved),
+          isCertified: Boolean(data.isCertified),
           isSuspended: Boolean(data.isSuspended),
           walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
           totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
@@ -1335,6 +1370,7 @@ export function subscribeToAllProviders(onData: (providers: HomeUserAccount[]) =
           hasSecretPin: Boolean((data as any).secretPin || data.hasSecretPin),
           isOnline: Boolean(data.isOnline),
           isApproved: Boolean(data.isApproved),
+          isCertified: Boolean(data.isCertified),
           isSuspended: Boolean(data.isSuspended),
           walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
           totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
@@ -1408,15 +1444,23 @@ export function subscribeToTransactions(
   );
 }
 
-export async function adminToggleProviderApproval(providerId: string, isApproved: boolean): Promise<void> {
+export async function adminToggleProviderCertification(
+  providerId: string,
+  isCertified: boolean
+): Promise<void> {
   try {
     await updateDoc(doc(db, 'users', providerId), {
-      isApproved,
+      isCertified,
+      isApproved: isCertified,
       updatedAt: new Date().toISOString()
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${providerId}`);
   }
+}
+
+export async function adminToggleProviderApproval(providerId: string, isApproved: boolean): Promise<void> {
+  return adminToggleProviderCertification(providerId, isApproved);
 }
 
 export async function adminToggleProviderSuspension(providerId: string, isSuspended: boolean): Promise<void> {

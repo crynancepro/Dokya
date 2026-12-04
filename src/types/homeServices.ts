@@ -167,6 +167,7 @@ export interface HomeUserAccount {
   hasSecretPin?: boolean;
   isOnline: boolean;
   isApproved: boolean;
+  isCertified: boolean;
   isSuspended: boolean;
   walletBalance: number;
   totalEarned: number;
