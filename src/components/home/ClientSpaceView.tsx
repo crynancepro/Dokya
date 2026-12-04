@@ -227,6 +227,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
   const verifyingLockRef = useRef(false);
   const inFlightOrderChecksRef = useRef<Set<string>>(new Set());
+  const lastOrderCheckAtRef = useRef<Map<string, number>>(new Map());
   const handledReturnUrlRef = useRef(false);
   const lastGeocodedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const gpsSourceRef = useRef<'gps' | 'manual' | null>(null);
@@ -1009,7 +1010,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   );
 
   const handleCheckExistingOrderPayment = useCallback(
-    async (order: ServiceOrder, options?: { silent?: boolean }): Promise<boolean> => {
+    async (
+      order: ServiceOrder,
+      options?: { silent?: boolean; throwOnPaidConfirmError?: boolean }
+    ): Promise<boolean> => {
       const tokenToCheck = order.pendingPaymentToken || '';
       const txToCheck = order.pendingTxId || '';
       if (!tokenToCheck && !txToCheck) return false;
@@ -1039,12 +1043,24 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         const verifyData = verifyRaw ? JSON.parse(verifyRaw) : {};
 
         if (verifyRes.ok && verifyData.paid) {
-          await confirmPendingOrderOnlinePayment(order.id, {
-            paymentMethod: order.pendingPaymentMethod || 'Mobile Money (Money Fusion)',
-            paymentRef: verifyData.paymentRef
-          });
+          try {
+            await confirmPendingOrderOnlinePayment(order.id, {
+              paymentMethod: order.pendingPaymentMethod || 'Mobile Money (Money Fusion)',
+              paymentRef: verifyData.paymentRef
+            });
+          } catch (confirmErr: any) {
+            const errText =
+              confirmErr?.message ||
+              'Paiement confirmé par Money Fusion, mais la mise à jour Firestore a échoué. Réessayez.';
+            setErrorMsg(errText);
+            if (options?.throwOnPaidConfirmError) {
+              throw new Error(errText);
+            }
+            return false;
+          }
           persistCheckoutSession(null);
           setCheckoutSession(null);
+          setBackgroundSession(null);
           setSuccessMsg(
             `Paiement confirmé pour ${order.id} ! Le séquestre est validé et le prestataire est crédité.`
           );
@@ -1057,6 +1073,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         }
         return false;
       } catch (err: any) {
+        if (options?.throwOnPaidConfirmError && err?.message?.includes('Money Fusion')) {
+          throw err;
+        }
         if (!options?.silent) {
           setErrorMsg(err?.message || 'Impossible de vérifier le paiement pour le moment.');
         }
@@ -1077,7 +1096,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     try {
       // First check if a previous Money Fusion session on this order was already paid
       if (order.pendingPaymentToken || order.pendingTxId) {
-        const alreadyPaid = await handleCheckExistingOrderPayment(order, { silent: true });
+        const alreadyPaid = await handleCheckExistingOrderPayment(order, {
+          silent: true,
+          throwOnPaidConfirmError: true
+        });
         if (alreadyPaid) {
           return;
         }
@@ -1261,8 +1283,12 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
     const checkPendingOrders = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const nowMs = Date.now();
       unpaidWithToken.forEach((order) => {
         if (inFlightOrderChecksRef.current.has(order.id)) return;
+        const lastAt = lastOrderCheckAtRef.current.get(order.id) || 0;
+        if (nowMs - lastAt < 5000) return;
+        lastOrderCheckAtRef.current.set(order.id, nowMs);
         inFlightOrderChecksRef.current.add(order.id);
         void handleCheckExistingOrderPayment(order, { silent: true }).finally(() => {
           inFlightOrderChecksRef.current.delete(order.id);

@@ -636,22 +636,25 @@ export async function confirmPendingOrderOnlinePayment(
       const totalAmount = Math.round(Number(order.totalAmount) || 0);
       const shareAmount = Math.round(Number(order.providerShare) || 0);
       const commissionAmount = Math.round(Number(order.commissionAmount) || 0);
+      const ledgerTotal = typeof existingLedger.totalAmount === 'number' ? existingLedger.totalAmount : totalAmount;
+      const ledgerShare = typeof existingLedger.providerShare === 'number' ? existingLedger.providerShare : shareAmount;
+      const ledgerMargin = typeof existingLedger.adminMargin === 'number' ? existingLedger.adminMargin : commissionAmount;
       const assignedProviderId = typeof order.providerId === 'string' && order.providerId.trim() ? order.providerId.trim() : null;
       const baseTxRecord = {
         id: orderId,
         transactionId: orderId,
-        orderId,
+        orderId: existingLedger.orderId || orderId,
         type: 'home_service_payout',
         serviceType: order.serviceType,
         serviceName: order.serviceName,
         isUrgent,
         washOption,
-        totalAmount,
-        amount: totalAmount,
-        providerShare: shareAmount,
-        operatorShare: shareAmount,
-        adminMargin: commissionAmount,
-        commissionAmount,
+        totalAmount: ledgerTotal,
+        amount: ledgerTotal,
+        providerShare: ledgerShare,
+        operatorShare: ledgerShare,
+        adminMargin: ledgerMargin,
+        commissionAmount: ledgerMargin,
         providerId: assignedProviderId,
         providerName: order.providerName || null,
         clientId: order.clientId,
@@ -982,6 +985,9 @@ export async function completeMissionAndReleaseEscrow(
       const totalAmount = Math.round(Number(order.totalAmount) || 0);
       const shareAmount = Math.round(Number(order.providerShare) || 0);
       const commissionAmount = Math.round(Number(order.commissionAmount) || 0);
+      const ledgerTotal = typeof existingLedger.totalAmount === 'number' ? existingLedger.totalAmount : totalAmount;
+      const ledgerShare = typeof existingLedger.providerShare === 'number' ? existingLedger.providerShare : shareAmount;
+      const ledgerMargin = typeof existingLedger.adminMargin === 'number' ? existingLedger.adminMargin : commissionAmount;
 
       tx.update(orderRef, {
         status: 'completed',
@@ -1017,18 +1023,18 @@ export async function completeMissionAndReleaseEscrow(
       tx.set(txLedgerRef, {
         id: orderId,
         transactionId: orderId,
-        orderId,
+        orderId: existingLedger.orderId || orderId,
         type: 'home_service_payout',
         serviceType: order.serviceType,
         serviceName: order.serviceName,
         isUrgent,
         washOption,
-        totalAmount,
-        amount: totalAmount,
-        providerShare: shareAmount,
-        operatorShare: shareAmount,
-        adminMargin: commissionAmount,
-        commissionAmount,
+        totalAmount: ledgerTotal,
+        amount: ledgerTotal,
+        providerShare: ledgerShare,
+        operatorShare: ledgerShare,
+        adminMargin: ledgerMargin,
+        commissionAmount: ledgerMargin,
         providerId,
         providerName: order.providerName || pData.displayName || 'Prestataire',
         clientId: order.clientId,

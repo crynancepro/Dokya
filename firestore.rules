@@ -392,7 +392,7 @@ service cloud.firestore {
     // 2. Home Service Orders (Escrow + Dispatch + Rating)
     match /service_orders/{orderId} {
       allow get: if isAdmin() || (
-        isSignedIn() && isValidId(orderId) && (
+        isSignedIn() && isValidId(orderId) && resource != null && (
           resource.data.clientId == request.auth.uid ||
           resource.data.get('providerId', null) == request.auth.uid ||
           (resource.data.status == 'paid_pending_dispatch' && canProviderViewServiceType(resource.data.serviceType))
@@ -643,6 +643,7 @@ service cloud.firestore {
           isSignedIn() &&
           isValidId(orderId) &&
           secretId == 'pin' &&
+          resource != null &&
           resource.data.clientId == request.auth.uid
         );
         allow list: if isAdmin();
@@ -662,7 +663,7 @@ service cloud.firestore {
 
     // 3. Provider Withdrawal Requests (minimum 1000 FCFA)
     match /withdrawal_requests/{withdrawalId} {
-      allow get: if isAdmin() || (isSignedIn() && isValidId(withdrawalId) && resource.data.providerId == request.auth.uid);
+      allow get: if isAdmin() || (isSignedIn() && isValidId(withdrawalId) && resource != null && resource.data.providerId == request.auth.uid);
       allow list: if isAdmin() || (isSignedIn() && resource.data.providerId == request.auth.uid);
 
       allow create: if isSignedIn() &&
@@ -731,9 +732,18 @@ service cloud.firestore {
     match /transactions/{transactionId} {
       allow get: if isAdmin() || (
         isSignedIn() && isValidId(transactionId) && (
-          resource.data.get('clientId', '') == request.auth.uid ||
-          resource.data.get('providerId', '') == request.auth.uid ||
-          resource.data.get('userId', '') == request.auth.uid
+          (
+            resource != null && (
+              resource.data.get('clientId', '') == request.auth.uid ||
+              resource.data.get('providerId', '') == request.auth.uid ||
+              resource.data.get('userId', '') == request.auth.uid
+            )
+          ) || (
+            exists(/databases/$(database)/documents/service_orders/$(transactionId)) && (
+              get(/databases/$(database)/documents/service_orders/$(transactionId)).data.clientId == request.auth.uid ||
+              get(/databases/$(database)/documents/service_orders/$(transactionId)).data.get('providerId', null) == request.auth.uid
+            )
+          )
         )
       );
 
