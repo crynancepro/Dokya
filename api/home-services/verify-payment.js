@@ -5,6 +5,7 @@ const DEFAULT_DATABASE_ID = 'ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-
 
 const DEFAULT_HOME_SERVICE_CATALOG = {
   car_wash: { clientPrice: 1750 },
+  car_wash_urgent: { clientPrice: 3000 },
   home_cleaning: { clientPrice: 5000 }
 };
 
@@ -41,12 +42,19 @@ async function fetchLiveHomeServiceCatalog() {
     const json = await res.json();
     const fields = json?.fields || {};
     const carFields = fields.car_wash?.mapValue?.fields || {};
+    const carUrgentFields = fields.car_wash_urgent?.mapValue?.fields || {};
     const cleanFields = fields.home_cleaning?.mapValue?.fields || {};
     return {
       car_wash: {
         clientPrice: extractFirestoreNumber(
           carFields.clientPrice,
           DEFAULT_HOME_SERVICE_CATALOG.car_wash.clientPrice
+        )
+      },
+      car_wash_urgent: {
+        clientPrice: extractFirestoreNumber(
+          carUrgentFields.clientPrice,
+          DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.clientPrice
         )
       },
       home_cleaning: {
@@ -113,9 +121,10 @@ async function verifyMoneyFusionStatus(tokenOrTxId) {
       pData.numeroTransaction || pData.transactionNumber || ''
     ).trim();
 
-    const isPaid =
-      ['paid', 'success', 'completed', 'payé'].includes(rawStatut) &&
-      (montant > 0 || Boolean(numeroTransaction));
+    const isPaidStatut =
+      ['paid', 'success', 'completed', 'payé', 'approved'].includes(rawStatut) ||
+      ((pData.statut === true || json.statut === true) && rawStatut === 'true');
+    const isPaid = isPaidStatut && (montant > 0 || Boolean(numeroTransaction));
 
     const isFailed = [
       'cancel',
@@ -162,10 +171,25 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { mode, bookingId, transactionId, token, serverToken, serviceType, userId, amount } = body || {};
+    const {
+      mode,
+      bookingId,
+      transactionId,
+      token,
+      serverToken,
+      serviceType,
+      isUrgent = false,
+      washOption = '',
+      userId,
+      amount
+    } = body || {};
     const cleanBookingId = String(bookingId || '').trim();
+    const cleanServiceType = String(serviceType || '').trim();
+    const cleanIsUrgent =
+      cleanServiceType === 'car_wash' &&
+      (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
     const liveCatalog = await fetchLiveHomeServiceCatalog();
-    const catalogItem = liveCatalog[String(serviceType || '')];
+    const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
     const resolvedAmount =
       cleanBookingId && passedAmount > 0
@@ -211,6 +235,8 @@ export default async function handler(req, res) {
         paymentRef: String(mfCheck.transactionNumber || mfCheck.token || transactionId || token),
         amount: resolvedAmount,
         serviceType,
+        isUrgent: cleanIsUrgent,
+        washOption: cleanIsUrgent ? 'urgent' : 'standard',
         verifiedAt: new Date().toISOString()
       });
     }
@@ -242,6 +268,8 @@ export default async function handler(req, res) {
       paymentRef: String(transactionId),
       amount: resolvedAmount,
       serviceType,
+      isUrgent: cleanIsUrgent,
+      washOption: cleanIsUrgent ? 'urgent' : 'standard',
       verifiedAt: new Date().toISOString()
     });
   } catch (err) {

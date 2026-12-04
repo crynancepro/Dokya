@@ -49,6 +49,8 @@
         "location": { "type": "object", "description": "Structured GPS location with lat, lng, neighborhood, address, landmark, googleMapsLink, capturedAt" },
         "serviceType": { "type": "string", "enum": ["car_wash", "home_cleaning"] },
         "serviceName": { "type": "string" },
+        "isUrgent": { "type": "boolean", "description": "Whether Lavage Urgent priority option was selected" },
+        "washOption": { "type": "string", "enum": ["standard", "urgent"] },
         "serviceDetail": { "type": "string", "description": "Vehicle model or housing size" },
         "scheduledAt": { "type": "string", "description": "Formatted preferred date and time including +30 min travel margin" },
         "scheduledDate": { "type": "string", "description": "Scheduled intervention date (YYYY-MM-DD)" },
@@ -157,6 +159,7 @@
       "type": "object",
       "properties": {
         "car_wash": { "type": "object", "description": "Car wash clientPrice, providerShare, commissionAmount" },
+        "car_wash_urgent": { "type": "object", "description": "Urgent car wash clientPrice (3000), providerShare (1750), commissionAmount (1250)" },
         "home_cleaning": { "type": "object", "description": "Home cleaning clientPrice, providerShare, commissionAmount" },
         "car_wash_available": { "type": "boolean", "description": "Whether Car Wash service is open for client bookings" },
         "home_cleaning_available": { "type": "boolean", "description": "Whether Home Cleaning service is open for client bookings" },
@@ -165,6 +168,41 @@
         "updatedBy": { "type": "string" }
       },
       "required": ["car_wash", "home_cleaning"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial transaction ledger recording payment amount, operator/provider share, and Dokya admin margin",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "type": { "type": "string" },
+        "serviceType": { "type": "string", "enum": ["car_wash", "home_cleaning"] },
+        "serviceName": { "type": "string" },
+        "isUrgent": { "type": "boolean" },
+        "washOption": { "type": "string", "enum": ["standard", "urgent"] },
+        "totalAmount": { "type": "number" },
+        "amount": { "type": "number" },
+        "providerShare": { "type": "number" },
+        "operatorShare": { "type": "number" },
+        "adminMargin": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "providerId": { "type": "string" },
+        "providerName": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "paymentRef": { "type": "string" },
+        "paymentGateway": { "type": "string" },
+        "status": { "type": "string" },
+        "escrowStatus": { "type": "string", "enum": ["pending", "held", "released", "refunded"] },
+        "isProcessed": { "type": "boolean" },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "totalAmount", "amount", "providerShare", "adminMargin", "status", "createdAt", "updatedAt"]
     },
     "ProviderRatingSummary": {
       "title": "ProviderRatingSummary",
@@ -213,6 +251,10 @@
     "/provider_ratings/{providerId}": {
       "schema": { "$ref": "#/entities/ProviderRatingSummary" },
       "description": "Non-PII provider star rating aggregates readable by signed-in users"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Financial transactions and revenue splits (providerShare + adminMargin)"
     }
   }
 }

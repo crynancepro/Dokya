@@ -65,8 +65,17 @@ service cloud.firestore {
     function isValidCatalogOrder(data) {
       return (
         data.serviceType == 'car_wash' && (
-          (pricingDocExists() && matchesPricingEntry(data, pricingDoc().car_wash)) ||
-          (!pricingDocExists() && data.totalAmount == 1750 && data.providerShare == 1250 && data.commissionAmount == 500)
+          (
+            data.get('isUrgent', false) == true && (
+              (pricingDocExists() && ('car_wash_urgent' in pricingDoc()) && matchesPricingEntry(data, pricingDoc().car_wash_urgent)) ||
+              ((!pricingDocExists() || !('car_wash_urgent' in pricingDoc())) && data.totalAmount == 3000 && data.providerShare == 1750 && data.commissionAmount == 1250)
+            )
+          ) || (
+            data.get('isUrgent', false) != true && (
+              (pricingDocExists() && matchesPricingEntry(data, pricingDoc().car_wash)) ||
+              (!pricingDocExists() && data.totalAmount == 1750 && data.providerShare == 1250 && data.commissionAmount == 500)
+            )
+          )
         )
       ) || (
         data.serviceType == 'home_cleaning' && (
@@ -92,11 +101,12 @@ service cloud.firestore {
     function isValidPricingConfig(data) {
       return data.keys().hasAll(['car_wash', 'home_cleaning']) &&
         data.keys().hasOnly([
-          'car_wash', 'home_cleaning',
+          'car_wash', 'car_wash_urgent', 'home_cleaning',
           'car_wash_available', 'home_cleaning_available', 'maintenance_message',
           'updatedAt', 'updatedBy'
         ]) &&
         isValidPricingEntry(data.car_wash) &&
+        (!('car_wash_urgent' in data) || isValidPricingEntry(data.car_wash_urgent)) &&
         isValidPricingEntry(data.home_cleaning) &&
         (!('car_wash_available' in data) || data.car_wash_available is bool) &&
         (!('home_cleaning_available' in data) || data.home_cleaning_available is bool) &&
@@ -159,6 +169,61 @@ service cloud.firestore {
         loc.googleMapsLink.size() <= 200 &&
         loc.googleMapsLink.matches('^https://www\\.google\\.com/maps/.*') &&
         loc.capturedAt == request.time;
+    }
+
+    function isValidTransactionDoc(data, transactionId) {
+      return data.keys().hasAll([
+          'id', 'transactionId', 'orderId', 'totalAmount', 'amount',
+          'providerShare', 'adminMargin', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'transactionId', 'orderId', 'type', 'serviceType', 'serviceName',
+          'isUrgent', 'washOption', 'totalAmount', 'amount',
+          'providerShare', 'operatorShare', 'adminMargin', 'commissionAmount',
+          'providerId', 'providerName', 'clientId', 'clientName', 'userId', 'userName',
+          'paymentMethod', 'paymentRef', 'paymentGateway', 'status', 'escrowStatus',
+          'isProcessed', 'paidAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == transactionId &&
+        isValidId(data.id) &&
+        data.transactionId is string &&
+        data.transactionId.size() >= 1 &&
+        data.transactionId.size() <= 160 &&
+        data.orderId is string &&
+        isValidId(data.orderId) &&
+        data.totalAmount is number &&
+        data.totalAmount >= 0 &&
+        data.amount is number &&
+        data.amount == data.totalAmount &&
+        data.providerShare is number &&
+        data.providerShare >= 0 &&
+        data.adminMargin is number &&
+        data.adminMargin >= 0 &&
+        data.status is string &&
+        data.status in ['PENDING', 'ESCROW_HELD', 'SUCCESS', 'FAILED'] &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 64 &&
+        data.updatedAt is string &&
+        data.updatedAt.size() <= 64 &&
+        (!('type' in data) || (data.type is string && data.type.size() <= 64)) &&
+        (!('serviceType' in data) || data.serviceType in ['car_wash', 'home_cleaning']) &&
+        (!('serviceName' in data) || (data.serviceName is string && data.serviceName.size() <= 120)) &&
+        (!('isUrgent' in data) || data.isUrgent is bool) &&
+        (!('washOption' in data) || data.washOption in ['standard', 'urgent']) &&
+        (!('operatorShare' in data) || (data.operatorShare is number && data.operatorShare == data.providerShare)) &&
+        (!('commissionAmount' in data) || (data.commissionAmount is number && data.commissionAmount == data.adminMargin)) &&
+        (!('providerId' in data) || data.providerId == null || isValidId(data.providerId)) &&
+        (!('providerName' in data) || data.providerName == null || (data.providerName is string && data.providerName.size() <= 160)) &&
+        (!('clientId' in data) || isValidId(data.clientId)) &&
+        (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 160)) &&
+        (!('userId' in data) || isValidId(data.userId)) &&
+        (!('userName' in data) || (data.userName is string && data.userName.size() <= 160)) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 120)) &&
+        (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 160)) &&
+        (!('paymentGateway' in data) || (data.paymentGateway is string && data.paymentGateway.size() <= 80)) &&
+        (!('escrowStatus' in data) || data.escrowStatus in ['pending', 'held', 'released', 'refunded']) &&
+        (!('isProcessed' in data) || data.isProcessed is bool) &&
+        (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 64));
     }
 
     // Default deny catch-all
@@ -371,6 +436,8 @@ service cloud.firestore {
         request.resource.data.clientLng <= 180 &&
         'location' in request.resource.data &&
         isValidOrderLocation(request.resource.data.location) &&
+        (!('isUrgent' in request.resource.data) || request.resource.data.isUrgent is bool) &&
+        (!('washOption' in request.resource.data) || request.resource.data.washOption in ['standard', 'urgent']) &&
         (!('landmark' in request.resource.data) || (request.resource.data.landmark is string && request.resource.data.landmark.size() <= 240)) &&
         (!('googleMapsLink' in request.resource.data) || (request.resource.data.googleMapsLink is string && request.resource.data.googleMapsLink.size() <= 200 && request.resource.data.googleMapsLink.matches('^https://www\\.google\\.com/maps/.*'))) &&
         (!('scheduledDate' in request.resource.data) || (request.resource.data.scheduledDate is string && request.resource.data.scheduledDate.size() <= 32)) &&
@@ -426,6 +493,7 @@ service cloud.firestore {
             existsAfter(/databases/$(database)/documents/platform_revenues/$(orderId)) &&
             (
               resource.data.get('providerId', null) == null ||
+              resource.data.get('providerId', '') == '' ||
               getAfter(/databases/$(database)/documents/users/$(resource.data.providerId)).data.lastCreditedOrderId == orderId
             )
           ) || (
@@ -619,9 +687,17 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // 4. Platform Commissions Revenue Ledger (500 or 2000 FCFA per completed mission)
+    // 4. Platform Commissions Revenue Ledger (Dokya admin margin per completed mission)
     match /platform_revenues/{revenueId} {
-      allow get, list: if isAdmin();
+      allow get: if isAdmin() || (
+        isSignedIn() &&
+        isValidId(revenueId) &&
+        exists(/databases/$(database)/documents/service_orders/$(revenueId)) && (
+          get(/databases/$(database)/documents/service_orders/$(revenueId)).data.clientId == request.auth.uid ||
+          get(/databases/$(database)/documents/service_orders/$(revenueId)).data.get('providerId', null) == request.auth.uid
+        )
+      );
+      allow list: if isAdmin();
 
       allow create: if isSignedIn() &&
         isValidId(revenueId) &&
@@ -651,12 +727,86 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // 5. Admin Wallet Adjustments Audit Log
+    // 5. Financial Transactions & Revenue Splits Ledger (providerShare + adminMargin)
+    match /transactions/{transactionId} {
+      allow get: if isAdmin() || (
+        isSignedIn() && isValidId(transactionId) && (
+          resource.data.get('clientId', '') == request.auth.uid ||
+          resource.data.get('providerId', '') == request.auth.uid ||
+          resource.data.get('userId', '') == request.auth.uid
+        )
+      );
+
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.get('clientId', '') == request.auth.uid ||
+          resource.data.get('providerId', '') == request.auth.uid ||
+          resource.data.get('userId', '') == request.auth.uid
+        )
+      );
+
+      allow create: if isAdmin() || (
+        isSignedIn() &&
+        isValidId(transactionId) &&
+        isValidTransactionDoc(request.resource.data, transactionId) &&
+        request.resource.data.orderId == transactionId &&
+        existsAfter(/databases/$(database)/documents/service_orders/$(transactionId)) &&
+        request.resource.data.totalAmount == safeNum(getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data, 'totalAmount') &&
+        request.resource.data.providerShare == safeNum(getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data, 'providerShare') &&
+        request.resource.data.adminMargin == safeNum(getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data, 'commissionAmount') && (
+          (
+            getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data.clientId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data.hasPaidOnline == true
+          ) || (
+            isNotSuspended() &&
+            exists(/databases/$(database)/documents/service_orders/$(transactionId)) &&
+            get(/databases/$(database)/documents/service_orders/$(transactionId)).data.get('providerId', null) == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data.status == 'completed' &&
+            getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data.payoutDone == true
+          )
+        )
+      );
+
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        isValidId(transactionId) &&
+        isValidTransactionDoc(request.resource.data, transactionId) &&
+        request.resource.data.orderId == resource.data.orderId &&
+        request.resource.data.totalAmount == resource.data.totalAmount &&
+        request.resource.data.providerShare == resource.data.providerShare &&
+        request.resource.data.adminMargin == resource.data.adminMargin &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        exists(/databases/$(database)/documents/service_orders/$(transactionId)) &&
+        existsAfter(/databases/$(database)/documents/service_orders/$(transactionId)) && (
+          (
+            getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data.status == 'completed' &&
+            getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data.payoutDone == true &&
+            request.resource.data.status == 'SUCCESS' && (
+              get(/databases/$(database)/documents/service_orders/$(transactionId)).data.clientId == request.auth.uid ||
+              (
+                isNotSuspended() &&
+                get(/databases/$(database)/documents/service_orders/$(transactionId)).data.get('providerId', null) == request.auth.uid
+              )
+            )
+          ) || (
+            get(/databases/$(database)/documents/service_orders/$(transactionId)).data.clientId == request.auth.uid &&
+            resource.data.status != 'SUCCESS' &&
+            getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data.hasPaidOnline == true &&
+            getAfter(/databases/$(database)/documents/service_orders/$(transactionId)).data.get('escrowStatus', '') == 'held' &&
+            request.resource.data.status == 'ESCROW_HELD'
+          )
+        )
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // 6. Admin Wallet Adjustments Audit Log
     match /wallet_adjustments/{adjustmentId} {
       allow read, write: if isAdmin();
     }
 
-    // 6. Dynamic Pricing & Commission Configuration (settings/pricing)
+    // 7. Dynamic Pricing & Commission Configuration (settings/pricing)
     match /settings/{settingId} {
       allow get: if settingId == 'pricing' || isAdmin();
       allow list: if isAdmin();

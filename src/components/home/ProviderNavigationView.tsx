@@ -20,7 +20,8 @@ import {
   Sparkles,
   Play,
   Timer,
-  ExternalLink
+  ExternalLink,
+  Zap
 } from 'lucide-react';
 import {
   HomeUserAccount,
@@ -414,11 +415,19 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                       ? 'Étape 2 · Arrivé sur place'
                       : 'Étape 3 · Service en cours'}
                 </p>
-                <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
-                  {mission.clientName}
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
+                    {mission.clientName}
+                  </h1>
+                  {mission.isUrgent && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-extrabold border border-amber-200">
+                      <Zap className="w-3 h-3 fill-amber-500 text-amber-600" />
+                      <span>Lavage Urgent</span>
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-600 truncate">
-                  {catalog.name} · {mission.serviceDetail || 'Standard'}
+                  {mission.isUrgent ? 'Lavage Auto Urgent ⚡' : catalog.name} · {mission.serviceDetail || 'Standard'}
                   {mission.scheduledAt ? ` · ${mission.scheduledAt}` : ''}
                 </p>
               </div>

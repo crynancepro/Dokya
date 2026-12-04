@@ -36,12 +36,14 @@ import {
   DEFAULT_PRICING_CONFIG,
   DynamicPricingConfig,
   HomeServiceRole,
+  HomeServiceTransaction,
   HomeServiceType,
   HomeUserAccount,
   PlatformRevenue,
   SERVICE_CATALOG,
   ServiceOrder,
   ServicePricingEntry,
+  URGENT_CAR_WASH_DEFAULT,
   WithdrawalMethod,
   WithdrawalRequest,
   buildDynamicServiceCatalog,
@@ -443,6 +445,7 @@ export async function createPaidServiceOrder(params: {
   clientLat?: number;
   clientLng?: number;
   serviceType: HomeServiceType;
+  isUrgent?: boolean;
   serviceDetail?: string;
   scheduledAt?: string;
   scheduledDate?: string;
@@ -470,6 +473,13 @@ export async function createPaidServiceOrder(params: {
     );
   }
   const catalog = buildDynamicServiceCatalog(livePricing)[params.serviceType];
+  const isUrgent = params.serviceType === 'car_wash' && Boolean(params.isUrgent);
+  const washOption: 'standard' | 'urgent' = isUrgent ? 'urgent' : 'standard';
+  const effectivePricing = isUrgent
+    ? livePricing.car_wash_urgent || URGENT_CAR_WASH_DEFAULT
+    : catalog;
+  const effectiveServiceName = isUrgent ? 'Lavage Auto Urgent ⚡' : catalog.name;
+
   const orderId = `BOOK-${String(Date.now()).slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
   const nowIso = new Date().toISOString();
 
@@ -479,6 +489,7 @@ export async function createPaidServiceOrder(params: {
   const googleMapsLink = buildGoogleMapsSearchLink(params.clientLat, params.clientLng);
 
   const orderRef = doc(db, 'service_orders', orderId);
+  const txLedgerRef = doc(db, 'transactions', orderId);
 
   const orderDoc: ServiceOrder = {
     id: orderId,
@@ -501,14 +512,16 @@ export async function createPaidServiceOrder(params: {
       capturedAt: serverTimestamp()
     },
     serviceType: params.serviceType,
-    serviceName: catalog.name,
+    serviceName: effectiveServiceName,
+    isUrgent,
+    washOption,
     serviceDetail: params.serviceDetail?.trim() || (params.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
     scheduledAt: params.scheduledAt?.trim() || 'Dès que possible',
     ...(params.scheduledDate?.trim() ? { scheduledDate: params.scheduledDate.trim() } : {}),
     ...(params.scheduledTime?.trim() ? { scheduledTime: params.scheduledTime.trim() } : {}),
-    totalAmount: catalog.clientPrice,
-    providerShare: catalog.providerShare,
-    commissionAmount: catalog.commissionAmount,
+    totalAmount: effectivePricing.clientPrice,
+    providerShare: effectivePricing.providerShare,
+    commissionAmount: effectivePricing.commissionAmount,
     status: 'paid_pending_dispatch',
     hasPaidOnline: paidOnline,
     paymentStatus: paidOnline ? 'paid' : 'pending',
@@ -526,7 +539,43 @@ export async function createPaidServiceOrder(params: {
   };
 
   try {
-    await setDoc(orderRef, orderDoc);
+    if (paidOnline) {
+      const txDoc: HomeServiceTransaction = {
+        id: orderId,
+        transactionId: orderId,
+        orderId,
+        type: 'home_service_payout',
+        serviceType: params.serviceType,
+        serviceName: effectiveServiceName,
+        isUrgent,
+        washOption,
+        totalAmount: effectivePricing.clientPrice,
+        amount: effectivePricing.clientPrice,
+        providerShare: effectivePricing.providerShare,
+        operatorShare: effectivePricing.providerShare,
+        adminMargin: effectivePricing.commissionAmount,
+        commissionAmount: effectivePricing.commissionAmount,
+        providerId: null,
+        providerName: null,
+        clientId: params.clientId,
+        clientName: params.clientName.trim() || 'Client Dokya',
+        paymentMethod: params.paymentMethod,
+        paymentRef: params.paymentRef,
+        paymentGateway: 'Money Fusion',
+        status: 'ESCROW_HELD',
+        escrowStatus: 'held',
+        isProcessed: false,
+        paidAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      await runTransaction(db, async (tx) => {
+        tx.set(orderRef, orderDoc);
+        tx.set(txLedgerRef, txDoc);
+      });
+    } else {
+      await setDoc(orderRef, orderDoc);
+    }
     return { orderId };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `service_orders/${orderId}`);
@@ -564,6 +613,7 @@ export async function confirmPendingOrderOnlinePayment(
 ): Promise<void> {
   const orderRef = doc(db, 'service_orders', orderId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
+  const txLedgerRef = doc(db, 'transactions', orderId);
   const nowIso = new Date().toISOString();
   const safePaymentMethod = (params.paymentMethod || '').trim() || 'Mobile Money (Money Fusion)';
   const safePaymentRef =
@@ -573,9 +623,46 @@ export async function confirmPendingOrderOnlinePayment(
 
   try {
     await runTransaction(db, async (tx) => {
-      const orderSnap = await tx.get(orderRef);
+      const [orderSnap, revenueSnap, txLedgerSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(revenueRef),
+        tx.get(txLedgerRef)
+      ]);
       if (!orderSnap.exists()) throw new Error('Commande introuvable.');
       const order = orderSnap.data() as ServiceOrder;
+      const existingLedger = txLedgerSnap.exists() ? (txLedgerSnap.data() as Partial<HomeServiceTransaction>) : {};
+      const isUrgent = Boolean(order.isUrgent) || order.washOption === 'urgent';
+      const washOption: 'standard' | 'urgent' = isUrgent ? 'urgent' : 'standard';
+      const totalAmount = Math.round(Number(order.totalAmount) || 0);
+      const shareAmount = Math.round(Number(order.providerShare) || 0);
+      const commissionAmount = Math.round(Number(order.commissionAmount) || 0);
+      const assignedProviderId = typeof order.providerId === 'string' && order.providerId.trim() ? order.providerId.trim() : null;
+      const baseTxRecord = {
+        id: orderId,
+        transactionId: orderId,
+        orderId,
+        type: 'home_service_payout',
+        serviceType: order.serviceType,
+        serviceName: order.serviceName,
+        isUrgent,
+        washOption,
+        totalAmount,
+        amount: totalAmount,
+        providerShare: shareAmount,
+        operatorShare: shareAmount,
+        adminMargin: commissionAmount,
+        commissionAmount,
+        providerId: assignedProviderId,
+        providerName: order.providerName || null,
+        clientId: order.clientId,
+        clientName: order.clientName || 'Client Dokya',
+        paymentMethod: safePaymentMethod,
+        paymentRef: safePaymentRef,
+        paymentGateway: 'Money Fusion',
+        paidAt: nowIso,
+        createdAt: existingLedger.createdAt || order.createdAt || nowIso,
+        updatedAt: nowIso
+      };
 
       // Idempotent exit only if already paid AND (not yet completed OR payout already released)
       if (
@@ -596,6 +683,12 @@ export async function confirmPendingOrderOnlinePayment(
           paidAt: nowIso,
           updatedAt: nowIso
         });
+        tx.set(txLedgerRef, {
+          ...baseTxRecord,
+          status: 'SUCCESS',
+          escrowStatus: 'released',
+          isProcessed: true
+        });
         return;
       }
 
@@ -611,9 +704,8 @@ export async function confirmPendingOrderOnlinePayment(
           updatedAt: nowIso
         });
 
-        if (order.providerId) {
-          const shareAmount = Number(order.providerShare) || 0;
-          tx.update(doc(db, 'users', order.providerId), {
+        if (assignedProviderId) {
+          tx.update(doc(db, 'users', assignedProviderId), {
             walletBalance: increment(shareAmount),
             totalEarned: increment(shareAmount),
             lastCreditedOrderId: orderId,
@@ -621,15 +713,23 @@ export async function confirmPendingOrderOnlinePayment(
           });
         }
 
-        const revenueDoc: PlatformRevenue = {
-          id: orderId,
-          orderId,
-          serviceType: order.serviceType,
-          amount: Number(order.commissionAmount) || 0,
-          providerId: order.providerId || null,
-          createdAt: nowIso
-        };
-        tx.set(revenueRef, revenueDoc);
+        if (!revenueSnap.exists()) {
+          const revenueDoc: PlatformRevenue = {
+            id: orderId,
+            orderId,
+            serviceType: order.serviceType,
+            amount: commissionAmount,
+            providerId: assignedProviderId,
+            createdAt: nowIso
+          };
+          tx.set(revenueRef, revenueDoc);
+        }
+        tx.set(txLedgerRef, {
+          ...baseTxRecord,
+          status: 'SUCCESS',
+          escrowStatus: 'released',
+          isProcessed: true
+        });
         return;
       }
 
@@ -642,6 +742,14 @@ export async function confirmPendingOrderOnlinePayment(
         paidAt: nowIso,
         updatedAt: nowIso
       });
+      if (existingLedger.status !== 'SUCCESS') {
+        tx.set(txLedgerRef, {
+          ...baseTxRecord,
+          status: 'ESCROW_HELD',
+          escrowStatus: 'held',
+          isProcessed: false
+        });
+      }
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
@@ -820,6 +928,7 @@ export async function completeMissionAndReleaseEscrow(
   const orderRef = doc(db, 'service_orders', orderId);
   const providerRef = doc(db, 'users', providerId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
+  const txLedgerRef = doc(db, 'transactions', orderId);
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
 
@@ -858,11 +967,21 @@ export async function completeMissionAndReleaseEscrow(
         return { creditedAmount: 0, isPaidOnline: false, durationSeconds };
       }
 
-      const providerSnap = await tx.get(providerRef);
+      const [providerSnap, revenueSnap, txLedgerSnap] = await Promise.all([
+        tx.get(providerRef),
+        tx.get(revenueRef),
+        tx.get(txLedgerRef)
+      ]);
       if (!providerSnap.exists()) throw new Error('Compte prestataire introuvable.');
       const pData = providerSnap.data() as Partial<HomeUserAccount>;
       const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
       const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
+      const existingLedger = txLedgerSnap.exists() ? (txLedgerSnap.data() as Partial<HomeServiceTransaction>) : {};
+      const isUrgent = Boolean(order.isUrgent) || order.washOption === 'urgent';
+      const washOption: 'standard' | 'urgent' = isUrgent ? 'urgent' : 'standard';
+      const totalAmount = Math.round(Number(order.totalAmount) || 0);
+      const shareAmount = Math.round(Number(order.providerShare) || 0);
+      const commissionAmount = Math.round(Number(order.commissionAmount) || 0);
 
       tx.update(orderRef, {
         status: 'completed',
@@ -876,24 +995,56 @@ export async function completeMissionAndReleaseEscrow(
 
       if (pData.lastCreditedOrderId !== orderId) {
         tx.update(providerRef, {
-          walletBalance: prevBal + order.providerShare,
-          totalEarned: prevEarned + order.providerShare,
+          walletBalance: prevBal + shareAmount,
+          totalEarned: prevEarned + shareAmount,
           lastCreditedOrderId: orderId,
           updatedAt: nowIso
         });
       }
 
-      const revenueDoc: PlatformRevenue = {
-        id: orderId,
-        orderId,
-        serviceType: order.serviceType,
-        amount: order.commissionAmount,
-        providerId,
-        createdAt: nowIso
-      };
-      tx.set(revenueRef, revenueDoc);
+      if (!revenueSnap.exists()) {
+        const revenueDoc: PlatformRevenue = {
+          id: orderId,
+          orderId,
+          serviceType: order.serviceType,
+          amount: commissionAmount,
+          providerId,
+          createdAt: nowIso
+        };
+        tx.set(revenueRef, revenueDoc);
+      }
 
-      return { creditedAmount: order.providerShare, isPaidOnline: true, durationSeconds };
+      tx.set(txLedgerRef, {
+        id: orderId,
+        transactionId: orderId,
+        orderId,
+        type: 'home_service_payout',
+        serviceType: order.serviceType,
+        serviceName: order.serviceName,
+        isUrgent,
+        washOption,
+        totalAmount,
+        amount: totalAmount,
+        providerShare: shareAmount,
+        operatorShare: shareAmount,
+        adminMargin: commissionAmount,
+        commissionAmount,
+        providerId,
+        providerName: order.providerName || pData.displayName || 'Prestataire',
+        clientId: order.clientId,
+        clientName: order.clientName || 'Client Dokya',
+        paymentMethod: order.paymentMethod || 'Money Fusion',
+        paymentRef: order.paymentRef || orderId,
+        paymentGateway: 'Money Fusion',
+        status: 'SUCCESS',
+        escrowStatus: 'released',
+        isProcessed: true,
+        paidAt: order.paidAt || nowIso,
+        createdAt: existingLedger.createdAt || order.createdAt || nowIso,
+        updatedAt: nowIso
+      });
+
+      return { creditedAmount: shareAmount, isPaidOnline: true, durationSeconds };
     });
   } catch (err: any) {
     if (
@@ -1049,7 +1200,10 @@ export async function submitWithdrawalRequest(params: {
       if (uData.isSuspended) {
         throw new Error('Votre compte est suspendu. Retrait impossible.');
       }
-      if (uData.secretPin && uData.secretPin !== submittedPinHash) {
+      if (!uData.secretPin) {
+        throw new Error('Veuillez d’abord configurer votre code secret à 4 chiffres dans votre profil.');
+      }
+      if (uData.secretPin !== submittedPinHash) {
         throw new Error('Code secret à 4 chiffres incorrect.');
       }
       const prevBal = typeof uData.walletBalance === 'number' ? uData.walletBalance : 0;
@@ -1231,6 +1385,23 @@ export function subscribeToPlatformRevenues(onData: (revenues: PlatformRevenue[]
   );
 }
 
+export function subscribeToTransactions(
+  onData: (transactions: HomeServiceTransaction[]) => void
+): () => void {
+  const q = query(collection(db, 'transactions'), orderBy('createdAt', 'desc'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: HomeServiceTransaction[] = [];
+      snap.forEach((d) =>
+        list.push({ id: d.id, ...(d.data() as Omit<HomeServiceTransaction, 'id'>) })
+      );
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToTransactions warn]:', err)
+  );
+}
+
 export async function adminToggleProviderApproval(providerId: string, isApproved: boolean): Promise<void> {
   try {
     await updateDoc(doc(db, 'users', providerId), {
@@ -1368,18 +1539,21 @@ export async function adminDeleteUserAccount(userId: string): Promise<void> {
 export async function adminForceValidateOrder(orderId: string, adminEmail: string): Promise<void> {
   const orderRef = doc(db, 'service_orders', orderId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
+  const txLedgerRef = doc(db, 'transactions', orderId);
   const nowIso = new Date().toISOString();
 
   try {
     await runTransaction(db, async (tx) => {
-      const orderSnap = await tx.get(orderRef);
+      const [orderSnap, revenueSnap, txLedgerSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(revenueRef),
+        tx.get(txLedgerRef)
+      ]);
       if (!orderSnap.exists()) throw new Error('Commande introuvable.');
       const order = orderSnap.data() as ServiceOrder;
       if (order.status === 'completed' || order.status === 'cancelled_refunded') {
         throw new Error('Cette commande est déjà clôturée.');
       }
-
-      const revenueSnap = await tx.get(revenueRef);
 
       let providerSnap = null;
       let providerRef = null;
@@ -1387,6 +1561,13 @@ export async function adminForceValidateOrder(orderId: string, adminEmail: strin
         providerRef = doc(db, 'users', order.providerId);
         providerSnap = await tx.get(providerRef);
       }
+
+      const existingLedger = txLedgerSnap.exists() ? (txLedgerSnap.data() as Partial<HomeServiceTransaction>) : {};
+      const isUrgent = Boolean(order.isUrgent) || order.washOption === 'urgent';
+      const washOption: 'standard' | 'urgent' = isUrgent ? 'urgent' : 'standard';
+      const totalAmount = Math.round(Number(order.totalAmount) || 0);
+      const shareAmount = Math.round(Number(order.providerShare) || 0);
+      const commissionAmount = Math.round(Number(order.commissionAmount) || 0);
 
       tx.update(orderRef, {
         status: 'completed',
@@ -1405,8 +1586,8 @@ export async function adminForceValidateOrder(orderId: string, adminEmail: strin
           const prevBal = Number(pData.walletBalance || 0);
           const prevEarned = Number(pData.totalEarned || 0);
           tx.update(providerRef, {
-            walletBalance: prevBal + order.providerShare,
-            totalEarned: prevEarned + order.providerShare,
+            walletBalance: prevBal + shareAmount,
+            totalEarned: prevEarned + shareAmount,
             lastCreditedOrderId: orderId,
             updatedAt: nowIso
           });
@@ -1418,12 +1599,42 @@ export async function adminForceValidateOrder(orderId: string, adminEmail: strin
           id: orderId,
           orderId,
           serviceType: order.serviceType,
-          amount: order.commissionAmount,
+          amount: commissionAmount,
           providerId: order.providerId || null,
           forcedByAdmin: adminEmail,
           createdAt: nowIso
         });
       }
+
+      tx.set(txLedgerRef, {
+        id: orderId,
+        transactionId: orderId,
+        orderId,
+        type: 'home_service_payout',
+        serviceType: order.serviceType,
+        serviceName: order.serviceName,
+        isUrgent,
+        washOption,
+        totalAmount,
+        amount: totalAmount,
+        providerShare: shareAmount,
+        operatorShare: shareAmount,
+        adminMargin: commissionAmount,
+        commissionAmount,
+        providerId: order.providerId || null,
+        providerName: order.providerName || null,
+        clientId: order.clientId,
+        clientName: order.clientName || 'Client Dokya',
+        paymentMethod: order.paymentMethod || 'Validation Admin',
+        paymentRef: order.paymentRef || orderId,
+        paymentGateway: 'Admin Validation',
+        status: 'SUCCESS',
+        escrowStatus: 'released',
+        isProcessed: true,
+        paidAt: order.paidAt || nowIso,
+        createdAt: existingLedger.createdAt || order.createdAt || nowIso,
+        updatedAt: nowIso
+      });
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
@@ -1490,6 +1701,10 @@ export function normalizePricingConfig(raw?: Record<string, any> | null): Dynami
     typeof raw?.maintenance_message === 'string' ? raw.maintenance_message.trim() : '';
   return {
     car_wash: normalizePricingEntry(raw?.car_wash, DEFAULT_PRICING_CONFIG.car_wash),
+    car_wash_urgent: normalizePricingEntry(
+      raw?.car_wash_urgent,
+      DEFAULT_PRICING_CONFIG.car_wash_urgent
+    ),
     home_cleaning: normalizePricingEntry(raw?.home_cleaning, DEFAULT_PRICING_CONFIG.home_cleaning),
     car_wash_available:
       typeof raw?.car_wash_available === 'boolean' ? raw.car_wash_available : true,
@@ -1512,6 +1727,7 @@ export async function getLivePricingConfig(): Promise<DynamicPricingConfig> {
   }
   return {
     car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+    car_wash_urgent: { ...DEFAULT_PRICING_CONFIG.car_wash_urgent },
     home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning },
     car_wash_available: true,
     home_cleaning_available: true,
@@ -1529,6 +1745,7 @@ export function subscribeToPricingConfig(
       if (!snap.exists()) {
         onData({
           car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+          car_wash_urgent: { ...DEFAULT_PRICING_CONFIG.car_wash_urgent },
           home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning },
           car_wash_available: true,
           home_cleaning_available: true,
@@ -1551,6 +1768,7 @@ export async function ensureDefaultPricingConfig(adminEmail: string): Promise<vo
     if (!snap.exists()) {
       await setDoc(ref, {
         car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+        car_wash_urgent: { ...DEFAULT_PRICING_CONFIG.car_wash_urgent },
         home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning },
         car_wash_available: true,
         home_cleaning_available: true,
@@ -1569,7 +1787,7 @@ export async function adminUpdatePricingConfig(
     Partial<
       Pick<
         DynamicPricingConfig,
-        'car_wash_available' | 'home_cleaning_available' | 'maintenance_message'
+        'car_wash_urgent' | 'car_wash_available' | 'home_cleaning_available' | 'maintenance_message'
       >
     >,
   adminEmail: string
@@ -1604,6 +1822,10 @@ export async function adminUpdatePricingConfig(
 
   const payload: DynamicPricingConfig = {
     car_wash: validateEntry('Lavage Auto Mobile', config.car_wash),
+    car_wash_urgent: validateEntry(
+      'Lavage Urgent ⚡',
+      config.car_wash_urgent || current.car_wash_urgent || DEFAULT_PRICING_CONFIG.car_wash_urgent
+    ),
     home_cleaning: validateEntry('Nettoyage Maison', config.home_cleaning),
     car_wash_available:
       typeof config.car_wash_available === 'boolean'
@@ -1642,6 +1864,7 @@ export async function adminUpdateServiceAvailability(
 
   const payload: DynamicPricingConfig = {
     car_wash: current.car_wash,
+    car_wash_urgent: current.car_wash_urgent || { ...DEFAULT_PRICING_CONFIG.car_wash_urgent },
     home_cleaning: current.home_cleaning,
     car_wash_available:
       typeof params.car_wash_available === 'boolean'

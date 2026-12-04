@@ -8,6 +8,9 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { dbAdmin, FieldValue, executeAtomicPaymentCredit, admin } from './lib/firebaseAdmin.js';
 import { verifyMoneyFusionWithOfficialApi } from './lib/moneyFusionVerify.js';
 
+import { cert as adminCert, getApps as getAdminApps, initializeApp as initializeAdminApp } from 'firebase-admin/app';
+import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
+
 const serverFilename = import.meta?.url ? fileURLToPath(import.meta.url) : path.join(process.cwd(), 'server.ts');
 const serverDirname = path.dirname(serverFilename);
 
@@ -16,6 +19,68 @@ const args = process.argv.slice(2);
 const portArgIndex = args.indexOf('--port');
 const cliPort = portArgIndex !== -1 && args[portArgIndex + 1] ? parseInt(args[portArgIndex + 1], 10) : undefined;
 const PORT = cliPort || (process.env.DEFAULT_APP_PORT ? parseInt(process.env.DEFAULT_APP_PORT, 10) : 3000);
+
+function normalizeServerPrivateKey(rawKey?: string) {
+  if (!rawKey) return '';
+  let cleaned = String(rawKey).trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1);
+  }
+  return cleaned.replace(/\\n/g, '\n');
+}
+
+function hasExplicitServerAdminCredentials() {
+  const rawServiceAccount = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
+  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
+  const privateKey = normalizeServerPrivateKey(process.env.FIREBASE_PRIVATE_KEY);
+  return Boolean(rawServiceAccount || (clientEmail && privateKey));
+}
+
+function getExpressAdminFirestore() {
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    'gen-lang-client-0865957742'
+  ).trim();
+  const databaseId = (
+    process.env.FIREBASE_DATABASE_ID ||
+    process.env.FIRESTORE_DATABASE_ID ||
+    'ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976'
+  ).trim();
+  const adminAppName = 'dokya-express-admin';
+  let adminApp = getAdminApps().find((a) => a.name === adminAppName);
+  if (!adminApp) {
+    const rawServiceAccount = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
+    const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
+    const privateKey = normalizeServerPrivateKey(process.env.FIREBASE_PRIVATE_KEY);
+    if (rawServiceAccount) {
+      let cleaned = rawServiceAccount;
+      if (!cleaned.startsWith('{') && /^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+        cleaned = Buffer.from(cleaned, 'base64').toString('utf8').trim();
+      }
+      const parsed = JSON.parse(cleaned);
+      if (parsed.private_key) parsed.private_key = normalizeServerPrivateKey(parsed.private_key);
+      adminApp = initializeAdminApp(
+        { credential: adminCert(parsed), projectId: parsed.project_id || projectId },
+        adminAppName
+      );
+    } else if (clientEmail && privateKey) {
+      adminApp = initializeAdminApp(
+        { credential: adminCert({ projectId, clientEmail, privateKey }), projectId },
+        adminAppName
+      );
+    } else {
+      throw new Error('Identifiants Firebase Admin non configurés.');
+    }
+  }
+  return databaseId && databaseId !== '(default)'
+    ? getAdminFirestore(adminApp, databaseId)
+    : getAdminFirestore(adminApp);
+}
 
 function getServerAdminDb() {
   return dbAdmin;
@@ -3442,23 +3507,98 @@ app.post('/api/webhooks/moneyfusion', async (req, res) => {
   console.log("[Money Fusion Webhook] Payload reçu:", JSON.stringify(payload));
 
   try {
-    const personalInfo = Array.isArray(payload.personal_Info) ? (payload.personal_Info[0] || {}) : (payload.personal_Info || {});
-    const metadata = payload.metadata || payload.customData || {};
+    const payloadDataRaw = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+    const personalInfo = Array.isArray(payload.personal_Info)
+      ? (payload.personal_Info[0] || {})
+      : Array.isArray(payloadDataRaw.personal_Info)
+        ? (payloadDataRaw.personal_Info[0] || {})
+        : (payload.personal_Info || payloadDataRaw.personal_Info || {});
+    const metadata = payload.metadata || payloadDataRaw.metadata || payload.customData || {};
 
-    const transactionId = String(payload.transactionId || personalInfo.transactionId || metadata.transactionId || '').trim();
-    const token = String(payload.token || payload.tokenPay || payload.orderId || payload.id || '').trim();
+    const transactionId = String(payload.transactionId || payloadDataRaw.transactionId || personalInfo.transactionId || metadata.transactionId || '').trim();
+    const token = String(payload.token || payload.tokenPay || payloadDataRaw.tokenPay || payloadDataRaw.token || payload.id || '').trim();
+    const explicitBookingId = String(
+      payload.bookingId ||
+      payloadDataRaw.bookingId ||
+      personalInfo.bookingId ||
+      metadata.bookingId ||
+      payload.orderId ||
+      personalInfo.orderId ||
+      metadata.orderId ||
+      (transactionId.startsWith('BOOK-') ? transactionId : '')
+    ).trim();
+    const transactionNumber = String(payloadDataRaw.numeroTransaction || payloadDataRaw.transactionNumber || payload.numeroTransaction || '').trim();
     const userId = String(payload.userId || personalInfo.userId || metadata.userId || '').trim();
     const userEmail = String(payload.email || personalInfo.userEmail || personalInfo.email || metadata.userEmail || payload.clientEmail || '').trim();
     const userName = String(personalInfo.userName || personalInfo.nom || metadata.userName || payload.nomclient || payload.clientName || '').trim();
     const userPhone = String(payload.numeroSend || personalInfo.userPhone || personalInfo.telephone || '').trim();
-    const amount = Number(payload.amount || payload.totalPrice || personalInfo.amount || metadata.amount || 0);
+    const amount = Number(payloadDataRaw.Montant || payload.amount || payload.totalPrice || personalInfo.amount || metadata.amount || 0);
 
-    const searchId = transactionId || token;
+    const searchId = transactionId || token || explicitBookingId;
     if (!searchId) {
       return res.status(400).json({ error: "Identifiant de transaction manquant." });
     }
 
-    const db = getServerAdminDb();
+    // 1. VÉRIFICATION STRICTE DIRECTE AUPRÈS DE L'API OFFICIELLE MONEY FUSION (sans dépendance IAM) :
+    const queryToken = token || searchId;
+    let isConfirmedPaid = false;
+    let isConfirmedFailed = false;
+    let validatedAmount = 0;
+    let validatedRef = transactionNumber || token || transactionId;
+
+    if (queryToken) {
+      const mfCheck = await verifyMoneyFusionWithOfficialApi(queryToken);
+      if (mfCheck.isPaid) {
+        isConfirmedPaid = true;
+        validatedAmount = mfCheck.amount;
+        validatedRef = mfCheck.transactionNumber || mfCheck.token || validatedRef;
+        console.log(`[Webhook] Paiement certifié PAYÉ par l'API officielle Money Fusion pour ${queryToken} (${validatedAmount} FCFA)`);
+      } else if (mfCheck.isFailed) {
+        isConfirmedFailed = true;
+      } else {
+        console.log(`[Webhook] API Money Fusion confirme statut en attente (${mfCheck.status}) pour ${queryToken}. AUCUN CRÉDIT EFFECTUÉ.`);
+      }
+    }
+
+    // Repli de secours STRICT sur le payload
+    if (!isConfirmedPaid && !isConfirmedFailed) {
+      const eventName = String(payload.event || payloadDataRaw.event || '').trim().toLowerCase();
+      const explicitStatus = String(payloadDataRaw.statut || payloadDataRaw.status || payload.statut || payload.status || '').trim().toLowerCase();
+      const payloadAmount = Number(payloadDataRaw.Montant || payloadDataRaw.amount || payload.amount || 0);
+      const hasTxNumber = Boolean(payloadDataRaw.numeroTransaction || transactionNumber);
+      const isPaidStatus =
+        eventName === 'payin.session.completed' ||
+        ['paid', 'success', 'completed', 'payé', 'approved'].includes(explicitStatus) ||
+        ((payloadDataRaw.statut === true || payload.statut === true) && explicitStatus === 'true');
+
+      if (isPaidStatus && (eventName === 'payin.session.completed' || payloadAmount > 0 || hasTxNumber)) {
+        isConfirmedPaid = true;
+        validatedAmount = payloadAmount;
+      }
+    }
+
+    if (isConfirmedFailed) {
+      return res.status(200).json({ message: "Transaction échouée chez Money Fusion" });
+    }
+
+    if (!isConfirmedPaid) {
+      return res.status(200).json({
+        message: "Notification Money Fusion reçue. En attente de confirmation par l'opérateur, aucun crédit ajouté."
+      });
+    }
+
+    if (!hasExplicitServerAdminCredentials()) {
+      return res.status(200).json({
+        success: true,
+        paid: true,
+        deferredToClientVerification: true,
+        bookingId: explicitBookingId || null,
+        paymentRef: validatedRef || null,
+        warning: 'Identifiants Firebase Admin non configurés ; confirmation relayée au client.'
+      });
+    }
+
+    const db = getExpressAdminFirestore();
     let transactionRef = db.collection('transactions').doc(searchId);
     let transactionDoc = await transactionRef.get();
 
@@ -3480,62 +3620,281 @@ app.post('/api/webhooks/moneyfusion', async (req, res) => {
 
     const transaction = transactionDoc.exists ? transactionDoc.data() : null;
 
-    // 1. VÉRIFICATION D'IDEMPOTENCE IMMÉDIATE (RÈGLE ABSOLUE) :
+    // Vérification d'idempotence immédiate
     if (transaction && (transaction.status === 'SUCCESS' || transaction.isProcessed === true)) {
       console.log(`[Webhook] Transaction ${searchId} déjà traitée (SUCCESS / isProcessed: true). Annulation du double crédit.`);
       return res.status(200).json({ message: "Transaction déjà traitée, aucun crédit ajouté" });
     }
 
-    // 2. VÉRIFICATION STRICTE DIRECTE AUPRÈS DE L'API OFFICIELLE MONEY FUSION :
-    // On ne se fie JAMAIS au boolean statut:true seul car Money Fusion renvoie statut:true pour 'pending'
-    const queryToken = token || transaction?.token || transaction?.tokenPay || searchId;
-    let isConfirmedPaid = false;
-    let validatedAmount = 0;
-
-    if (queryToken) {
-      const mfCheck = await verifyMoneyFusionWithOfficialApi(queryToken);
-      if (mfCheck.isPaid) {
-        isConfirmedPaid = true;
-        validatedAmount = mfCheck.amount;
-        console.log(`[Webhook] Paiement certifié PAYÉ par l'API officielle Money Fusion pour ${queryToken} (${validatedAmount} FCFA)`);
-      } else if (mfCheck.isFailed) {
-        if (transactionDoc.exists) {
-          await transactionRef.update({
-            status: 'FAILED',
-            isProcessed: false,
-            updatedAt: new Date().toISOString()
-          }).catch(() => {});
+    // 2B. TRAITEMENT PRIORITAIRE DES COMMANDES HOME SERVICES (Lavage Standard, Lavage Urgent, Nettoyage Maison)
+    let matchedBookingId: string | null = null;
+    if (explicitBookingId) {
+      const directBooking = await db.collection('service_orders').doc(explicitBookingId).get().catch(() => null);
+      if (directBooking && directBooking.exists) {
+        matchedBookingId = directBooking.id;
+      }
+    }
+    if (!matchedBookingId) {
+      const refCandidates = [token, transactionId, transactionNumber].filter(Boolean);
+      for (const refVal of refCandidates) {
+        for (const fieldName of ['pendingPaymentToken', 'pendingTxId', 'paymentRef']) {
+          try {
+            const qOrder = await db.collection('service_orders').where(fieldName, '==', refVal).limit(1).get();
+            if (!qOrder.empty) {
+              matchedBookingId = qOrder.docs[0].id;
+              break;
+            }
+          } catch (_e) {}
         }
-        return res.status(200).json({ message: "Transaction échouée chez Money Fusion" });
-      } else {
-        console.log(`[Webhook] API Money Fusion confirme statut en attente (${mfCheck.status}) pour ${queryToken}. AUCUN CRÉDIT EFFECTUÉ.`);
+        if (matchedBookingId) break;
       }
     }
 
-    // Repli de secours STRICT sur le payload
-    if (!isConfirmedPaid) {
-      const payloadData = payload.data || payload;
-      const explicitStatus = String(payloadData.statut || '').trim().toLowerCase();
-      const payloadAmount = Number(payloadData.Montant || payloadData.amount || 0);
-      const hasTxNumber = Boolean(payloadData.numeroTransaction);
+    if (matchedBookingId) {
+      const bookingId = matchedBookingId;
+      const orderRef = db.collection('service_orders').doc(bookingId);
+      const revenueRef = db.collection('platform_revenues').doc(bookingId);
+      const txLedgerRef = db.collection('transactions').doc(bookingId);
+      const pricingRef = db.collection('settings').doc('pricing');
+      const nowIso = new Date().toISOString();
 
-      if ((explicitStatus === 'paid' || explicitStatus === 'success' || explicitStatus === 'completed') && (payloadAmount > 0 || hasTxNumber)) {
-        isConfirmedPaid = true;
-        validatedAmount = payloadAmount;
-      }
-    }
+      const bookingResult = await db.runTransaction(async (tx: any) => {
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists) return { found: false };
+        const booking = orderSnap.data() || {};
+        const [revenueSnap, txLedgerSnap, pricingSnap] = await Promise.all([
+          tx.get(revenueRef),
+          tx.get(txLedgerRef),
+          tx.get(pricingRef)
+        ]);
 
-    // Si le paiement n'est pas encore confirmé : AUCUN CRÉDIT
-    if (!isConfirmedPaid) {
+        let providerRef: any = null;
+        let providerSnap: any = null;
+        if (booking.providerId) {
+          providerRef = db.collection('users').doc(String(booking.providerId));
+          providerSnap = await tx.get(providerRef);
+        }
+
+        const providerData = providerSnap && providerSnap.exists ? providerSnap.data() || {} : null;
+        const pricingData = pricingSnap && pricingSnap.exists ? pricingSnap.data() || null : null;
+        const isUrgent = Boolean(booking.isUrgent) || String(booking.washOption || '').trim().toLowerCase() === 'urgent';
+        const washOption = isUrgent ? 'urgent' : 'standard';
+        const resolvedServiceType = booking.serviceType || (providerData?.role === 'cleaner' ? 'home_cleaning' : 'car_wash');
+        const pricingKey = resolvedServiceType === 'car_wash' && isUrgent ? 'car_wash_urgent' : resolvedServiceType;
+        const dynEntry = pricingData?.[pricingKey];
+        const storedShare = Math.round(Number(booking.providerShare || 0));
+        const rawComm = booking.commissionAmount;
+        const storedComm = rawComm !== undefined && rawComm !== null ? Math.round(Number(rawComm)) : NaN;
+        const providerShare =
+          storedShare > 0
+            ? storedShare
+            : Math.round(Number(dynEntry?.providerShare || (resolvedServiceType === 'home_cleaning' ? 3000 : isUrgent ? 1750 : 1250)));
+        const commissionAmount =
+          Number.isFinite(storedComm) && storedComm >= 0
+            ? storedComm
+            : Math.round(Number(dynEntry?.commissionAmount ?? (resolvedServiceType === 'home_cleaning' ? 2000 : isUrgent ? 1250 : 500)));
+        const totalAmount = Math.round(Number(booking.totalAmount || 0)) || providerShare + commissionAmount;
+        const existingLedger = txLedgerSnap.exists ? txLedgerSnap.data() || {} : {};
+
+        const baseTransactionRecord = {
+          id: bookingId,
+          transactionId: bookingId,
+          orderId: bookingId,
+          type: 'home_service_payout',
+          serviceType: resolvedServiceType,
+          serviceName:
+            booking.serviceName ||
+            (resolvedServiceType === 'car_wash'
+              ? isUrgent
+                ? 'Lavage Auto Urgent ⚡'
+                : 'Lavage Auto Mobile'
+              : 'Nettoyage Maison'),
+          isUrgent,
+          washOption,
+          totalAmount,
+          amount: totalAmount,
+          providerShare,
+          operatorShare: providerShare,
+          adminMargin: commissionAmount,
+          commissionAmount,
+          providerId: booking.providerId || null,
+          providerName: booking.providerName || null,
+          clientId: booking.clientId || '',
+          clientName: booking.clientName || 'Client Dokya',
+          paymentMethod: booking.paymentMethod || 'Money Fusion',
+          paymentRef: validatedRef || booking.paymentRef || bookingId,
+          paymentGateway: 'Money Fusion',
+          paidAt: nowIso,
+          createdAt: existingLedger.createdAt || booking.createdAt || nowIso,
+          updatedAt: nowIso
+        };
+
+        const basePaymentFields = {
+          hasPaidOnline: true,
+          paymentStatus: 'paid',
+          paidAt: nowIso,
+          ...(validatedRef ? { paymentRef: validatedRef } : {}),
+          updatedAt: nowIso
+        };
+
+        if (booking.status !== 'completed') {
+          tx.set(txLedgerRef, {
+            ...baseTransactionRecord,
+            status: 'ESCROW_HELD',
+            escrowStatus: 'held',
+            isProcessed: false
+          });
+          tx.update(orderRef, {
+            ...basePaymentFields,
+            escrowStatus: 'held'
+          });
+          return {
+            found: true,
+            caseType: 'A_ESCROW_HELD',
+            bookingId,
+            escrowStatus: 'held',
+            isUrgent,
+            providerShare,
+            commissionAmount
+          };
+        }
+
+        if (booking.payoutDone === true || revenueSnap.exists) {
+          tx.set(txLedgerRef, {
+            ...baseTransactionRecord,
+            status: 'SUCCESS',
+            escrowStatus: 'released',
+            isProcessed: true
+          });
+          tx.update(orderRef, {
+            ...basePaymentFields,
+            escrowStatus: 'released',
+            payoutDone: true
+          });
+          return {
+            found: true,
+            caseType: 'B_ALREADY_PAID_OUT',
+            bookingId,
+            escrowStatus: 'released',
+            isUrgent,
+            providerShare,
+            commissionAmount
+          };
+        }
+
+        const alreadyCreditedToProvider = providerData && providerData.lastCreditedOrderId === bookingId;
+        if (providerRef && providerSnap && providerSnap.exists && !alreadyCreditedToProvider) {
+          const prevBalance = Number(providerData?.walletBalance || 0);
+          const prevTotalEarned = Number(providerData?.totalEarned || 0);
+          tx.update(providerRef, {
+            walletBalance: (Number.isFinite(prevBalance) ? prevBalance : 0) + providerShare,
+            totalEarned: (Number.isFinite(prevTotalEarned) ? prevTotalEarned : 0) + providerShare,
+            lastCreditedOrderId: bookingId,
+            updatedAt: nowIso
+          });
+        }
+
+        tx.set(revenueRef, {
+          id: bookingId,
+          orderId: bookingId,
+          serviceType: resolvedServiceType,
+          amount: commissionAmount,
+          providerId: booking.providerId || null,
+          createdAt: nowIso
+        });
+
+        tx.set(txLedgerRef, {
+          ...baseTransactionRecord,
+          status: 'SUCCESS',
+          escrowStatus: 'released',
+          isProcessed: true
+        });
+
+        tx.update(orderRef, {
+          ...basePaymentFields,
+          escrowStatus: 'released',
+          payoutDone: true
+        });
+
+        return {
+          found: true,
+          caseType: 'B_PAYOUT_RELEASED',
+          bookingId,
+          escrowStatus: 'released',
+          payoutDone: true,
+          isUrgent,
+          providerShare,
+          commissionAmount
+        };
+      });
+
       return res.status(200).json({
-        message: "Notification Money Fusion reçue. En attente de confirmation par l'opérateur, aucun crédit ajouté."
+        success: true,
+        paid: true,
+        ...bookingResult
       });
     }
 
-    // 3. LE PAIEMENT EST CONFIRMÉ :
+    // 2C. GARDE HOME SERVICES : Ne jamais créditer le portefeuille client sur un paiement HS-* ou service à domicile sans bookingId encore créé
+    const payloadServiceType = String(personalInfo.serviceType || metadata.serviceType || payload.serviceType || '').trim();
+    const isHomeServicePayment =
+      transactionId.startsWith('HS-') ||
+      Boolean(explicitBookingId) ||
+      payloadServiceType === 'car_wash' ||
+      payloadServiceType === 'home_cleaning';
+
+    if (isHomeServicePayment) {
+      const nowIso = new Date().toISOString();
+      const resolvedServiceType = payloadServiceType === 'home_cleaning' ? 'home_cleaning' : 'car_wash';
+      const isUrgent =
+        Boolean(personalInfo.isUrgent || metadata.isUrgent) ||
+        String(personalInfo.washOption || metadata.washOption || '').trim().toLowerCase() === 'urgent';
+      const fallbackShare = resolvedServiceType === 'home_cleaning' ? 3000 : isUrgent ? 1750 : 1250;
+      const fallbackMargin = resolvedServiceType === 'home_cleaning' ? 2000 : isUrgent ? 1250 : 500;
+      const providerShare = Math.round(Number(personalInfo.providerShare || metadata.providerShare || 0)) || fallbackShare;
+      const adminMargin = Math.round(Number(personalInfo.adminMargin || metadata.adminMargin || 0)) || fallbackMargin;
+      const totalAmount = Math.round(Number(validatedAmount || amount || 0)) || providerShare + adminMargin;
+
+      await db.collection('transactions').doc(searchId).set(
+        {
+          id: searchId,
+          transactionId: searchId,
+          orderId: explicitBookingId || searchId,
+          type: 'home_service_prepayment',
+          serviceType: resolvedServiceType,
+          isUrgent,
+          washOption: isUrgent ? 'urgent' : 'standard',
+          totalAmount,
+          amount: totalAmount,
+          providerShare,
+          operatorShare: providerShare,
+          adminMargin,
+          commissionAmount: adminMargin,
+          clientId: userId,
+          paymentRef: validatedRef || searchId,
+          paymentGateway: 'Money Fusion',
+          status: 'ESCROW_HELD',
+          escrowStatus: 'held',
+          isProcessed: false,
+          paidAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
+
+      return res.status(200).json({
+        success: true,
+        paid: true,
+        caseType: 'HS_PREPAYMENT_RECORDED',
+        transactionId: searchId,
+        paymentRef: validatedRef || searchId
+      });
+    }
+
+    // 3. LE PAIEMENT EST CONFIRMÉ (Rechargement portefeuille legacy) :
     const effectiveUserId = (transaction?.userId && transaction.userId !== 'guest') ? transaction.userId : userId;
-    
-    // Le montant crédité doit être le montant nominal exact rechargé X FCFA (sans déduction de frais marchand)
+
     const nominalRechargedAmount = Math.round(Number(
       transaction?.expectedAmount ||
       transaction?.nominalAmount ||
@@ -3555,17 +3914,57 @@ app.post('/api/webhooks/moneyfusion', async (req, res) => {
       return res.status(200).json({ message: "Montant nul, aucun crédit ajouté" });
     }
 
-    // 4. EXÉCUTION ATOMIQUE AVEC VERROU FIRESTORE :
-    const atomicResult = await executeAtomicPaymentCredit({
-      searchId,
-      effectiveUserId,
-      effectiveAmount,
-      userEmail: userEmail || transaction?.userEmail || '',
-      userName: userName || transaction?.userName || 'Utilisateur',
-      phoneNumber: userPhone || transaction?.phoneNumber || ''
+    // 4. EXÉCUTION ATOMIQUE SUR COMPTE LEGACY VIA ADMIN SDK :
+    const txResult = await db.runTransaction(async (tx: any) => {
+      const txSnap = await tx.get(transactionRef);
+      const txData = txSnap.exists ? txSnap.data() || {} : {};
+      if (txData.status === 'SUCCESS' || txData.isProcessed === true) {
+        return { alreadyProcessed: true };
+      }
+
+      const targetUserId = effectiveUserId || String(txData.userId || '').trim();
+      let newBalance: number | undefined;
+      if (targetUserId && targetUserId !== 'anonymous' && targetUserId !== 'guest') {
+        const userRef = db.collection('users').doc(targetUserId);
+        const userSnap = await tx.get(userRef);
+        const uData = userSnap.exists ? userSnap.data() || {} : {};
+        const prevBal = Number(uData.walletBalance ?? uData.balance ?? uData.solde ?? 0);
+        newBalance = (Number.isFinite(prevBal) ? Math.max(0, prevBal) : 0) + effectiveAmount;
+        tx.set(
+          userRef,
+          {
+            walletBalance: newBalance,
+            balance: newBalance,
+            solde: newBalance,
+            lastPaymentAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          },
+          { merge: true }
+        );
+      }
+
+      tx.set(
+        transactionRef,
+        {
+          id: searchId,
+          transactionId: searchId,
+          status: 'SUCCESS',
+          isProcessed: true,
+          paymentStatus: 'paid',
+          amount: effectiveAmount,
+          userId: targetUserId || 'anonymous',
+          userEmail: userEmail || txData.userEmail || '',
+          userName: userName || txData.userName || 'Utilisateur',
+          phoneNumber: userPhone || txData.phoneNumber || '',
+          updatedAt: new Date().toISOString()
+        },
+        { merge: true }
+      );
+
+      return { alreadyProcessed: false, newBalance };
     });
 
-    if (atomicResult.alreadyProcessed) {
+    if (txResult.alreadyProcessed) {
       console.log(`[Webhook] Idempotence atomique : Transaction ${searchId} déjà traitée par une requête parallèle concurrente.`);
       return res.status(200).json({ message: "Transaction déjà traitée, aucun crédit ajouté" });
     }
@@ -3574,7 +3973,7 @@ app.post('/api/webhooks/moneyfusion', async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Solde crédité avec succès",
-      newBalance: (atomicResult as any).newBalance
+      newBalance: txResult.newBalance
     });
 
   } catch (error: any) {
@@ -3769,6 +4168,12 @@ const HOME_SERVICE_FIXED_PRICES: Record<string, { name: string; clientPrice: num
     providerShare: 1250,
     commissionAmount: 500
   },
+  car_wash_urgent: {
+    name: 'Lavage Auto Urgent ⚡',
+    clientPrice: 3000,
+    providerShare: 1750,
+    commissionAmount: 1250
+  },
   home_cleaning: {
     name: 'Nettoyage Maison',
     clientPrice: 5000,
@@ -3810,6 +4215,7 @@ async function fetchLiveHomePricing(): Promise<Record<string, { name: string; cl
     const json: any = await res.json();
     const fields = json?.fields || {};
     const carFields = fields.car_wash?.mapValue?.fields || {};
+    const carUrgentFields = fields.car_wash_urgent?.mapValue?.fields || {};
     const cleanFields = fields.home_cleaning?.mapValue?.fields || {};
     return {
       car_wash: {
@@ -3824,6 +4230,20 @@ async function fetchLiveHomePricing(): Promise<Record<string, { name: string; cl
         commissionAmount: extractFirestorePricingNumber(
           carFields.commissionAmount,
           HOME_SERVICE_FIXED_PRICES.car_wash.commissionAmount
+        )
+      },
+      car_wash_urgent: {
+        name: 'Lavage Auto Urgent ⚡',
+        clientPrice:
+          extractFirestorePricingNumber(carUrgentFields.clientPrice, HOME_SERVICE_FIXED_PRICES.car_wash_urgent.clientPrice) ||
+          HOME_SERVICE_FIXED_PRICES.car_wash_urgent.clientPrice,
+        providerShare: extractFirestorePricingNumber(
+          carUrgentFields.providerShare,
+          HOME_SERVICE_FIXED_PRICES.car_wash_urgent.providerShare
+        ),
+        commissionAmount: extractFirestorePricingNumber(
+          carUrgentFields.commissionAmount,
+          HOME_SERVICE_FIXED_PRICES.car_wash_urgent.commissionAmount
         )
       },
       home_cleaning: {
@@ -3859,6 +4279,8 @@ app.post('/api/home-services/checkout', async (req, res) => {
       bookingId = '',
       amount,
       serviceType,
+      isUrgent = false,
+      washOption = '',
       customerName = '',
       customerPhone = '',
       phoneNumber = '',
@@ -3874,8 +4296,12 @@ app.post('/api/home-services/checkout', async (req, res) => {
 
     const cleanBookingId = String(bookingId || '').trim();
     const cleanServiceType = String(serviceType || '').trim();
+    const cleanIsUrgent =
+      cleanServiceType === 'car_wash' &&
+      (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
+    const resolvedWashOption = cleanIsUrgent ? 'urgent' : 'standard';
     const liveCatalog = await fetchLiveHomePricing();
-    const catalogItem = liveCatalog[cleanServiceType];
+    const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
     const resolvedAmount =
       cleanBookingId && passedAmount > 0
@@ -3884,6 +4310,14 @@ app.post('/api/home-services/checkout', async (req, res) => {
           ? catalogItem.clientPrice
           : passedAmount;
     const resolvedServiceName = catalogItem ? catalogItem.name : cleanServiceType || 'Service Dokya';
+    const resolvedProviderShare = catalogItem
+      ? catalogItem.providerShare
+      : cleanIsUrgent
+        ? 1750
+        : 1250;
+    const resolvedAdminMargin = catalogItem
+      ? catalogItem.commissionAmount
+      : Math.max(0, resolvedAmount - resolvedProviderShare);
 
     if (!catalogItem && resolvedAmount <= 0) {
       return res.status(400).json({ success: false, error: 'Service ou montant invalide. Choisissez Lavage Auto Mobile ou Nettoyage Maison.' });
@@ -3914,8 +4348,11 @@ app.post('/api/home-services/checkout', async (req, res) => {
       if (targetEndpoint === 'https://api.moneyfusion.net' || targetEndpoint === 'https://api.moneyfusion.net/') {
         targetEndpoint = 'https://api.moneyfusion.net/api/v1/payments';
       }
-      const appBaseUrl = (process.env.NEXT_PUBLIC_APP_URL || process.env.VITE_APP_URL || 'http://localhost:3000').replace(/\/$/, '');
-      const returnUrl = `${appBaseUrl}/app/client?hs_payment=return&tx=${encodeURIComponent(transactionId)}&serviceType=${encodeURIComponent(cleanServiceType)}${cleanBookingId ? `&bookingId=${encodeURIComponent(cleanBookingId)}` : ''}`;
+      const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      const forwardedProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim() || 'https';
+      const inferredBaseUrl = forwardedHost ? `${forwardedProto}://${forwardedHost}` : 'https://www.dokya.site';
+      const appBaseUrl = (process.env.NEXT_PUBLIC_APP_URL || process.env.VITE_APP_URL || inferredBaseUrl).replace(/\/$/, '');
+      const returnUrl = `${appBaseUrl}/app/client?hs_payment=return&tx=${encodeURIComponent(transactionId)}&serviceType=${encodeURIComponent(cleanServiceType)}&washOption=${encodeURIComponent(resolvedWashOption)}${cleanBookingId ? `&bookingId=${encodeURIComponent(cleanBookingId)}` : ''}`;
       const webhookUrl = `${appBaseUrl}/api/webhooks/moneyfusion`;
 
       const paymentPayload = {
@@ -3931,9 +4368,23 @@ app.post('/api/home-services/checkout', async (req, res) => {
           bookingId: cleanBookingId || undefined,
           userEmail,
           serviceType: cleanServiceType,
+          isUrgent: cleanIsUrgent,
+          washOption: resolvedWashOption,
+          providerShare: resolvedProviderShare,
+          adminMargin: resolvedAdminMargin,
           transactionId,
           amount: resolvedAmount
         }],
+        metadata: {
+          bookingId: cleanBookingId || undefined,
+          serviceType: cleanServiceType,
+          isUrgent: cleanIsUrgent,
+          washOption: resolvedWashOption,
+          providerShare: resolvedProviderShare,
+          adminMargin: resolvedAdminMargin,
+          transactionId,
+          amount: resolvedAmount
+        },
         numeroSend: cleanPhone || '00000000',
         nomclient: cleanCustomerName,
         return_url: returnUrl,
@@ -3969,7 +4420,11 @@ app.post('/api/home-services/checkout', async (req, res) => {
             bookingId: cleanBookingId || null,
             amount: resolvedAmount,
             serviceType: cleanServiceType,
-            serviceName: resolvedServiceName
+            serviceName: resolvedServiceName,
+            isUrgent: cleanIsUrgent,
+            washOption: resolvedWashOption,
+            providerShare: resolvedProviderShare,
+            adminMargin: resolvedAdminMargin
           });
         }
         return res.status(mfRes.status >= 400 ? mfRes.status : 502).json({
@@ -4003,6 +4458,10 @@ app.post('/api/home-services/checkout', async (req, res) => {
       amount: resolvedAmount,
       serviceType: cleanServiceType,
       serviceName: resolvedServiceName,
+      isUrgent: cleanIsUrgent,
+      washOption: resolvedWashOption,
+      providerShare: resolvedProviderShare,
+      adminMargin: resolvedAdminMargin,
       paymentMethodLabel: paymentMethodType === 'crypto' ? `Crypto (${cryptoNetwork})` : `Mobile Money (${operator})`
     });
   } catch (err: any) {
@@ -4013,10 +4472,25 @@ app.post('/api/home-services/checkout', async (req, res) => {
 
 app.post('/api/home-services/verify-payment', async (req, res) => {
   try {
-    const { mode, bookingId, transactionId, token, serverToken, serviceType, userId, amount } = req.body || {};
+    const {
+      mode,
+      bookingId,
+      transactionId,
+      token,
+      serverToken,
+      serviceType,
+      isUrgent = false,
+      washOption = '',
+      userId,
+      amount
+    } = req.body || {};
     const cleanBookingId = String(bookingId || '').trim();
+    const cleanServiceType = String(serviceType || '').trim();
+    const cleanIsUrgent =
+      cleanServiceType === 'car_wash' &&
+      (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
     const liveCatalog = await fetchLiveHomePricing();
-    const catalogItem = liveCatalog[String(serviceType || '')];
+    const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
     const resolvedAmount =
       cleanBookingId && passedAmount > 0
@@ -4030,19 +4504,35 @@ app.post('/api/home-services/verify-payment', async (req, res) => {
     }
 
     if (mode === 'moneyfusion') {
-      const mfCheck = await verifyMoneyFusionWithOfficialApi(String(token || transactionId));
+      const candidates = [String(token || '').trim(), String(transactionId || '').trim()].filter(
+        (val, idx, arr) => Boolean(val) && arr.indexOf(val) === idx
+      );
+      let mfCheck: any = { isPaid: false, isFailed: false, status: 'PENDING', transactionNumber: '', token: '' };
+      for (const candidate of candidates) {
+        const resCheck = await verifyMoneyFusionWithOfficialApi(candidate);
+        mfCheck = resCheck;
+        if (resCheck.isPaid || resCheck.isFailed) {
+          break;
+        }
+      }
       if (!mfCheck.isPaid) {
-        return res.status(402).json({
+        return res.status(200).json({
           paid: false,
+          failed: Boolean(mfCheck.isFailed),
           status: mfCheck.status,
-          error: 'Paiement non confirmé par Money Fusion.'
+          error: mfCheck.isFailed
+            ? 'Le paiement a été annulé ou refusé par Money Fusion.'
+            : 'Paiement en attente de confirmation par Money Fusion.'
         });
       }
       return res.json({
         paid: true,
-        paymentRef: String(mfCheck.transactionNumber || mfCheck.token || transactionId),
+        status: 'SUCCESS',
+        paymentRef: String(mfCheck.transactionNumber || mfCheck.token || transactionId || token),
         amount: resolvedAmount,
         serviceType,
+        isUrgent: cleanIsUrgent,
+        washOption: cleanIsUrgent ? 'urgent' : 'standard',
         verifiedAt: new Date().toISOString()
       });
     }
@@ -4068,6 +4558,8 @@ app.post('/api/home-services/verify-payment', async (req, res) => {
       paymentRef: String(transactionId),
       amount: resolvedAmount,
       serviceType,
+      isUrgent: cleanIsUrgent,
+      washOption: cleanIsUrgent ? 'urgent' : 'standard',
       verifiedAt: new Date().toISOString()
     });
   } catch (err: any) {

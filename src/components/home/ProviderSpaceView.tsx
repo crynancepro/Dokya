@@ -36,7 +36,8 @@ import {
   Eye,
   EyeOff,
   Volume2,
-  ExternalLink
+  ExternalLink,
+  Zap
 } from 'lucide-react';
 import { buildGoogleMapsSearchLink } from '../../lib/geolocation';
 import {
@@ -175,6 +176,18 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   );
   const ignoredAlertIdsRef = useRef<Set<string>>(new Set());
   const alertedOrderIdsRef = useRef<Set<string>>(new Set());
+  const prevWalletBalanceRef = useRef<number>(account.walletBalance);
+
+  useEffect(() => {
+    const prev = prevWalletBalanceRef.current;
+    if (account.walletBalance > prev) {
+      const diff = account.walletBalance - prev;
+      setSuccessMsg(
+        `+${formatFCFA(diff)} crédités sur votre Wallet ! Nouveau solde : ${formatFCFA(account.walletBalance)}.`
+      );
+    }
+    prevWalletBalanceRef.current = account.walletBalance;
+  }, [account.walletBalance]);
 
   useEffect(() => {
     const unsubAvail = subscribeToAvailableProviderOrders(serviceType, setAvailableOrders);
@@ -1100,9 +1113,17 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                     </span>
                                   )}
                                 </p>
-                                <h3 className="mt-0.5 text-base font-extrabold text-slate-900">
-                                  {orderNeighborhood}
-                                </h3>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                                  <h3 className="text-base font-extrabold text-slate-900">
+                                    {orderNeighborhood}
+                                  </h3>
+                                  {order.isUrgent && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-extrabold border border-amber-200">
+                                      <Zap className="w-3 h-3 fill-amber-500 text-amber-600" />
+                                      <span>Lavage Urgent</span>
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="text-xs text-slate-600 mt-0.5">{orderAddress}</p>
                                 {orderLandmark && (
                                   <p className="text-xs font-semibold text-slate-800 mt-1">
@@ -1248,9 +1269,17 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                               : 'Annulée'}
                                     </span>
                                   </p>
-                                  <h3 className="mt-0.5 text-base font-extrabold text-slate-900">
-                                    {mission.clientName}
-                                  </h3>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                                    <h3 className="text-base font-extrabold text-slate-900">
+                                      {mission.clientName}
+                                    </h3>
+                                    {mission.isUrgent && (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-extrabold border border-amber-200">
+                                        <Zap className="w-3 h-3 fill-amber-500 text-amber-600" />
+                                        <span>Urgent</span>
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
 
@@ -1894,6 +1923,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 <>
                   {completedMissions.map((m) => {
                     const missionDate = m.completedAt || m.createdAt;
+                    const isCredited =
+                      m.payoutDone === true ||
+                      (m.hasPaidOnline !== false && m.paymentStatus === 'paid');
                     return (
                       <div
                         key={m.id}
@@ -1914,9 +1946,22 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                             · Temps : <span className="font-mono font-semibold text-slate-700">{formatDurationHMS(m.durationSeconds || 0)}</span>
                           </p>
                         </div>
-                        <span className="font-mono text-sm font-extrabold text-emerald-600 tabular-nums shrink-0">
-                          +{formatFCFA(m.providerShare)}
-                        </span>
+                        <div className="text-right shrink-0">
+                          <span
+                            className={`font-mono text-sm font-extrabold tabular-nums block ${
+                              isCredited ? 'text-emerald-600' : 'text-amber-600'
+                            }`}
+                          >
+                            +{formatFCFA(m.providerShare)}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold ${
+                              isCredited ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {isCredited ? 'Crédité' : 'En attente paiement client'}
+                          </span>
+                        </div>
                       </div>
                     );
                   })}
@@ -2160,7 +2205,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   }}
                   className="w-full text-left rounded-xl bg-[#F5F7FA] border border-slate-200 p-3.5 cursor-pointer"
                 >
-                  <p className="text-xs font-bold text-[#0052D4]">Nouvelle commande payée · +{formatFCFA(o.providerShare)}</p>
+                  <p className="text-xs font-bold text-[#0052D4]">
+                    {o.isUrgent ? '⚡ Lavage Urgent' : 'Nouvelle commande payée'} · +{formatFCFA(o.providerShare)}
+                  </p>
                   <p className="text-sm font-bold text-slate-900">{o.neighborhood} · {o.serviceDetail || o.serviceName}</p>
                 </button>
               ))}
@@ -2195,6 +2242,12 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 <BellRing className="w-8 h-8 text-white" />
               </div>
               <div>
+                {incomingAlertOrder.isUrgent && (
+                  <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-extrabold mb-2 shadow-xs">
+                    <Zap className="w-3.5 h-3.5 fill-slate-950" />
+                    <span>LAVAGE URGENT PRIORITAIRE</span>
+                  </span>
+                )}
                 <p className="text-[11px] font-extrabold uppercase tracking-widest text-white/85">
                   Nouvelle commande en direct · {incomingAlertOrder.id}
                 </p>

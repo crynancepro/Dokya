@@ -34,13 +34,15 @@ import {
   Navigation,
   Settings,
   ShieldAlert,
-  Monitor
+  Monitor,
+  Zap
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
   HomeServiceType,
   HomeUserAccount,
   ServiceOrder,
+  URGENT_CAR_WASH_DEFAULT,
   formatDurationHMS,
   formatFCFA,
   isServiceAvailableInConfig
@@ -135,6 +137,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const [bookingFilter, setBookingFilter] = useState<BookingFilter>('all');
 
   const [selectedService, setSelectedService] = useState<HomeServiceType>('car_wash');
+  const [isUrgentWash, setIsUrgentWash] = useState(false);
   const [neighborhood, setNeighborhood] = useState('');
   const [detectedNeighborhood, setDetectedNeighborhood] = useState('');
   const [address, setAddress] = useState('');
@@ -193,6 +196,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     checkoutUrl?: string;
     amount: number;
     serviceType: HomeServiceType;
+    isUrgent?: boolean;
     paymentMethodLabel: string;
     existingOrderId?: string;
     draftOrder?: {
@@ -204,6 +208,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       clientLat?: number;
       clientLng?: number;
       serviceType: HomeServiceType;
+      isUrgent?: boolean;
       serviceDetail: string;
       scheduledAt: string;
       scheduledDate?: string;
@@ -212,12 +217,16 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   }
 
   const [checkoutSession, setCheckoutSession] = useState<CheckoutSessionState | null>(null);
+  const [backgroundSession, setBackgroundSession] = useState<{
+    session: CheckoutSessionState;
+    startedAt: number;
+  } | null>(null);
   const [checkingOrderId, setCheckingOrderId] = useState<string | null>(null);
   const [focusedOrderId, setFocusedOrderId] = useState<string | null>(null);
   const [preview3DStatus, setPreview3DStatus] = useState<BookingVisualStatus | null>(null);
 
   const verifyingLockRef = useRef(false);
-  const checkedTokensRef = useRef<Set<string>>(new Set());
+  const inFlightOrderChecksRef = useRef<Set<string>>(new Set());
   const handledReturnUrlRef = useRef(false);
   const lastGeocodedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const gpsSourceRef = useRef<'gps' | 'manual' | null>(null);
@@ -229,12 +238,41 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const checkoutStorageKey = `dokya_pending_hs_checkout_${account.uid}`;
 
   const persistCheckoutSession = useCallback(
-    (session: CheckoutSessionState | null) => {
+    (session: CheckoutSessionState | null, clearTxId?: string) => {
       if (typeof window === 'undefined') return;
       try {
         if (session) {
           window.localStorage.setItem(checkoutStorageKey, JSON.stringify(session));
+          if (session.transactionId) {
+            window.localStorage.setItem(
+              `dokya_pending_hs_tx_${session.transactionId}`,
+              JSON.stringify(session)
+            );
+          }
+          if (session.token && session.token !== session.transactionId) {
+            window.localStorage.setItem(
+              `dokya_pending_hs_tx_${session.token}`,
+              JSON.stringify(session)
+            );
+          }
         } else {
+          const existingRaw = window.localStorage.getItem(checkoutStorageKey);
+          if (existingRaw) {
+            try {
+              const prev = JSON.parse(existingRaw) as CheckoutSessionState;
+              if (prev.transactionId) {
+                window.localStorage.removeItem(`dokya_pending_hs_tx_${prev.transactionId}`);
+              }
+              if (prev.token) {
+                window.localStorage.removeItem(`dokya_pending_hs_tx_${prev.token}`);
+              }
+            } catch {
+              // ignore malformed JSON
+            }
+          }
+          if (clearTxId) {
+            window.localStorage.removeItem(`dokya_pending_hs_tx_${clearTxId}`);
+          }
           window.localStorage.removeItem(checkoutStorageKey);
         }
       } catch {
@@ -244,16 +282,23 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     [checkoutStorageKey]
   );
 
-  const readPersistedCheckoutSession = useCallback((): CheckoutSessionState | null => {
-    if (typeof window === 'undefined') return null;
-    try {
-      const raw = window.localStorage.getItem(checkoutStorageKey);
-      if (!raw) return null;
-      return JSON.parse(raw) as CheckoutSessionState;
-    } catch {
-      return null;
-    }
-  }, [checkoutStorageKey]);
+  const readPersistedCheckoutSession = useCallback(
+    (txOrToken?: string): CheckoutSessionState | null => {
+      if (typeof window === 'undefined') return null;
+      try {
+        const raw = window.localStorage.getItem(checkoutStorageKey);
+        if (raw) return JSON.parse(raw) as CheckoutSessionState;
+        if (txOrToken) {
+          const fallbackRaw = window.localStorage.getItem(`dokya_pending_hs_tx_${txOrToken}`);
+          if (fallbackRaw) return JSON.parse(fallbackRaw) as CheckoutSessionState;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+    [checkoutStorageKey]
+  );
 
   const firstName = (account.displayName || 'Client').trim().split(' ')[0];
   const initials = (account.displayName || 'CL')
@@ -359,6 +404,14 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
   const { pricing: livePricing, catalog: dynamicCatalog } = useDynamicPricing();
   const activeCatalog = dynamicCatalog[selectedService];
+  const urgentCarWashPricing = livePricing.car_wash_urgent || URGENT_CAR_WASH_DEFAULT;
+  const isUrgentSelected = selectedService === 'car_wash' && isUrgentWash;
+  const effectiveOrderPrice = isUrgentSelected
+    ? urgentCarWashPricing.clientPrice
+    : activeCatalog.clientPrice;
+  const effectiveOrderTitle = isUrgentSelected
+    ? 'Lavage Auto Urgent ⚡'
+    : activeCatalog.name;
   const isCarWashAvailable = isServiceAvailableInConfig(livePricing, 'car_wash');
   const isHomeCleaningAvailable = isServiceAvailableInConfig(livePricing, 'home_cleaning');
   const isSelectedServiceAvailable = isServiceAvailableInConfig(livePricing, selectedService);
@@ -703,6 +756,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           clientLat: clientCoords.lat,
           clientLng: clientCoords.lng,
           serviceType: selectedService,
+          isUrgent: isUrgentSelected,
           serviceDetail:
             serviceDetail.trim() ||
             (selectedService === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
@@ -715,6 +769,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         });
         setLandmark('');
         setServiceDetail('');
+        setIsUrgentWash(false);
         setActiveTab('bookings');
         setBookingFilter('all');
         setSuccessMsg(
@@ -735,7 +790,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
           serviceType: selectedService,
-          amount: activeCatalog.clientPrice,
+          isUrgent: isUrgentSelected,
+          washOption: isUrgentSelected ? 'urgent' : 'standard',
+          amount: effectiveOrderPrice,
           customerName: account.displayName,
           customerPhone: phone.trim(),
           neighborhood: neighborhood.trim(),
@@ -772,6 +829,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         checkoutUrl: resolvedCheckoutUrl,
         amount: data.amount,
         serviceType: selectedService,
+        isUrgent: isUrgentSelected,
         paymentMethodLabel: resolvedPaymentLabel,
         draftOrder: {
           clientName: account.displayName,
@@ -782,6 +840,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           clientLat: clientCoords.lat,
           clientLng: clientCoords.lng,
           serviceType: selectedService,
+          isUrgent: isUrgentSelected,
           serviceDetail:
             serviceDetail.trim() ||
             (selectedService === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
@@ -812,6 +871,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       }
 
       try {
+        const sessionIsUrgent = Boolean(session.draftOrder?.isUrgent ?? session.isUrgent);
         const verifyRes = await fetch('/api/home-services/verify-payment', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -822,6 +882,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             token: session.token,
             serverToken: session.serverToken,
             serviceType: session.serviceType,
+            isUrgent: sessionIsUrgent,
+            washOption: sessionIsUrgent ? 'urgent' : 'standard',
             amount: session.amount,
             userId: account.uid
           })
@@ -836,8 +898,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
         if (!verifyRes.ok || !verifyData.paid) {
           if (verifyData.failed) {
-            persistCheckoutSession(null);
+            persistCheckoutSession(null, session.transactionId);
             setCheckoutSession(null);
+            setBackgroundSession(null);
             setErrorMsg(verifyData.error || 'Le paiement a été annulé ou refusé par Money Fusion.');
             return 'failed';
           }
@@ -853,8 +916,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             paymentRef: verifyData.paymentRef
           });
           const paidOrderId = session.existingOrderId;
-          persistCheckoutSession(null);
+          persistCheckoutSession(null, session.transactionId);
           setCheckoutSession(null);
+          setBackgroundSession(null);
           setActiveTab('bookings');
           setBookingFilter('all');
           setSuccessMsg(
@@ -869,6 +933,18 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           selectedDate: scheduledDate,
           selectedSlot: scheduledSlot
         });
+        const resolvedLat =
+          typeof draft?.clientLat === 'number' && Number.isFinite(draft.clientLat)
+            ? draft.clientLat
+            : typeof clientCoords?.lat === 'number' && Number.isFinite(clientCoords.lat)
+              ? clientCoords.lat
+              : 14.7167;
+        const resolvedLng =
+          typeof draft?.clientLng === 'number' && Number.isFinite(draft.clientLng)
+            ? draft.clientLng
+            : typeof clientCoords?.lng === 'number' && Number.isFinite(clientCoords.lng)
+              ? clientCoords.lng
+              : -17.4677;
 
         const { orderId } = await createPaidServiceOrder({
           clientId: account.uid,
@@ -877,9 +953,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           neighborhood: draft?.neighborhood || neighborhood.trim() || 'Dakar',
           address: draft?.address || address.trim() || 'Adresse confirmée',
           landmark: draft?.landmark ?? landmark.trim(),
-          clientLat: draft?.clientLat ?? clientCoords?.lat,
-          clientLng: draft?.clientLng ?? clientCoords?.lng,
+          clientLat: resolvedLat,
+          clientLng: resolvedLng,
           serviceType: draft?.serviceType || session.serviceType,
+          isUrgent: sessionIsUrgent,
           serviceDetail:
             draft?.serviceDetail ||
             serviceDetail.trim() ||
@@ -892,10 +969,12 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           paymentRef: verifyData.paymentRef
         });
 
-        persistCheckoutSession(null);
+        persistCheckoutSession(null, session.transactionId);
         setCheckoutSession(null);
+        setBackgroundSession(null);
         setLandmark('');
         setServiceDetail('');
+        setIsUrgentWash(false);
         setActiveTab('bookings');
         setBookingFilter('all');
         setSuccessMsg(`Réservation ${orderId} confirmée ! Paiement en ligne validé (Séquestre OK).`);
@@ -950,6 +1029,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             transactionId: txToCheck || tokenToCheck,
             token: tokenToCheck || txToCheck,
             serviceType: order.serviceType,
+            isUrgent: Boolean(order.isUrgent),
+            washOption: order.washOption || (order.isUrgent ? 'urgent' : 'standard'),
             amount: order.totalAmount,
             userId: account.uid
           })
@@ -1009,6 +1090,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           bookingId: order.id,
           amount: order.totalAmount,
           serviceType: order.serviceType,
+          isUrgent: Boolean(order.isUrgent),
+          washOption: order.washOption || (order.isUrgent ? 'urgent' : 'standard'),
           customerName: order.clientName || account.displayName,
           customerPhone: order.clientPhone,
           neighborhood: order.neighborhood,
@@ -1054,6 +1137,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         checkoutUrl: resolvedCheckoutUrl,
         amount: data.amount,
         serviceType: order.serviceType,
+        isUrgent: Boolean(order.isUrgent),
         paymentMethodLabel: resolvedPaymentLabel,
         existingOrderId: order.id
       };
@@ -1084,7 +1168,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     if (hsPayment !== 'return' && !urlTx && !urlToken) return;
     handledReturnUrlRef.current = true;
 
-    const persisted = readPersistedCheckoutSession();
+    const persisted = readPersistedCheckoutSession(urlTx || urlToken);
     const cleanedUrl = window.location.pathname || '/app/client';
     window.history.replaceState(null, '', cleanedUrl);
 
@@ -1122,15 +1206,30 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     }
   }, [readPersistedCheckoutSession, persistCheckoutSession, verifyAndFinalizeSession]);
 
-  // Automatic background polling + focus/visibility verification while Money Fusion checkout is open
+  // Automatic background polling + focus/visibility verification while Money Fusion checkout is open or in background (up to 15 min)
   useEffect(() => {
-    if (!checkoutSession || checkoutSession.mode !== 'moneyfusion') return;
+    const activeGatewaySession =
+      checkoutSession?.mode === 'moneyfusion'
+        ? checkoutSession
+        : backgroundSession?.session.mode === 'moneyfusion'
+          ? backgroundSession.session
+          : null;
+    if (!activeGatewaySession) return;
 
     const triggerSilentVerify = () => {
-      void verifyAndFinalizeSession(checkoutSession, { silent: true });
+      if (
+        !checkoutSession &&
+        backgroundSession &&
+        Date.now() - backgroundSession.startedAt > 15 * 60 * 1000
+      ) {
+        setBackgroundSession(null);
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void verifyAndFinalizeSession(activeGatewaySession, { silent: true });
     };
 
-    const intervalId = window.setInterval(triggerSilentVerify, 4000);
+    const intervalId = window.setInterval(triggerSilentVerify, 5000);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         triggerSilentVerify();
@@ -1144,9 +1243,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       window.removeEventListener('focus', triggerSilentVerify);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [checkoutSession, verifyAndFinalizeSession]);
+  }, [checkoutSession, backgroundSession, verifyAndFinalizeSession]);
 
-  // Self-healing auto-reconciliation for unpaid orders with pending Money Fusion tokens
+  // Self-healing continuous auto-reconciliation for unpaid orders with pending Money Fusion tokens
   useEffect(() => {
     if (!orders.length) return;
     const unpaidWithToken = orders.filter((order) => {
@@ -1160,12 +1259,32 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
     if (!unpaidWithToken.length) return;
 
-    unpaidWithToken.forEach((order) => {
-      const checkKey = `${order.id}:${order.pendingPaymentToken || order.pendingTxId}`;
-      if (checkedTokensRef.current.has(checkKey)) return;
-      checkedTokensRef.current.add(checkKey);
-      void handleCheckExistingOrderPayment(order, { silent: true });
-    });
+    const checkPendingOrders = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      unpaidWithToken.forEach((order) => {
+        if (inFlightOrderChecksRef.current.has(order.id)) return;
+        inFlightOrderChecksRef.current.add(order.id);
+        void handleCheckExistingOrderPayment(order, { silent: true }).finally(() => {
+          inFlightOrderChecksRef.current.delete(order.id);
+        });
+      });
+    };
+
+    checkPendingOrders();
+    const intervalId = window.setInterval(checkPendingOrders, 6000);
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        checkPendingOrders();
+      }
+    };
+    window.addEventListener('focus', checkPendingOrders);
+    document.addEventListener('visibilitychange', handleResume);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', checkPendingOrders);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
   }, [orders, handleCheckExistingOrderPayment]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -1526,7 +1645,12 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                     <button
                       key={sKey}
                       type="button"
-                      onClick={() => setSelectedService(sKey)}
+                      onClick={() => {
+                        setSelectedService(sKey);
+                        if (sKey !== 'car_wash') {
+                          setIsUrgentWash(false);
+                        }
+                      }}
                       className={`p-5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between min-h-[164px] android-press ${
                         !available ? 'opacity-60 bg-white' : ''
                       } ${
@@ -1604,18 +1728,94 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       <p className="text-xs font-semibold text-slate-500">
                         Prestation sélectionnée · {activeCatalog.durationEstimate}
                       </p>
-                      <p className="text-lg font-extrabold text-slate-900 mt-0.5">
-                        {activeCatalog.name}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                        <p className="text-lg font-extrabold text-slate-900">
+                          {effectiveOrderTitle}
+                        </p>
+                        {isUrgentSelected && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-extrabold border border-amber-200">
+                            <Zap className="w-3 h-3 fill-amber-500 text-amber-600" />
+                            <span>Prioritaire</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <p
                       className={`text-xl font-extrabold font-mono tabular-nums ${
-                        selectedService === 'car_wash' ? 'text-[#0052D4]' : 'text-emerald-700'
+                        isUrgentSelected
+                          ? 'text-amber-600'
+                          : selectedService === 'car_wash'
+                            ? 'text-[#0052D4]'
+                            : 'text-emerald-700'
                       }`}
                     >
-                      {formatFCFA(activeCatalog.clientPrice)}
+                      {formatFCFA(effectiveOrderPrice)}
                     </p>
                   </div>
+
+                  {selectedService === 'car_wash' && (
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={isUrgentWash}
+                      disabled={!isSelectedServiceAvailable}
+                      onClick={() => setIsUrgentWash((prev) => !prev)}
+                      className={`w-full rounded-2xl border p-3.5 sm:p-4 text-left transition-all flex items-center justify-between gap-3 cursor-pointer android-press disabled:opacity-50 ${
+                        isUrgentWash
+                          ? 'border-amber-400 bg-gradient-to-r from-amber-50 to-orange-50/80 ring-2 ring-amber-400/20 shadow-xs'
+                          : 'border-slate-200 bg-[#F5F7FA] hover:border-amber-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
+                            isUrgentWash
+                              ? 'bg-amber-500 border-amber-500 text-white'
+                              : 'bg-white border-slate-300 text-transparent'
+                          }`}
+                        >
+                          <Check className="w-4 h-4" />
+                        </div>
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            isUrgentWash
+                              ? 'bg-amber-500 text-white shadow-xs'
+                              : 'bg-amber-100 text-amber-700'
+                          }`}
+                        >
+                          <Zap className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-extrabold text-slate-900">
+                            ⚡ Lavage Urgent
+                          </p>
+                          <p className="text-xs text-slate-600">
+                            Passage prioritaire immédiat · Passe de{' '}
+                            <span className="font-mono font-semibold">
+                              {formatFCFA(livePricing.car_wash.clientPrice)}
+                            </span>{' '}
+                            à{' '}
+                            <span className="font-mono font-bold text-amber-700">
+                              {formatFCFA(urgentCarWashPricing.clientPrice)}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <span
+                          className={`font-mono text-sm font-extrabold tabular-nums ${
+                            isUrgentWash ? 'text-amber-700' : 'text-slate-700'
+                          }`}
+                        >
+                          {formatFCFA(urgentCarWashPricing.clientPrice)}
+                        </span>
+                        <p className="text-[10px] font-bold text-slate-500">
+                          {isUrgentWash ? 'Activé' : 'Option'}
+                        </p>
+                      </div>
+                    </button>
+                  )}
 
                   {activeCatalog.includedItems?.length > 0 && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-1">
@@ -2056,8 +2256,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       <ShieldCheck className="w-4 h-4" />
                       <span>
                         {payNowMode === 'immediate'
-                          ? `Payer en ligne (${formatFCFA(activeCatalog.clientPrice)})`
-                          : `Commander maintenant (${formatFCFA(activeCatalog.clientPrice)} à régler)`}
+                          ? `Payer en ligne (${formatFCFA(effectiveOrderPrice)})`
+                          : `Commander maintenant (${formatFCFA(effectiveOrderPrice)} à régler)`}
                       </span>
                     </>
                   )}
@@ -2177,9 +2377,17 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                 <span className="font-mono text-slate-700">{order.id}</span> ·{' '}
                                 <span className={`font-bold ${statusMeta.color}`}>{statusMeta.label}</span>
                               </p>
-                              <h3 className="mt-0.5 text-base font-extrabold text-slate-900">
-                                {order.serviceName}
-                              </h3>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                                <h3 className="text-base font-extrabold text-slate-900">
+                                  {order.serviceName}
+                                </h3>
+                                {order.isUrgent && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-extrabold border border-amber-200">
+                                    <Zap className="w-3 h-3 fill-amber-500 text-amber-600" />
+                                    <span>Lavage Urgent</span>
+                                  </span>
+                                )}
+                              </div>
                               <p className="mt-0.5 text-xs text-slate-600">
                                 {order.neighborhood} · {order.address}
                               </p>
@@ -2383,6 +2591,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedService(order.serviceType);
+                                setIsUrgentWash(
+                                  Boolean(order.isUrgent && order.serviceType === 'car_wash')
+                                );
                                 setNeighborhood(order.neighborhood || '');
                                 setAddress(order.address || '');
                                 setLandmark(order.location?.landmark || order.landmark || '');
@@ -2625,7 +2836,11 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             <button
               type="button"
               onClick={() => {
-                persistCheckoutSession(null);
+                if (checkoutSession.mode === 'moneyfusion') {
+                  setBackgroundSession({ session: checkoutSession, startedAt: Date.now() });
+                } else {
+                  persistCheckoutSession(null, checkoutSession.transactionId);
+                }
                 setCheckoutSession(null);
               }}
               disabled={isVerifying}
@@ -2647,7 +2862,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
               <div className="flex justify-between">
                 <span className="text-slate-600">Service</span>
                 <span className="font-bold text-slate-900">
-                  {dynamicCatalog[checkoutSession.serviceType].name}
+                  {checkoutSession.isUrgent && checkoutSession.serviceType === 'car_wash'
+                    ? 'Lavage Auto Urgent ⚡'
+                    : dynamicCatalog[checkoutSession.serviceType].name}
                 </span>
               </div>
               <div className="flex justify-between">

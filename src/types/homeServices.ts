@@ -72,11 +72,18 @@ export interface ServicePricingEntry {
   commissionAmount: number;
 }
 
+export const URGENT_CAR_WASH_DEFAULT: ServicePricingEntry = {
+  clientPrice: 3000,
+  providerShare: 1750,
+  commissionAmount: 1250
+};
+
 export const DEFAULT_MAINTENANCE_MESSAGE =
   'Service temporairement indisponible pour mise à jour.';
 
 export interface DynamicPricingConfig {
   car_wash: ServicePricingEntry;
+  car_wash_urgent: ServicePricingEntry;
   home_cleaning: ServicePricingEntry;
   car_wash_available: boolean;
   home_cleaning_available: boolean;
@@ -90,6 +97,11 @@ export const DEFAULT_PRICING_CONFIG: DynamicPricingConfig = {
     clientPrice: SERVICE_CATALOG.car_wash.clientPrice,
     providerShare: SERVICE_CATALOG.car_wash.providerShare,
     commissionAmount: SERVICE_CATALOG.car_wash.commissionAmount
+  },
+  car_wash_urgent: {
+    clientPrice: URGENT_CAR_WASH_DEFAULT.clientPrice,
+    providerShare: URGENT_CAR_WASH_DEFAULT.providerShare,
+    commissionAmount: URGENT_CAR_WASH_DEFAULT.commissionAmount
   },
   home_cleaning: {
     clientPrice: SERVICE_CATALOG.home_cleaning.clientPrice,
@@ -193,6 +205,8 @@ export interface ServiceOrder {
   location?: ServiceOrderLocation;
   serviceType: HomeServiceType;
   serviceName: string;
+  isUrgent?: boolean;
+  washOption?: 'standard' | 'urgent';
   serviceDetail?: string;
   scheduledAt?: string;
   scheduledDate?: string;
@@ -255,6 +269,38 @@ export interface PlatformRevenue {
   amount: number;
   providerId: string | null;
   createdAt: string;
+}
+
+export interface HomeServiceTransaction {
+  id: string;
+  transactionId: string;
+  orderId?: string;
+  type?: string;
+  serviceType?: HomeServiceType;
+  serviceName?: string;
+  isUrgent?: boolean;
+  washOption?: 'standard' | 'urgent';
+  totalAmount: number;
+  amount: number;
+  providerShare: number;
+  operatorShare?: number;
+  adminMargin: number;
+  commissionAmount?: number;
+  providerId?: string | null;
+  providerName?: string | null;
+  clientId?: string;
+  clientName?: string;
+  userId?: string;
+  userName?: string;
+  paymentMethod?: string;
+  paymentRef?: string;
+  paymentGateway?: string;
+  status: 'PENDING' | 'ESCROW_HELD' | 'SUCCESS' | 'FAILED' | string;
+  escrowStatus?: 'pending' | 'held' | 'released' | 'refunded';
+  isProcessed?: boolean;
+  paidAt?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export function formatFCFA(amount: number): string {

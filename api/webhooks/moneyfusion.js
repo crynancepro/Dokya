@@ -7,6 +7,7 @@ const ADMIN_APP_NAME = 'dokya-moneyfusion-webhook';
 
 const CATALOG_SHARES = {
   car_wash: { providerShare: 1250, commissionAmount: 500 },
+  car_wash_urgent: { providerShare: 1750, commissionAmount: 1250 },
   home_cleaning: { providerShare: 3000, commissionAmount: 2000 }
 };
 
@@ -201,9 +202,10 @@ async function verifyMoneyFusionWithOfficialApi(tokenOrTxId) {
         pData.numeroTransaction || pData.transactionNumber || ''
       ).trim();
 
-      const isPaid =
-        ['paid', 'success', 'completed', 'payé'].includes(rawStatut) &&
-        (montant > 0 || Boolean(numeroTransaction));
+      const isPaidStatut =
+        ['paid', 'success', 'completed', 'payé', 'approved'].includes(rawStatut) ||
+        ((pData.statut === true || json.statut === true) && rawStatut === 'true');
+      const isPaid = isPaidStatut && (montant > 0 || Boolean(numeroTransaction));
 
       const isFailed = [
         'cancel',
@@ -283,9 +285,14 @@ function resolvePayoutAmounts(orderData, providerData, pricingSettings) {
         : providerRole === 'operator'
           ? 'car_wash'
           : '';
+  const isUrgent =
+    Boolean(orderData?.isUrgent) ||
+    String(orderData?.washOption || '').trim().toLowerCase() === 'urgent';
+  const resolvedPricingKey =
+    resolvedServiceKey === 'car_wash' && isUrgent ? 'car_wash_urgent' : resolvedServiceKey;
 
-  if (resolvedServiceKey && pricingSettings && pricingSettings[resolvedServiceKey]) {
-    const dyn = pricingSettings[resolvedServiceKey];
+  if (resolvedPricingKey && pricingSettings && pricingSettings[resolvedPricingKey]) {
+    const dyn = pricingSettings[resolvedPricingKey];
     const dynShare = Math.round(Number(dyn.providerShare || 0));
     const dynComm = Math.round(Number(dyn.commissionAmount || 0));
     if (dynShare > 0) {
@@ -296,19 +303,25 @@ function resolvePayoutAmounts(orderData, providerData, pricingSettings) {
     }
   }
 
-  if (resolvedServiceKey && CATALOG_SHARES[resolvedServiceKey]) {
-    return CATALOG_SHARES[resolvedServiceKey];
+  if (resolvedPricingKey && CATALOG_SHARES[resolvedPricingKey]) {
+    return CATALOG_SHARES[resolvedPricingKey];
   }
 
   return {
-    providerShare: storedShare > 0 ? storedShare : 1250,
-    commissionAmount: Number.isFinite(storedCommission) && storedCommission >= 0 ? storedCommission : 500
+    providerShare: storedShare > 0 ? storedShare : isUrgent ? 1750 : 1250,
+    commissionAmount:
+      Number.isFinite(storedCommission) && storedCommission >= 0
+        ? storedCommission
+        : isUrgent
+          ? 1250
+          : 500
   };
 }
 
 async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
   const orderRef = db.collection('service_orders').doc(bookingId);
   const revenueRef = db.collection('platform_revenues').doc(bookingId);
+  const txLedgerRef = db.collection('transactions').doc(bookingId);
   const pricingRef = db.collection('settings').doc('pricing');
   const nowIso = new Date().toISOString();
 
@@ -319,8 +332,11 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
     }
 
     const booking = orderSnap.data() || {};
-    const revenueSnap = await tx.get(revenueRef);
-    const pricingSnap = await tx.get(pricingRef);
+    const [revenueSnap, txLedgerSnap, pricingSnap] = await Promise.all([
+      tx.get(revenueRef),
+      tx.get(txLedgerRef),
+      tx.get(pricingRef)
+    ]);
 
     let providerRef = null;
     let providerSnap = null;
@@ -328,6 +344,51 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
       providerRef = db.collection('users').doc(String(booking.providerId));
       providerSnap = await tx.get(providerRef);
     }
+
+    const providerData = providerSnap && providerSnap.exists ? providerSnap.data() || {} : null;
+    const pricingData = pricingSnap && pricingSnap.exists ? pricingSnap.data() || null : null;
+    const { providerShare, commissionAmount } = resolvePayoutAmounts(booking, providerData, pricingData);
+    const totalAmount = Math.round(Number(booking.totalAmount || 0)) || providerShare + commissionAmount;
+    const isUrgent =
+      Boolean(booking.isUrgent) ||
+      String(booking.washOption || '').trim().toLowerCase() === 'urgent';
+    const washOption = isUrgent ? 'urgent' : 'standard';
+    const existingLedger = txLedgerSnap.exists ? txLedgerSnap.data() || {} : {};
+    const resolvedServiceType =
+      booking.serviceType || (providerData?.role === 'cleaner' ? 'home_cleaning' : 'car_wash');
+
+    const baseTransactionRecord = {
+      id: bookingId,
+      transactionId: bookingId,
+      orderId: bookingId,
+      type: 'home_service_payout',
+      serviceType: resolvedServiceType,
+      serviceName:
+        booking.serviceName ||
+        (resolvedServiceType === 'car_wash'
+          ? isUrgent
+            ? 'Lavage Auto Urgent ⚡'
+            : 'Lavage Auto Mobile'
+          : 'Nettoyage Maison'),
+      isUrgent,
+      washOption,
+      totalAmount,
+      amount: totalAmount,
+      providerShare,
+      operatorShare: providerShare,
+      adminMargin: commissionAmount,
+      commissionAmount,
+      providerId: booking.providerId || null,
+      providerName: booking.providerName || null,
+      clientId: booking.clientId || '',
+      clientName: booking.clientName || 'Client Dokya',
+      paymentMethod: booking.paymentMethod || 'Money Fusion',
+      paymentRef: paymentRef || booking.paymentRef || bookingId,
+      paymentGateway: 'Money Fusion',
+      paidAt: nowIso,
+      createdAt: existingLedger.createdAt || booking.createdAt || nowIso,
+      updatedAt: nowIso
+    };
 
     const basePaymentFields = {
       hasPaidOnline: true,
@@ -339,6 +400,13 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
 
     // CAS A : Client paie AVANT la fin du travail -> Fonds conservés en séquestre
     if (booking.status !== 'completed') {
+      tx.set(txLedgerRef, {
+        ...baseTransactionRecord,
+        status: 'ESCROW_HELD',
+        escrowStatus: 'held',
+        isProcessed: false
+      });
+
       tx.update(orderRef, {
         ...basePaymentFields,
         escrowStatus: 'held'
@@ -350,12 +418,22 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
         bookingId,
         bookingStatus: booking.status || 'paid_pending_dispatch',
         escrowStatus: 'held',
-        payoutDone: Boolean(booking.payoutDone)
+        payoutDone: Boolean(booking.payoutDone),
+        isUrgent,
+        providerShare,
+        commissionAmount
       };
     }
 
     // CAS B : Client paie APRÈS la fin du travail -> Déblocage immédiat si payoutDone !== true
     if (booking.payoutDone === true || revenueSnap.exists) {
+      tx.set(txLedgerRef, {
+        ...baseTransactionRecord,
+        status: 'SUCCESS',
+        escrowStatus: 'released',
+        isProcessed: true
+      });
+
       tx.update(orderRef, {
         ...basePaymentFields,
         escrowStatus: 'released',
@@ -368,13 +446,13 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
         bookingId,
         bookingStatus: booking.status,
         escrowStatus: 'released',
-        payoutDone: true
+        payoutDone: true,
+        isUrgent,
+        providerShare,
+        commissionAmount
       };
     }
 
-    const providerData = providerSnap && providerSnap.exists ? providerSnap.data() || {} : null;
-    const pricingData = pricingSnap && pricingSnap.exists ? pricingSnap.data() || null : null;
-    const { providerShare, commissionAmount } = resolvePayoutAmounts(booking, providerData, pricingData);
     const alreadyCreditedToProvider =
       providerData && providerData.lastCreditedOrderId === bookingId;
 
@@ -393,10 +471,17 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
     tx.set(revenueRef, {
       id: bookingId,
       orderId: bookingId,
-      serviceType: booking.serviceType || (providerData?.role === 'cleaner' ? 'home_cleaning' : 'car_wash'),
+      serviceType: resolvedServiceType,
       amount: commissionAmount,
       providerId: booking.providerId || null,
       createdAt: nowIso
+    });
+
+    tx.set(txLedgerRef, {
+      ...baseTransactionRecord,
+      status: 'SUCCESS',
+      escrowStatus: 'released',
+      isProcessed: true
     });
 
     tx.update(orderRef, {
@@ -413,6 +498,7 @@ async function processBookingPaymentWebhook(db, bookingId, paymentRef) {
       escrowStatus: 'released',
       payoutDone: true,
       providerCredited: Boolean(providerRef && providerSnap && providerSnap.exists && !alreadyCreditedToProvider),
+      isUrgent,
       providerShare,
       commissionAmount
     };
@@ -599,7 +685,8 @@ export default async function handler(req, res) {
 
     const isExplicitPaidEvent =
       eventName === 'payin.session.completed' ||
-      ['paid', 'success', 'completed', 'payé'].includes(rawStatut);
+      ['paid', 'success', 'completed', 'payé', 'approved'].includes(rawStatut) ||
+      ((payloadData.statut === true || body.statut === true) && rawStatut === 'true');
 
     let isConfirmedPaid = false;
     let isConfirmedFailed = false;
@@ -680,6 +767,74 @@ export default async function handler(req, res) {
         success: true,
         paid: true,
         message: 'Paiement confirmé mais aucun bookingId ni transactionId trouvé.'
+      });
+    }
+
+    const payloadServiceType = String(
+      personalInfo.serviceType || metadata.serviceType || body.serviceType || ''
+    ).trim();
+    const isHomeServicePayment =
+      transactionId.startsWith('HS-') ||
+      Boolean(explicitBookingId) ||
+      payloadServiceType === 'car_wash' ||
+      payloadServiceType === 'home_cleaning';
+
+    if (isHomeServicePayment) {
+      const nowIso = new Date().toISOString();
+      const resolvedServiceType =
+        payloadServiceType === 'home_cleaning' ? 'home_cleaning' : 'car_wash';
+      const isUrgent =
+        Boolean(personalInfo.isUrgent || metadata.isUrgent) ||
+        String(personalInfo.washOption || metadata.washOption || '')
+          .trim()
+          .toLowerCase() === 'urgent';
+      const fallbackEntry =
+        CATALOG_SHARES[
+          resolvedServiceType === 'car_wash' && isUrgent ? 'car_wash_urgent' : resolvedServiceType
+        ] || CATALOG_SHARES.car_wash;
+      const providerShare =
+        Math.round(Number(personalInfo.providerShare || metadata.providerShare || 0)) ||
+        fallbackEntry.providerShare;
+      const adminMargin =
+        Math.round(Number(personalInfo.adminMargin || metadata.adminMargin || 0)) ||
+        fallbackEntry.commissionAmount;
+      const totalAmount =
+        Math.round(Number(verifiedAmount || payloadAmount || 0)) || providerShare + adminMargin;
+
+      await db.collection('transactions').doc(searchId).set(
+        {
+          id: searchId,
+          transactionId: searchId,
+          orderId: explicitBookingId || searchId,
+          type: 'home_service_prepayment',
+          serviceType: resolvedServiceType,
+          isUrgent,
+          washOption: isUrgent ? 'urgent' : 'standard',
+          totalAmount,
+          amount: totalAmount,
+          providerShare,
+          operatorShare: providerShare,
+          adminMargin,
+          commissionAmount: adminMargin,
+          clientId: String(personalInfo.userId || body.userId || metadata.userId || '').trim(),
+          paymentRef: verifiedRef || searchId,
+          paymentGateway: 'Money Fusion',
+          status: 'ESCROW_HELD',
+          escrowStatus: 'held',
+          isProcessed: false,
+          paidAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
+
+      return sendJson(res, 200, {
+        success: true,
+        paid: true,
+        caseType: 'HS_PREPAYMENT_RECORDED',
+        transactionId: searchId,
+        paymentRef: verifiedRef || searchId
       });
     }
 

@@ -30,21 +30,24 @@ export async function verifyMoneyFusionWithOfficialApi(tokenOrTxId: string): Pro
       try {
         const res = await fetch(url, {
           method: 'GET',
-          headers: { 'Accept': 'application/json' }
+          headers: { 'Accept': 'application/json' },
+          signal: AbortSignal.timeout(5000)
         });
 
         if (res.ok) {
           const json: any = await res.json().catch(() => ({}));
-          const pData = json.data || json;
+          const pData = json.data && typeof json.data === 'object' ? json.data : json;
           const rawStatut = String(pData.statut ?? json.statut ?? '').trim().toLowerCase();
           const montant = Number(pData.Montant ?? pData.amount ?? pData.totalPrice ?? 0);
           const numeroTransaction = String(pData.numeroTransaction || pData.transactionNumber || '').trim();
 
-          const isPaid = (rawStatut === 'paid' || rawStatut === 'success' || rawStatut === 'completed') &&
-            (montant > 0 || Boolean(numeroTransaction));
+          const isPaidStatut =
+            ['paid', 'success', 'completed', 'payé', 'approved'].includes(rawStatut) ||
+            ((pData.statut === true || json.statut === true) && rawStatut === 'true');
+          const isPaid = isPaidStatut && (montant > 0 || Boolean(numeroTransaction));
 
           const isPending = rawStatut === 'pending' || rawStatut === 'en cours' || rawStatut === 'creation' || rawStatut === '';
-          const isFailed = rawStatut === 'cancel' || rawStatut === 'failed' || rawStatut === 'echec' || rawStatut === 'refused' || rawStatut === 'no paid';
+          const isFailed = ['cancel', 'cancelled', 'failed', 'echec', 'refused', 'no paid'].includes(rawStatut);
 
           return {
             isPaid,

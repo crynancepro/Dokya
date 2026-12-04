@@ -10,6 +10,12 @@ const DEFAULT_HOME_SERVICE_CATALOG = {
     providerShare: 1250,
     commissionAmount: 500
   },
+  car_wash_urgent: {
+    name: 'Lavage Auto Urgent ⚡',
+    clientPrice: 3000,
+    providerShare: 1750,
+    commissionAmount: 1250
+  },
   home_cleaning: {
     name: 'Nettoyage Maison',
     clientPrice: 5000,
@@ -51,6 +57,7 @@ async function fetchLiveHomeServiceCatalog() {
     const json = await res.json();
     const fields = json?.fields || {};
     const carFields = fields.car_wash?.mapValue?.fields || {};
+    const carUrgentFields = fields.car_wash_urgent?.mapValue?.fields || {};
     const cleanFields = fields.home_cleaning?.mapValue?.fields || {};
 
     return {
@@ -66,6 +73,22 @@ async function fetchLiveHomeServiceCatalog() {
         commissionAmount: extractFirestoreNumber(
           carFields.commissionAmount,
           DEFAULT_HOME_SERVICE_CATALOG.car_wash.commissionAmount
+        )
+      },
+      car_wash_urgent: {
+        name: 'Lavage Auto Urgent ⚡',
+        clientPrice:
+          extractFirestoreNumber(
+            carUrgentFields.clientPrice,
+            DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.clientPrice
+          ) || DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.clientPrice,
+        providerShare: extractFirestoreNumber(
+          carUrgentFields.providerShare,
+          DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.providerShare
+        ),
+        commissionAmount: extractFirestoreNumber(
+          carUrgentFields.commissionAmount,
+          DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.commissionAmount
         )
       },
       home_cleaning: {
@@ -144,6 +167,8 @@ export default async function handler(req, res) {
       bookingId = '',
       amount,
       serviceType = '',
+      isUrgent = false,
+      washOption = '',
       customerName = '',
       customerPhone = '',
       phoneNumber = '',
@@ -159,8 +184,12 @@ export default async function handler(req, res) {
 
     const cleanBookingId = String(bookingId || '').trim();
     const cleanServiceType = String(serviceType || '').trim();
+    const cleanIsUrgent =
+      cleanServiceType === 'car_wash' &&
+      (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
+    const resolvedWashOption = cleanIsUrgent ? 'urgent' : 'standard';
     const liveCatalog = await fetchLiveHomeServiceCatalog();
-    const catalogItem = liveCatalog[cleanServiceType];
+    const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
 
     const passedAmount = Math.round(Number(amount) || 0);
     const resolvedAmount =
@@ -170,6 +199,14 @@ export default async function handler(req, res) {
           ? catalogItem.clientPrice
           : passedAmount;
     const resolvedServiceName = catalogItem ? catalogItem.name : cleanServiceType || 'Service Dokya';
+    const resolvedProviderShare = catalogItem
+      ? catalogItem.providerShare
+      : cleanIsUrgent
+        ? 1750
+        : 1250;
+    const resolvedAdminMargin = catalogItem
+      ? catalogItem.commissionAmount
+      : Math.max(0, resolvedAmount - resolvedProviderShare);
 
     if (!catalogItem && resolvedAmount <= 0) {
       return sendJson(res, 400, {
@@ -231,9 +268,9 @@ export default async function handler(req, res) {
 
       const returnUrl = `${appBaseUrl}/app/client?hs_payment=return&tx=${encodeURIComponent(
         transactionId
-      )}&serviceType=${encodeURIComponent(cleanServiceType)}${
-        cleanBookingId ? `&bookingId=${encodeURIComponent(cleanBookingId)}` : ''
-      }`;
+      )}&serviceType=${encodeURIComponent(cleanServiceType)}&washOption=${encodeURIComponent(
+        resolvedWashOption
+      )}${cleanBookingId ? `&bookingId=${encodeURIComponent(cleanBookingId)}` : ''}`;
       const webhookUrl = `${appBaseUrl}/api/webhooks/moneyfusion`;
 
       const paymentPayload = {
@@ -250,10 +287,24 @@ export default async function handler(req, res) {
             bookingId: cleanBookingId || undefined,
             userEmail: String(userEmail || ''),
             serviceType: cleanServiceType,
+            isUrgent: cleanIsUrgent,
+            washOption: resolvedWashOption,
+            providerShare: resolvedProviderShare,
+            adminMargin: resolvedAdminMargin,
             transactionId,
             amount: resolvedAmount
           }
         ],
+        metadata: {
+          bookingId: cleanBookingId || undefined,
+          serviceType: cleanServiceType,
+          isUrgent: cleanIsUrgent,
+          washOption: resolvedWashOption,
+          providerShare: resolvedProviderShare,
+          adminMargin: resolvedAdminMargin,
+          transactionId,
+          amount: resolvedAmount
+        },
         numeroSend: cleanPhone || '00000000',
         nomclient: cleanCustomerName,
         return_url: returnUrl,
@@ -296,6 +347,10 @@ export default async function handler(req, res) {
             amount: resolvedAmount,
             serviceType: cleanServiceType,
             serviceName: resolvedServiceName,
+            isUrgent: cleanIsUrgent,
+            washOption: resolvedWashOption,
+            providerShare: resolvedProviderShare,
+            adminMargin: resolvedAdminMargin,
             paymentMethodLabel
           });
         }
@@ -334,6 +389,10 @@ export default async function handler(req, res) {
       amount: resolvedAmount,
       serviceType: cleanServiceType,
       serviceName: resolvedServiceName,
+      isUrgent: cleanIsUrgent,
+      washOption: resolvedWashOption,
+      providerShare: resolvedProviderShare,
+      adminMargin: resolvedAdminMargin,
       paymentMethodLabel
     });
   } catch (err) {

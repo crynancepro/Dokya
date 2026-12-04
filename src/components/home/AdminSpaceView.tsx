@@ -28,12 +28,14 @@ import {
   Tag,
   Save,
   UserCheck,
-  ArrowRight
+  ArrowRight,
+  Zap
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
   DEFAULT_PRICING_CONFIG,
   DynamicPricingConfig,
+  HomeServiceTransaction,
   HomeServiceType,
   HomeUserAccount,
   PlatformRevenue,
@@ -58,7 +60,8 @@ import {
   subscribeToAllOrders,
   subscribeToAllUsers,
   subscribeToAllWithdrawals,
-  subscribeToPlatformRevenues
+  subscribeToPlatformRevenues,
+  subscribeToTransactions
 } from '../../lib/homeServicesDb';
 import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
@@ -114,6 +117,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [revenues, setRevenues] = useState<PlatformRevenue[]>([]);
+  const [transactions, setTransactions] = useState<HomeServiceTransaction[]>([]);
 
   const [userFilter, setUserFilter] = useState<UserRoleFilter>('all');
   const [userSearch, setUserSearch] = useState('');
@@ -124,8 +128,12 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const { pricing: livePricing, catalog: dynamicCatalog } = useDynamicPricing();
-  const [pricingForm, setPricingForm] = useState<Pick<DynamicPricingConfig, 'car_wash' | 'home_cleaning'>>({
+  type PricingFormKey = 'car_wash' | 'car_wash_urgent' | 'home_cleaning';
+  const [pricingForm, setPricingForm] = useState<
+    Pick<DynamicPricingConfig, 'car_wash' | 'car_wash_urgent' | 'home_cleaning'>
+  >({
     car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+    car_wash_urgent: { ...DEFAULT_PRICING_CONFIG.car_wash_urgent },
     home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
   });
   const [maintenanceMessageDraft, setMaintenanceMessageDraft] = useState<string>(
@@ -155,12 +163,16 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   useEffect(() => {
     setPricingForm({
       car_wash: { ...livePricing.car_wash },
+      car_wash_urgent: { ...livePricing.car_wash_urgent },
       home_cleaning: { ...livePricing.home_cleaning }
     });
   }, [
     livePricing.car_wash.clientPrice,
     livePricing.car_wash.providerShare,
     livePricing.car_wash.commissionAmount,
+    livePricing.car_wash_urgent.clientPrice,
+    livePricing.car_wash_urgent.providerShare,
+    livePricing.car_wash_urgent.commissionAmount,
     livePricing.home_cleaning.clientPrice,
     livePricing.home_cleaning.providerShare,
     livePricing.home_cleaning.commissionAmount
@@ -177,11 +189,13 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     const unsubOrders = subscribeToAllOrders(setOrders);
     const unsubWithdrawals = subscribeToAllWithdrawals(setWithdrawals);
     const unsubRevenues = subscribeToPlatformRevenues(setRevenues);
+    const unsubTransactions = subscribeToTransactions(setTransactions);
     return () => {
       unsubUsers();
       unsubOrders();
       unsubWithdrawals();
       unsubRevenues();
+      unsubTransactions();
     };
   }, [isAuthorizedAdmin, account.email]);
 
@@ -238,7 +252,12 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     const pendingWithdrawalsAmount = pendingWithdrawals.reduce((acc, w) => acc + (Number(w.amount) || 0), 0);
     const totalProviderWallets = providers.reduce((acc, p) => acc + (Number(p.walletBalance) || 0), 0);
 
-    const carWashOrders = validOrders.filter((o) => o.serviceType === 'car_wash');
+    const carWashStandardOrders = validOrders.filter(
+      (o) => o.serviceType === 'car_wash' && !o.isUrgent
+    );
+    const carWashUrgentOrders = validOrders.filter(
+      (o) => o.serviceType === 'car_wash' && o.isUrgent === true
+    );
     const homeCleaningOrders = validOrders.filter((o) => o.serviceType === 'home_cleaning');
     const disputesCount = orders.filter(
       (o) => o.status === 'cancelled_refunded' || o.hasPaidOnline === false || Boolean(o.refundReason)
@@ -256,8 +275,10 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
       pendingWithdrawalsAmount,
       totalProviderWallets,
       onlineProvidersCount: providers.filter((p) => p.isOnline && !p.isSuspended).length,
-      carWashCount: carWashOrders.length,
-      carWashVolume: carWashOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0),
+      carWashCount: carWashStandardOrders.length,
+      carWashVolume: carWashStandardOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0),
+      urgentWashCount: carWashUrgentOrders.length,
+      urgentWashVolume: carWashUrgentOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0),
       homeCleaningCount: homeCleaningOrders.length,
       homeCleaningVolume: homeCleaningOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0),
       disputesCount
@@ -440,20 +461,25 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   }
 
   const handleUpdatePricingField = (
-    serviceKey: HomeServiceType,
+    serviceKey: PricingFormKey,
     field: keyof ServicePricingEntry,
     rawValue: string
   ) => {
     const parsed = Math.max(0, Math.round(Number(rawValue) || 0));
     setPricingForm((prev) => {
       const current = prev[serviceKey];
-      let next: ServicePricingEntry = { ...current };
+      const next: ServicePricingEntry = { ...current };
       if (field === 'clientPrice') {
         next.clientPrice = parsed;
-        next.commissionAmount = Math.max(0, parsed - current.providerShare);
+        next.providerShare = Math.min(current.providerShare, parsed);
+        next.commissionAmount = Math.max(0, parsed - next.providerShare);
       } else if (field === 'providerShare') {
         next.providerShare = parsed;
-        next.commissionAmount = Math.max(0, current.clientPrice - parsed);
+        if (parsed > current.clientPrice) {
+          next.clientPrice = parsed + current.commissionAmount;
+        } else {
+          next.commissionAmount = Math.max(0, current.clientPrice - parsed);
+        }
       } else if (field === 'commissionAmount') {
         next.commissionAmount = parsed;
         next.clientPrice = current.providerShare + parsed;
@@ -559,7 +585,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
       badge: stats.escrowCount > 0 ? stats.escrowCount : undefined,
       icon: ClipboardList
     },
-    { id: 'pricing', label: 'Tarifs & Commissions', mobileLabel: 'Tarifs', icon: Tag }
+    { id: 'pricing', label: 'Tarifs & Offres', mobileLabel: 'Tarifs', icon: Tag }
   ];
 
   const activeTabMeta = navTabs.find((t) => t.id === activeTab) || navTabs[0];
@@ -1003,6 +1029,33 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
 
                     <div className="py-3.5 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                          <Zap className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900 truncate">
+                            ⚡ Lavage Urgent
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            <span className="font-mono font-semibold tabular-nums">{stats.urgentWashCount}</span>{' '}
+                            commande{stats.urgentWashCount > 1 ? 's' : ''} · Laveur{' '}
+                            <span className="font-mono tabular-nums">
+                              {formatFCFA(livePricing.car_wash_urgent.providerShare)}
+                            </span>{' '}
+                            / Dokya{' '}
+                            <span className="font-mono tabular-nums">
+                              {formatFCFA(livePricing.car_wash_urgent.commissionAmount)}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                      <p className="text-sm font-extrabold font-mono tabular-nums text-amber-700 shrink-0">
+                        {formatFCFA(stats.urgentWashVolume)}
+                      </p>
+                    </div>
+
+                    <div className="py-3.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
                         <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
                           <Sparkles className="w-5 h-5" />
                         </div>
@@ -1051,16 +1104,83 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
               <div className="lg:col-span-7 rounded-3xl bg-white border border-slate-200 p-6 shadow-xs">
                 <div className="flex items-center justify-between mb-4">
                   <div>
-                    <h2 className="text-base font-bold text-slate-900">Journal des commissions Dokya</h2>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Journal des transactions & répartitions
+                    </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Généré automatiquement à chaque clôture de mission payée ou validation admin
+                      Ventilation automatique en temps réel : Total payé, Part Opérateur et Marge Dokya
                     </p>
                   </div>
                 </div>
 
-                {revenues.length === 0 ? (
+                {transactions.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-xs font-bold uppercase text-slate-500">
+                          <th className="py-2.5 pr-3">Commande</th>
+                          <th className="py-2.5 pr-3">Offre</th>
+                          <th className="py-2.5 pr-3 text-right">Total</th>
+                          <th className="py-2.5 pr-3 text-right">Laveur</th>
+                          <th className="py-2.5 pr-3 text-right">Marge Dokya</th>
+                          <th className="py-2.5 text-right">Statut</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {transactions.slice(0, 12).map((tx) => {
+                          const isSuccess = tx.status === 'SUCCESS';
+                          return (
+                            <tr key={tx.id}>
+                              <td className="py-3 pr-3 font-mono text-xs text-slate-600">
+                                {tx.orderId}
+                              </td>
+                              <td className="py-3 pr-3 font-semibold text-slate-900">
+                                {tx.isUrgent ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-extrabold border border-amber-200">
+                                    <Zap className="w-3 h-3 fill-amber-500 text-amber-600" />
+                                    <span>Lavage Urgent</span>
+                                  </span>
+                                ) : tx.serviceType === 'home_cleaning' ? (
+                                  'Nettoyage Maison'
+                                ) : (
+                                  'Lavage Standard'
+                                )}
+                              </td>
+                              <td className="py-3 pr-3 text-right font-mono font-bold text-slate-900 tabular-nums">
+                                {formatFCFA(tx.totalAmount)}
+                              </td>
+                              <td className="py-3 pr-3 text-right font-mono font-semibold text-[#0052D4] tabular-nums">
+                                {formatFCFA(tx.providerShare)}
+                              </td>
+                              <td className="py-3 pr-3 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                                +{formatFCFA(tx.adminMargin)}
+                              </td>
+                              <td className="py-3 text-right text-xs font-bold">
+                                <span
+                                  className={
+                                    isSuccess
+                                      ? 'text-emerald-700'
+                                      : tx.status === 'REFUNDED'
+                                        ? 'text-rose-700'
+                                        : 'text-amber-700'
+                                  }
+                                >
+                                  {isSuccess
+                                    ? 'Crédité'
+                                    : tx.status === 'REFUNDED'
+                                      ? 'Remboursé'
+                                      : 'Séquestre'}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : revenues.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">
-                    Aucune commission enregistrée pour le moment.
+                    Aucune transaction ni commission enregistrée pour le moment.
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
@@ -1550,6 +1670,12 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             <span className="font-mono text-xs text-slate-500">{order.id}</span>
                             <span className="font-bold text-slate-900">{order.serviceName}</span>
+                            {order.isUrgent && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-extrabold border border-amber-200">
+                                <Zap className="w-3 h-3 fill-amber-500 text-amber-600" />
+                                <span>Lavage Urgent</span>
+                              </span>
+                            )}
                             <span className={`text-xs font-bold ${statusMeta.colorClass}`}>
                               · {statusMeta.label}
                             </span>
@@ -1807,21 +1933,31 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {([
                 {
-                  key: 'car_wash' as HomeServiceType,
-                  title: 'Lavage Auto Mobile',
+                  key: 'car_wash' as PricingFormKey,
+                  title: 'Lavage Auto Standard',
                   roleBadge: 'Prestataire : Opérateur (operator)',
                   icon: Car,
-                  accentClass: 'bg-sky-100 text-sky-700'
+                  accentClass: 'bg-sky-100 text-sky-700',
+                  borderClass: 'border-slate-200'
                 },
                 {
-                  key: 'home_cleaning' as HomeServiceType,
+                  key: 'car_wash_urgent' as PricingFormKey,
+                  title: '⚡ Lavage Urgent',
+                  roleBadge: 'Option prioritaire · Répartition 1 750 / 1 250 FCFA',
+                  icon: Zap,
+                  accentClass: 'bg-amber-100 text-amber-700',
+                  borderClass: 'border-amber-300 ring-1 ring-amber-200/60'
+                },
+                {
+                  key: 'home_cleaning' as PricingFormKey,
                   title: 'Nettoyage Maison',
                   roleBadge: 'Prestataire : Agent d’Entretien (cleaner)',
                   icon: Sparkles,
-                  accentClass: 'bg-emerald-100 text-emerald-700'
+                  accentClass: 'bg-emerald-100 text-emerald-700',
+                  borderClass: 'border-slate-200'
                 }
               ]).map((service) => {
                 const entry = pricingForm[service.key];
@@ -1835,7 +1971,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                 return (
                   <div
                     key={service.key}
-                    className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-5"
+                    className={`rounded-3xl bg-white border ${service.borderClass} p-6 shadow-xs space-y-5`}
                   >
                     <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-4">
                       <div className="flex items-center gap-3">
@@ -1889,7 +2025,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
 
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                          Commission Dokya (FCFA) — calculée automatiquement ou modifiable
+                          Marge Dokya / Commission (FCFA)
                         </label>
                         <input
                           type="number"
@@ -1903,7 +2039,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                           className="w-full h-11 px-3.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
                         />
                         <p className="mt-1.5 text-[11px] text-slate-500">
-                          Équilibre : Part Prestataire ({formatFCFA(entry.providerShare)}) + Commission Dokya (
+                          Équilibre : Part Prestataire ({formatFCFA(entry.providerShare)}) + Marge Dokya (
                           {formatFCFA(entry.commissionAmount)}) = Total Client ({formatFCFA(entry.clientPrice)}).
                         </p>
                       </div>
