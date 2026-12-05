@@ -52,6 +52,20 @@ service cloud.firestore {
       return isSignedIn() && userExists() && currentUserData().get('isCertified', false) == true;
     }
 
+    function isValidProviderLastLocation(loc) {
+      return loc is map &&
+        loc.keys().hasAll(['lat', 'lng', 'updatedAt']) &&
+        loc.keys().hasOnly(['lat', 'lng', 'updatedAt']) &&
+        loc.lat is number &&
+        loc.lat >= -90 &&
+        loc.lat <= 90 &&
+        loc.lng is number &&
+        loc.lng >= -180 &&
+        loc.lng <= 180 &&
+        loc.updatedAt is string &&
+        loc.updatedAt.size() <= 64;
+    }
+
     function pricingDocExists() {
       return exists(/databases/$(database)/documents/settings/pricing);
     }
@@ -139,6 +153,34 @@ service cloud.firestore {
         isValidId(data.lastRatedOrderId) &&
         data.updatedAt is string &&
         data.updatedAt.size() <= 64;
+    }
+
+    function isValidProviderAlert(data, alertId) {
+      return data.keys().hasAll([
+          'id', 'providerId', 'orderId', 'type', 'title', 'message', 'read', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'providerId', 'orderId', 'type', 'title', 'message',
+          'serviceName', 'neighborhood', 'providerShare', 'read', 'createdAt', 'readAt'
+        ]) &&
+        data.id == alertId &&
+        isValidId(data.id) &&
+        isValidId(data.providerId) &&
+        isValidId(data.orderId) &&
+        data.type in ['admin_assigned', 'reassigned_removed'] &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.message is string &&
+        data.message.size() >= 1 &&
+        data.message.size() <= 500 &&
+        data.read is bool &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 64 &&
+        (!('serviceName' in data) || (data.serviceName is string && data.serviceName.size() <= 120)) &&
+        (!('neighborhood' in data) || (data.neighborhood is string && data.neighborhood.size() <= 160)) &&
+        (!('providerShare' in data) || (data.providerShare is number && data.providerShare >= 0)) &&
+        (!('readAt' in data) || (data.readAt is string && data.readAt.size() <= 64));
     }
 
     function canProviderViewServiceType(serviceType) {
@@ -255,11 +297,14 @@ service cloud.firestore {
         request.resource.data.get('isSuspended', false) == false &&
         request.resource.data.get('isApproved', false) == false &&
         request.resource.data.get('isCertified', false) == false &&
+        (!('isAvailable' in request.resource.data) || request.resource.data.isAvailable is bool) &&
+        (!('currentNeighborhood' in request.resource.data) || (request.resource.data.currentNeighborhood is string && request.resource.data.currentNeighborhood.size() <= 160)) &&
+        (!('lastLocation' in request.resource.data) || isValidProviderLastLocation(request.resource.data.lastLocation)) &&
         (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71))
       );
 
       allow update: if isAdmin() || (
-        // Case A: Owner updates safe profile fields, secretPin, or online toggle (if not suspended)
+        // Case A: Owner updates safe profile fields, secretPin, GPS neighborhood/location, or online/available toggle (if not suspended)
         isOwner(userId) &&
         isValidId(userId) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
@@ -268,16 +313,21 @@ service cloud.firestore {
           'averageRating', 'totalReviews', 'ratingSum', 'lastRatedOrderId'
         ]) &&
         (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71)) &&
-        !(resource.data.get('isSuspended', false) == true && request.resource.data.get('isOnline', false) == true)
+        (!('isAvailable' in request.resource.data) || request.resource.data.isAvailable is bool) &&
+        (!('currentNeighborhood' in request.resource.data) || (request.resource.data.currentNeighborhood is string && request.resource.data.currentNeighborhood.size() <= 160)) &&
+        (!('lastLocation' in request.resource.data) || isValidProviderLastLocation(request.resource.data.lastLocation)) &&
+        !(resource.data.get('isSuspended', false) == true && (request.resource.data.get('isOnline', false) == true || request.resource.data.get('isAvailable', false) == true))
       ) || (
-        // Case B: Assign initial Home Services role from legacy/onboarding only if not yet assigned
+        // Case B: Assign or update non-admin Home Services role from login/onboarding only if walletBalance == 0 and certification resets to false
         isOwner(userId) &&
         isValidId(userId) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'role', 'displayName', 'fullName', 'phone', 'phoneNumber', 'secretPin', 'hasSecretPin', 'updatedAt'
+          'role', 'isCertified', 'isApproved', 'displayName', 'fullName', 'phone', 'phoneNumber', 'secretPin', 'hasSecretPin', 'updatedAt'
         ]) &&
         request.resource.data.role in ['client', 'operator', 'cleaner'] &&
-        !(resource.data.get('role', '') in ['client', 'operator', 'cleaner', 'admin']) &&
+        resource.data.get('role', '') != 'admin' &&
+        request.resource.data.get('isCertified', false) == false &&
+        request.resource.data.get('isApproved', false) == false &&
         (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71)) &&
         resource.data.get('isSuspended', false) != true &&
         safeNum(resource.data, 'walletBalance') == 0
@@ -831,6 +881,42 @@ service cloud.firestore {
         settingId == 'pricing' &&
         isValidPricingConfig(request.resource.data);
       allow delete: if false;
+    }
+
+    // 8. Admin Dispatch Assignment & Reassignment Alerts for Providers
+    match /provider_alerts/{alertId} {
+      allow get: if isAdmin() || (
+        isSignedIn() &&
+        isValidId(alertId) &&
+        resource != null &&
+        resource.data.providerId == request.auth.uid
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() &&
+        resource.data.providerId == request.auth.uid
+      );
+      allow create: if isAdmin() &&
+        isValidId(alertId) &&
+        isValidProviderAlert(request.resource.data, alertId);
+      allow update: if isValidId(alertId) &&
+        isValidProviderAlert(request.resource.data, alertId) && (
+          isAdmin() || (
+            isSignedIn() &&
+            resource.data.providerId == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']) &&
+            request.resource.data.id == resource.data.id &&
+            request.resource.data.providerId == resource.data.providerId &&
+            request.resource.data.orderId == resource.data.orderId &&
+            request.resource.data.type == resource.data.type &&
+            request.resource.data.createdAt == resource.data.createdAt
+          )
+        );
+      allow delete: if isAdmin() || (
+        isSignedIn() &&
+        isValidId(alertId) &&
+        resource != null &&
+        resource.data.providerId == request.auth.uid
+      );
     }
   }
 }

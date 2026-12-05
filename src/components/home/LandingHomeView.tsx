@@ -10,11 +10,14 @@ import {
   Zap,
   MapPin,
   AlertCircle,
-  Droplets
+  Droplets,
+  MessageCircle
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
   DEFAULT_PRICING_CONFIG,
+  SUPPORT_WHATSAPP_DISPLAY,
+  SUPPORT_WHATSAPP_URL,
   formatFCFA,
   HomeServiceRole,
   isServiceAvailableInConfig
@@ -599,12 +602,21 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({ onOpenAuth }) 
       </section>
 
       <footer className="border-t border-white/10 bg-[#070B12] py-6">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-3 text-xs text-slate-400">
           <div className="flex items-center gap-2">
             <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             <span>Dokya Services à Domicile · Lavage écologique 0,6 L & paiements sécurisés</span>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <a
+              href={SUPPORT_WHATSAPP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 font-semibold text-emerald-400 hover:text-emerald-300 transition-colors whitespace-nowrap"
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Service client WhatsApp : <span className="font-mono tabular-nums">{SUPPORT_WHATSAPP_DISPLAY}</span></span>
+            </a>
             <span className="flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5" />
               Prestataires certifiés

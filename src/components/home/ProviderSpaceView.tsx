@@ -39,9 +39,16 @@ import {
   ExternalLink,
   Zap
 } from 'lucide-react';
-import { buildGoogleMapsSearchLink } from '../../lib/geolocation';
+import {
+  HIGH_ACCURACY_GEO_OPTIONS,
+  buildGoogleMapsSearchLink,
+  reverseGeocodeNominatim
+} from '../../lib/geolocation';
 import {
   HomeUserAccount,
+  ProviderAdminAlert,
+  SUPPORT_WHATSAPP_DISPLAY,
+  SUPPORT_WHATSAPP_URL,
   ServiceOrder,
   WithdrawalMethod,
   WithdrawalRequest,
@@ -50,12 +57,15 @@ import {
 } from '../../types/homeServices';
 import {
   acceptServiceOrder,
+  markProviderAlertRead,
   saveUserSecretPin,
   submitWithdrawalRequest,
   subscribeToAvailableProviderOrders,
+  subscribeToProviderAlerts,
   subscribeToProviderAssignedOrders,
   subscribeToProviderWithdrawals,
-  toggleProviderOnlineStatus
+  toggleProviderOnlineStatus,
+  updateProviderLiveLocation
 } from '../../lib/homeServicesDb';
 import {
   getNotificationPermissionState,
@@ -175,9 +185,65 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermissionState()
   );
+  const [providerAlerts, setProviderAlerts] = useState<ProviderAdminAlert[]>([]);
+  const [geoSyncState, setGeoSyncState] = useState<'idle' | 'locating' | 'ready' | 'error'>('idle');
+  const [geoErrorNote, setGeoErrorNote] = useState<string | null>(null);
   const ignoredAlertIdsRef = useRef<Set<string>>(new Set());
   const alertedOrderIdsRef = useRef<Set<string>>(new Set());
+  const seenAdminAlertIdsRef = useRef<Set<string>>(new Set());
+  const gpsInitAttemptedRef = useRef<string | null>(null);
   const prevWalletBalanceRef = useRef<number>(account.walletBalance);
+
+  const isRealProviderAccount = account.role === 'operator' || account.role === 'cleaner';
+
+  const syncProviderGpsLocation = async (explicitIsAvailable?: boolean) => {
+    if (!isRealProviderAccount) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoSyncState('error');
+      setGeoErrorNote('Géolocalisation non prise en charge sur cet appareil.');
+      return;
+    }
+    setGeoSyncState('locating');
+    setGeoErrorNote(null);
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, HIGH_ACCURACY_GEO_OPTIONS);
+      });
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      let neighborhood = account.currentNeighborhood || 'Position détectée';
+      try {
+        const place = await reverseGeocodeNominatim(lat, lng);
+        if (place.neighborhood) {
+          neighborhood = place.neighborhood;
+        }
+      } catch {
+        // Fallback silently to existing or generic label if Nominatim fails
+      }
+      await updateProviderLiveLocation(account.uid, {
+        lat,
+        lng,
+        neighborhood,
+        isAvailable:
+          typeof explicitIsAvailable === 'boolean' ? explicitIsAvailable : account.isOnline
+      });
+      setGeoSyncState('ready');
+    } catch (err: any) {
+      setGeoSyncState('error');
+      if (err?.code === 1) {
+        setGeoErrorNote('Autorisez la localisation GPS pour afficher votre quartier en direct.');
+      } else {
+        setGeoErrorNote('Position GPS temporairement indisponible.');
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!isRealProviderAccount) return;
+    if (gpsInitAttemptedRef.current === account.uid) return;
+    gpsInitAttemptedRef.current = account.uid;
+    void syncProviderGpsLocation();
+  }, [account.uid, isRealProviderAccount]);
 
   useEffect(() => {
     const prev = prevWalletBalanceRef.current;
@@ -193,6 +259,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   useEffect(() => {
     const unsubAssigned = subscribeToProviderAssignedOrders(account.uid, setAssignedOrders);
     const unsubWithdrawals = subscribeToProviderWithdrawals(account.uid, setWithdrawals);
+    const unsubAlerts = subscribeToProviderAlerts(account.uid, setProviderAlerts);
     if (!isCertified) {
       setAvailableOrders([]);
       stopLoopingMissionAlert();
@@ -201,6 +268,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       return () => {
         unsubAssigned();
         unsubWithdrawals();
+        unsubAlerts();
         stopLoopingMissionAlert();
       };
     }
@@ -209,9 +277,38 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       unsubAvail();
       unsubAssigned();
       unsubWithdrawals();
+      unsubAlerts();
       stopLoopingMissionAlert();
     };
   }, [account.uid, serviceType, isCertified]);
+
+  const unreadProviderAlerts = useMemo(
+    () => providerAlerts.filter((a) => !a.read),
+    [providerAlerts]
+  );
+
+  useEffect(() => {
+    for (const alert of unreadProviderAlerts) {
+      if (alert.type === 'reassigned_removed' && navigatingMissionId === alert.orderId) {
+        setNavigatingMissionId(null);
+        stopLoopingMissionAlert();
+      }
+      if (seenAdminAlertIdsRef.current.has(alert.id)) continue;
+      seenAdminAlertIdsRef.current.add(alert.id);
+      if (alert.type === 'admin_assigned' && !account.isSuspended) {
+        void startLoopingMissionAlert().then(({ audioBlocked }) => {
+          setAlertAudioBlocked(audioBlocked);
+        });
+        if (typeof document !== 'undefined' && document.hidden) {
+          void sendBackgroundMissionNotification({
+            orderId: alert.orderId,
+            title: alert.title,
+            body: alert.message
+          });
+        }
+      }
+    }
+  }, [unreadProviderAlerts, account.isSuspended, navigatingMissionId]);
 
   // Unlock browser audio on first user interaction so incoming alerts can ring immediately
   useEffect(() => {
@@ -381,10 +478,14 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
     if (!account.isOnline && notifPermission === 'default') {
       void requestNotificationPermission().then(setNotifPermission);
     }
+    const nextOnline = !account.isOnline;
     setTogglingOnline(true);
     setErrorMsg(null);
     try {
-      await toggleProviderOnlineStatus(account.uid, !account.isOnline);
+      await toggleProviderOnlineStatus(account.uid, nextOnline);
+      if (nextOnline) {
+        void syncProviderGpsLocation(true);
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Impossible de modifier votre disponibilité.');
     } finally {
@@ -565,7 +666,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 {roleLabels.spaceTitle}
               </p>
               <p className="text-[11px] font-medium text-slate-500 truncate leading-tight">
-                {firstName} · {uniqueCode}
+                {firstName} · {account.currentNeighborhood || uniqueCode}
               </p>
             </div>
           </div>
@@ -754,6 +855,65 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
             </div>
           )}
 
+          {unreadProviderAlerts.map((alert) => {
+            const isRemoval = alert.type === 'reassigned_removed';
+            return (
+              <div
+                key={alert.id}
+                className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs ${
+                  isRemoval
+                    ? 'bg-amber-50 border-amber-300 text-amber-950'
+                    : 'bg-sky-50 border-sky-300 text-slate-900'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  {isRemoval ? (
+                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <BellRing className="w-5 h-5 text-[#0052D4] shrink-0 mt-0.5" />
+                  )}
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-xs font-extrabold uppercase tracking-wide">
+                      {alert.title}
+                    </p>
+                    <p className="text-sm font-medium leading-snug">{alert.message}</p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {!isRemoval && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopLoopingMissionAlert();
+                        setAlertAudioBlocked(false);
+                        void markProviderAlertRead(alert.id);
+                        setMissionsSubTab('history');
+                        setHistoryFilter('accepted');
+                        setActiveTab('missions');
+                        setNavigatingMissionId(alert.orderId);
+                      }}
+                      className="min-h-[40px] px-4 rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                      <span>Ouvrir la mission</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopLoopingMissionAlert();
+                      setAlertAudioBlocked(false);
+                      void markProviderAlertRead(alert.id);
+                    }}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer"
+                  >
+                    {isRemoval ? 'Compris' : 'Fermer'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
           {/* ============================================================== */}
           {/* TAB 1: ACCUEIL */}
           {/* ============================================================== */}
@@ -776,8 +936,17 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                       <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight truncate">
                         Bonjour {firstName}
                       </h1>
-                      <p className="text-xs text-white/85 truncate mt-0.5">
-                        {catalog.providerLabel} · {uniqueCode}
+                      <p className="text-xs text-white/85 truncate mt-0.5 flex items-center gap-1.5">
+                        <span>{catalog.providerLabel} · {uniqueCode}</span>
+                        {account.currentNeighborhood && (
+                          <>
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-1 font-bold text-white">
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              {account.currentNeighborhood}
+                            </span>
+                          </>
+                        )}
                       </p>
                     </div>
                   </div>
@@ -1528,6 +1697,33 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                     <p className="text-xs text-slate-500">
                       {catalog.providerLabel} · {account.phone || 'Téléphone non renseigné'}
                     </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700">
+                        <MapPin className={`w-3.5 h-3.5 ${providerTheme.primaryText}`} />
+                        <span>
+                          Quartier actuel :{' '}
+                          <strong className="text-slate-900">
+                            {account.currentNeighborhood || 'Non détecté'}
+                          </strong>
+                        </span>
+                      </span>
+                      {isRealProviderAccount && (
+                        <button
+                          type="button"
+                          onClick={() => void syncProviderGpsLocation()}
+                          disabled={geoSyncState === 'locating'}
+                          className={`text-xs font-bold ${providerTheme.primaryText} hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60`}
+                        >
+                          {geoSyncState === 'locating' ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : null}
+                          <span>{geoSyncState === 'locating' ? 'Détection...' : 'Actualiser GPS'}</span>
+                        </button>
+                      )}
+                    </div>
+                    {geoErrorNote && (
+                      <p className="text-[11px] font-medium text-amber-700">{geoErrorNote}</p>
+                    )}
                   </div>
 
                   {/* SVG Profile Completion Circle */}
@@ -2183,6 +2379,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 <strong>Email support :</strong>{' '}
                 <span className="font-mono text-slate-900">peter25ngouala@gmail.com</span>
               </p>
+              <a
+                href={SUPPORT_WHATSAPP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <MessageSquare className="w-4 h-4 shrink-0" />
+                <span>Service client WhatsApp · {SUPPORT_WHATSAPP_DISPLAY}</span>
+              </a>
             </div>
             <button
               type="button"

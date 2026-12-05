@@ -35,12 +35,15 @@ import {
   Settings,
   ShieldAlert,
   Monitor,
-  Zap
+  Zap,
+  MessageCircle
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
   HomeServiceType,
   HomeUserAccount,
+  SUPPORT_WHATSAPP_DISPLAY,
+  SUPPORT_WHATSAPP_URL,
   ServiceOrder,
   URGENT_CAR_WASH_DEFAULT,
   formatDurationHMS,
@@ -2800,6 +2803,15 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       En cas d’annulation ou de litige avant la fin de l’intervention, l’équipe Dokya rembourse intégralement votre commande. Contact :{' '}
                       <span className="font-mono font-bold text-slate-900">peter25ngouala@gmail.com</span>
                     </p>
+                    <a
+                      href={SUPPORT_WHATSAPP_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-3 min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      <span>Service client WhatsApp · {SUPPORT_WHATSAPP_DISPLAY}</span>
+                    </a>
                   </div>
                 </div>
 

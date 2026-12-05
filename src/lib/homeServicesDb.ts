@@ -40,6 +40,7 @@ import {
   HomeServiceType,
   HomeUserAccount,
   PlatformRevenue,
+  ProviderAdminAlert,
   SERVICE_CATALOG,
   ServiceOrder,
   ServicePricingEntry,
@@ -193,6 +194,8 @@ export async function ensureHomeUserAccount(
         role: assignedRole,
         ...(hashedSecretPin ? { secretPin: hashedSecretPin, hasSecretPin: true } : { hasSecretPin: false }),
         isOnline: false,
+        isAvailable: false,
+        currentNeighborhood: '',
         isApproved: isAdmin,
         isCertified: isAdmin,
         isSuspended: false,
@@ -214,7 +217,9 @@ export async function ensureHomeUserAccount(
       isValidHomeRole(data.role) && data.role !== 'admin'
         ? data.role
         : options?.preferredRole || 'client';
-    const resolvedRole: HomeServiceRole = isAdmin ? 'admin' : storedNonAdminRole;
+    let resolvedRole: HomeServiceRole = isAdmin ? 'admin' : storedNonAdminRole;
+    let resolvedIsApproved = Boolean(data.isApproved);
+    let resolvedIsCertified = Boolean(data.isCertified);
 
     const resolvedName =
       options?.displayName?.trim() ||
@@ -235,11 +240,32 @@ export async function ensureHomeUserAccount(
         email: firebaseUser.email || data.email || '',
         updatedAt: nowIso
       });
-    } else if (!isValidHomeRole(data.role) && options?.preferredRole && !isAdmin) {
-      // Migrate legacy user role or missing secretPin if provided
-      try {
+      resolvedRole = 'admin';
+      resolvedIsApproved = true;
+      resolvedIsCertified = true;
+    } else if (
+      !isAdmin &&
+      options?.preferredRole &&
+      (!isValidHomeRole(data.role) || data.role !== options.preferredRole)
+    ) {
+      const currentWallet = Number(data.walletBalance || 0);
+      if (isValidHomeRole(data.role) && data.role !== 'admin' && currentWallet > 0) {
+        const existingRoleLabel =
+          data.role === 'operator'
+            ? 'Laveur Auto'
+            : data.role === 'cleaner'
+              ? "Agent d'Entretien"
+              : 'Client';
+        throw new Error(
+          `Ce numéro possède déjà un compte ${existingRoleLabel} avec un solde actif. Sélectionnez « ${existingRoleLabel} » pour vous connecter.`
+        );
+      }
+
+      if (!data.isSuspended) {
         await updateDoc(userRef, {
           role: options.preferredRole,
+          isCertified: false,
+          isApproved: false,
           fullName: resolvedName,
           displayName: resolvedName,
           phoneNumber: resolvedPhone,
@@ -247,8 +273,9 @@ export async function ensureHomeUserAccount(
           ...(hashedSecretPin && !data.secretPin ? { secretPin: hashedSecretPin, hasSecretPin: true } : {}),
           updatedAt: nowIso
         });
-      } catch (_migrationErr) {
-        // Ignore if walletBalance != 0 legacy guard blocks self-role switch
+        resolvedRole = options.preferredRole;
+        resolvedIsApproved = false;
+        resolvedIsCertified = false;
       }
     } else if (hashedSecretPin && !data.secretPin) {
       await updateDoc(userRef, {
@@ -270,8 +297,11 @@ export async function ensureHomeUserAccount(
       role: resolvedRole,
       hasSecretPin: Boolean(data.secretPin || hashedSecretPin || data.hasSecretPin),
       isOnline: Boolean(data.isOnline),
-      isApproved: Boolean(data.isApproved),
-      isCertified: Boolean(data.isCertified),
+      isAvailable: typeof data.isAvailable === 'boolean' ? data.isAvailable : Boolean(data.isOnline),
+      currentNeighborhood: typeof data.currentNeighborhood === 'string' ? data.currentNeighborhood : '',
+      lastLocation: data.lastLocation,
+      isApproved: resolvedIsApproved,
+      isCertified: resolvedIsCertified,
       isSuspended: Boolean(data.isSuspended),
       walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
       totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : 0,
@@ -325,6 +355,9 @@ export function subscribeToCurrentUserAccount(
         role,
         hasSecretPin: Boolean(data.secretPin || data.hasSecretPin),
         isOnline: Boolean(data.isOnline),
+        isAvailable: typeof data.isAvailable === 'boolean' ? data.isAvailable : Boolean(data.isOnline),
+        currentNeighborhood: typeof data.currentNeighborhood === 'string' ? data.currentNeighborhood : '',
+        lastLocation: data.lastLocation,
         isApproved: Boolean(data.isApproved),
         isCertified: Boolean(data.isCertified),
         isSuspended: Boolean(data.isSuspended),
@@ -414,7 +447,36 @@ export async function toggleProviderOnlineStatus(uid: string, isOnline: boolean)
   try {
     await updateDoc(doc(db, 'users', uid), {
       isOnline,
+      isAvailable: isOnline,
       updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateProviderLiveLocation(
+  uid: string,
+  params: {
+    lat: number;
+    lng: number;
+    neighborhood: string;
+    isAvailable?: boolean;
+  }
+): Promise<void> {
+  const path = `users/${uid}`;
+  const nowIso = new Date().toISOString();
+  const cleanNeighborhood = (params.neighborhood || '').trim().slice(0, 160) || 'Position détectée';
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      currentNeighborhood: cleanNeighborhood,
+      lastLocation: {
+        lat: params.lat,
+        lng: params.lng,
+        updatedAt: nowIso
+      },
+      ...(typeof params.isAvailable === 'boolean' ? { isAvailable: params.isAvailable } : {}),
+      updatedAt: nowIso
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -1331,6 +1393,9 @@ export function subscribeToAllUsers(onData: (users: HomeUserAccount[]) => void):
           role,
           hasSecretPin: Boolean((data as any).secretPin || data.hasSecretPin),
           isOnline: Boolean(data.isOnline),
+          isAvailable: typeof data.isAvailable === 'boolean' ? data.isAvailable : Boolean(data.isOnline),
+          currentNeighborhood: typeof data.currentNeighborhood === 'string' ? data.currentNeighborhood : '',
+          lastLocation: data.lastLocation,
           isApproved: Boolean(data.isApproved),
           isCertified: Boolean(data.isCertified),
           isSuspended: Boolean(data.isSuspended),
@@ -1369,6 +1434,9 @@ export function subscribeToAllProviders(onData: (providers: HomeUserAccount[]) =
           role: (data.role as HomeServiceRole) || 'operator',
           hasSecretPin: Boolean((data as any).secretPin || data.hasSecretPin),
           isOnline: Boolean(data.isOnline),
+          isAvailable: typeof data.isAvailable === 'boolean' ? data.isAvailable : Boolean(data.isOnline),
+          currentNeighborhood: typeof data.currentNeighborhood === 'string' ? data.currentNeighborhood : '',
+          lastLocation: data.lastLocation,
           isApproved: Boolean(data.isApproved),
           isCertified: Boolean(data.isCertified),
           isSuspended: Boolean(data.isSuspended),
@@ -1389,12 +1457,22 @@ export function subscribeToAllProviders(onData: (providers: HomeUserAccount[]) =
 }
 
 export function subscribeToAllOrders(onData: (orders: ServiceOrder[]) => void): () => void {
-  const q = query(collection(db, 'service_orders'), orderBy('createdAt', 'desc'), limit(200));
+  const q = query(collection(db, 'service_orders'), limit(250));
   return onSnapshot(
     q,
     (snap) => {
+      const nowIso = new Date().toISOString();
       const list: ServiceOrder[] = [];
-      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<ServiceOrder, 'id'>) }));
+      snap.forEach((d) => {
+        const raw = d.data() as Record<string, any>;
+        list.push({
+          ...(raw as Omit<ServiceOrder, 'id'>),
+          id: d.id,
+          createdAt: toIsoDate(raw.createdAt, nowIso),
+          updatedAt: toIsoDate(raw.updatedAt, nowIso)
+        });
+      });
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
       onData(list);
     },
     (err) => console.warn('[subscribeToAllOrders warn]:', err)
@@ -1467,7 +1545,7 @@ export async function adminToggleProviderSuspension(providerId: string, isSuspen
   try {
     await updateDoc(doc(db, 'users', providerId), {
       isSuspended,
-      ...(isSuspended ? { isOnline: false } : {}),
+      ...(isSuspended ? { isOnline: false, isAvailable: false } : {}),
       updatedAt: new Date().toISOString()
     });
   } catch (err) {
@@ -1718,6 +1796,259 @@ export async function adminCancelAndRefundOrder(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+export async function adminAssignOrderToProvider(params: {
+  orderId: string;
+  providerId: string;
+  adminEmail: string;
+}): Promise<{ providerName: string }> {
+  const orderRef = doc(db, 'service_orders', params.orderId);
+  const providerRef = doc(db, 'users', params.providerId);
+  const txLedgerRef = doc(db, 'transactions', params.orderId);
+  const nowIso = new Date().toISOString();
+  const alertId = `ALERT-ASSIGN-${params.orderId}-${Date.now()}`;
+  const alertRef = doc(db, 'provider_alerts', alertId);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [orderSnap, providerSnap, txSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(providerRef),
+        tx.get(txLedgerRef)
+      ]);
+
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      if (!providerSnap.exists()) throw new Error('Prestataire introuvable.');
+
+      const order = orderSnap.data() as ServiceOrder;
+      const provider = providerSnap.data() as Partial<HomeUserAccount>;
+
+      if (order.status !== 'paid_pending_dispatch') {
+        throw new Error('Cette commande a déjà été assignée. Utilisez la réaffectation.');
+      }
+      if (provider.isSuspended) {
+        throw new Error('Impossible d’assigner une mission à un prestataire suspendu.');
+      }
+      if (provider.isCertified !== true) {
+        throw new Error('Seuls les prestataires certifiés peuvent recevoir des missions.');
+      }
+      const expectedRole = order.serviceType === 'car_wash' ? 'operator' : 'cleaner';
+      if (provider.role !== expectedRole) {
+        throw new Error('Ce prestataire ne correspond pas au type de service de cette commande.');
+      }
+
+      const resolvedName = provider.displayName || provider.fullName || 'Prestataire Dokya';
+      const resolvedPhone = provider.phone || provider.phoneNumber || '';
+
+      tx.update(orderRef, {
+        status: 'accepted',
+        providerId: params.providerId,
+        providerName: resolvedName,
+        providerPhone: resolvedPhone,
+        acceptedAt: nowIso,
+        assignedByAdmin: true,
+        updatedAt: nowIso
+      });
+
+      if (txSnap.exists()) {
+        tx.update(txLedgerRef, {
+          providerId: params.providerId,
+          providerName: resolvedName,
+          updatedAt: nowIso
+        });
+      }
+
+      const alertDoc: ProviderAdminAlert = {
+        id: alertId,
+        providerId: params.providerId,
+        orderId: params.orderId,
+        type: 'admin_assigned',
+        title: 'Nouvelle mission attribuée par l’administrateur',
+        message: `L’administrateur vous a assigné la mission ${order.serviceName} à ${order.neighborhood} (+${Math.round(Number(order.providerShare) || 0).toLocaleString('fr-FR')} FCFA).`,
+        serviceName: order.serviceName,
+        neighborhood: order.neighborhood,
+        providerShare: Number(order.providerShare) || 0,
+        read: false,
+        createdAt: nowIso
+      };
+      tx.set(alertRef, alertDoc);
+
+      return { providerName: resolvedName };
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (
+      msg.includes('Commande introuvable') ||
+      msg.includes('Prestataire introuvable') ||
+      msg.includes('déjà été assignée') ||
+      msg.includes('suspendu') ||
+      msg.includes('certifiés') ||
+      msg.includes('ne correspond pas')
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${params.orderId}`);
+  }
+}
+
+export async function adminReassignOrderProvider(params: {
+  orderId: string;
+  newProviderId: string;
+  adminEmail: string;
+}): Promise<{ newProviderName: string; previousProviderName: string | null }> {
+  const orderRef = doc(db, 'service_orders', params.orderId);
+  const newProviderRef = doc(db, 'users', params.newProviderId);
+  const txLedgerRef = doc(db, 'transactions', params.orderId);
+  const nowIso = new Date().toISOString();
+  const stamp = Date.now();
+  const newAlertId = `ALERT-REASSIGN-IN-${params.orderId}-${stamp}`;
+  const oldAlertId = `ALERT-REASSIGN-OUT-${params.orderId}-${stamp}`;
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [orderSnap, newProviderSnap, txSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(newProviderRef),
+        tx.get(txLedgerRef)
+      ]);
+
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      if (!newProviderSnap.exists()) throw new Error('Nouveau prestataire introuvable.');
+
+      const order = orderSnap.data() as ServiceOrder;
+      const newProvider = newProviderSnap.data() as Partial<HomeUserAccount>;
+
+      if (
+        order.status !== 'accepted' &&
+        order.status !== 'arrived' &&
+        order.status !== 'in_progress'
+      ) {
+        throw new Error('Seules les missions non clôturées déjà assignées peuvent être réaffectées.');
+      }
+
+      const oldProviderId = order.providerId;
+      const oldProviderName = order.providerName || null;
+      if (oldProviderId === params.newProviderId) {
+        throw new Error('Ce prestataire est déjà assigné à cette mission.');
+      }
+      if (newProvider.isSuspended) {
+        throw new Error('Impossible de réaffecter à un prestataire suspendu.');
+      }
+      if (newProvider.isCertified !== true) {
+        throw new Error('Seuls les prestataires certifiés peuvent recevoir des missions.');
+      }
+      const expectedRole = order.serviceType === 'car_wash' ? 'operator' : 'cleaner';
+      if (newProvider.role !== expectedRole) {
+        throw new Error('Ce prestataire ne correspond pas au type de service de cette commande.');
+      }
+
+      const resolvedName = newProvider.displayName || newProvider.fullName || 'Prestataire Dokya';
+      const resolvedPhone = newProvider.phone || newProvider.phoneNumber || '';
+
+      tx.update(orderRef, {
+        status: 'accepted',
+        providerId: params.newProviderId,
+        providerName: resolvedName,
+        providerPhone: resolvedPhone,
+        acceptedAt: nowIso,
+        arrivedAt: null,
+        startedAt: null,
+        assignedByAdmin: true,
+        reassignedAt: nowIso,
+        reassignedBy: params.adminEmail,
+        updatedAt: nowIso
+      });
+
+      if (txSnap.exists()) {
+        tx.update(txLedgerRef, {
+          providerId: params.newProviderId,
+          providerName: resolvedName,
+          updatedAt: nowIso
+        });
+      }
+
+      if (oldProviderId) {
+        const oldAlertDoc: ProviderAdminAlert = {
+          id: oldAlertId,
+          providerId: oldProviderId,
+          orderId: params.orderId,
+          type: 'reassigned_removed',
+          title: "Mission réaffectée par l'administrateur",
+          message: `Mission réaffectée par l'administrateur : la commande ${params.orderId} (${order.serviceName} · ${order.neighborhood}) a été transférée à un autre prestataire.`,
+          serviceName: order.serviceName,
+          neighborhood: order.neighborhood,
+          read: false,
+          createdAt: nowIso
+        };
+        tx.set(doc(db, 'provider_alerts', oldAlertId), oldAlertDoc);
+      }
+
+      const newAlertDoc: ProviderAdminAlert = {
+        id: newAlertId,
+        providerId: params.newProviderId,
+        orderId: params.orderId,
+        type: 'admin_assigned',
+        title: 'Nouvelle mission attribuée par l’administrateur',
+        message: `L’administrateur vous a réaffecté la mission ${order.serviceName} à ${order.neighborhood} (+${Math.round(Number(order.providerShare) || 0).toLocaleString('fr-FR')} FCFA).`,
+        serviceName: order.serviceName,
+        neighborhood: order.neighborhood,
+        providerShare: Number(order.providerShare) || 0,
+        read: false,
+        createdAt: nowIso
+      };
+      tx.set(doc(db, 'provider_alerts', newAlertId), newAlertDoc);
+
+      return { newProviderName: resolvedName, previousProviderName: oldProviderName };
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (
+      msg.includes('Commande introuvable') ||
+      msg.includes('prestataire') ||
+      msg.includes('réaffectées') ||
+      msg.includes('suspendu') ||
+      msg.includes('certifiés') ||
+      msg.includes('ne correspond pas')
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${params.orderId}`);
+  }
+}
+
+export function subscribeToProviderAlerts(
+  providerId: string,
+  onData: (alerts: ProviderAdminAlert[]) => void
+): () => void {
+  if (!providerId) return () => {};
+  const q = query(
+    collection(db, 'provider_alerts'),
+    where('providerId', '==', providerId),
+    limit(20)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ProviderAdminAlert[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<ProviderAdminAlert, 'id'>) }));
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => console.warn('[subscribeToProviderAlerts warn]:', err)
+  );
+}
+
+export async function markProviderAlertRead(alertId: string): Promise<void> {
+  if (!alertId) return;
+  try {
+    await updateDoc(doc(db, 'provider_alerts', alertId), {
+      read: true,
+      readAt: new Date().toISOString()
+    });
+  } catch (err) {
+    console.warn('[markProviderAlertRead warn]:', err);
   }
 }
 

@@ -63,13 +63,13 @@ const ROLE_BASE_CARDS: Array<{
   },
   {
     id: 'operator',
-    title: 'Opérateur Lavage',
+    title: 'Laveur Auto',
     defaultSubtitle: 'Lavage Auto Mobile',
     icon: Car
   },
   {
     id: 'cleaner',
-    title: 'Agent d’Entretien',
+    title: "Agent d'Entretien",
     defaultSubtitle: 'Nettoyage Maison',
     icon: Sparkles
   }
@@ -95,7 +95,11 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
 }) => {
   const { catalog: dynamicCatalog } = useDynamicPricing();
   const [mode, setMode] = useState<'login' | 'signup'>(defaultMode);
-  const [selectedRole, setSelectedRole] = useState<Exclude<HomeServiceRole, 'admin'>>(defaultRole);
+  const [selectedRole, setSelectedRole] = useState<Exclude<HomeServiceRole, 'admin'> | null>(() =>
+    defaultMode === 'signup' && (defaultRole === 'operator' || defaultRole === 'cleaner')
+      ? defaultRole
+      : null
+  );
   const [fullName, setFullName] = useState('');
   const [countryCode, setCountryCode] = useState('+221');
   const [identifierInput, setIdentifierInput] = useState('');
@@ -123,7 +127,11 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setMode(defaultMode);
-      setSelectedRole(defaultRole);
+      setSelectedRole(
+        defaultMode === 'signup' && (defaultRole === 'operator' || defaultRole === 'cleaner')
+          ? defaultRole
+          : null
+      );
       setStep('form');
       setPinCode('');
       setConfirmPinCode('');
@@ -237,6 +245,14 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
       return;
     }
 
+    // Mandatory role check for all non-admin accounts
+    if (!selectedRole) {
+      setError(
+        "Veuillez d'abord sélectionner votre rôle (Client, Laveur Auto ou Agent d'Entretien) avant de valider votre numéro."
+      );
+      return;
+    }
+
     // Hybrid branch 2: Standard Phone + 4-digit PIN flow
     if (mode === 'signup' && fullName.trim().length < 2) {
       setError('Veuillez renseigner votre nom complet.');
@@ -269,22 +285,33 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
       if (mode === 'signup') {
         const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, derivedPassword);
         await updateProfile(cred.user, { displayName: fullName.trim() }).catch(() => {});
-        const account = await ensureHomeUserAccount(cred.user, {
-          preferredRole: selectedRole,
-          displayName: fullName.trim(),
-          phone: e164Phone,
-          secretPin: pinCode
-        });
-        onAuthenticated(account.role);
-        onClose();
+        try {
+          const account = await ensureHomeUserAccount(cred.user, {
+            preferredRole: selectedRole,
+            displayName: fullName.trim(),
+            phone: e164Phone,
+            secretPin: pinCode
+          });
+          onAuthenticated(account.role);
+          onClose();
+        } catch (syncErr) {
+          await signOut(auth).catch(() => {});
+          throw syncErr;
+        }
       } else {
         const cred = await signInWithEmailAndPassword(auth, syntheticEmail, derivedPassword);
-        const account = await ensureHomeUserAccount(cred.user, {
-          phone: e164Phone,
-          secretPin: pinCode
-        });
-        onAuthenticated(account.role);
-        onClose();
+        try {
+          const account = await ensureHomeUserAccount(cred.user, {
+            preferredRole: selectedRole,
+            phone: e164Phone,
+            secretPin: pinCode
+          });
+          onAuthenticated(account.role);
+          onClose();
+        } catch (syncErr) {
+          await signOut(auth).catch(() => {});
+          throw syncErr;
+        }
       }
     } catch (err: any) {
       const code = err?.code || '';
@@ -315,18 +342,24 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
     setError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      const isGoogleAdmin = isAdminEmail(cred.user.email);
+      if (!isGoogleAdmin && !selectedRole) {
+        await signOut(auth).catch(() => {});
+        setError("Veuillez d'abord sélectionner votre rôle (Client, Laveur Auto ou Agent d'Entretien).");
+        return;
+      }
       const formattedPhone = !isOtherEmail && !isAdminIdentifier
         ? formatPhoneToE164(countryCode, identifierInput)
         : '';
       const pinStatus = await checkUserRegistrationPinStatus(cred.user.uid);
-      if ((!pinStatus.exists || !pinStatus.hasSecretPin) && !isAdminEmail(cred.user.email)) {
+      if ((!pinStatus.exists || !pinStatus.hasSecretPin) && !isGoogleAdmin) {
         setPendingUser(cred.user);
         setPendingPhone(formattedPhone || cred.user.phoneNumber || '');
         setStep('pin');
         return;
       }
       const account = await ensureHomeUserAccount(cred.user, {
-        preferredRole: selectedRole,
+        preferredRole: selectedRole || undefined,
         displayName: fullName.trim() || undefined,
         phone: formattedPhone || undefined
       });
@@ -348,7 +381,7 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
       throw new Error('Session expirée. Veuillez vous reconnecter.');
     }
     const account = await ensureHomeUserAccount(pendingUser, {
-      preferredRole: selectedRole,
+      preferredRole: selectedRole || 'client',
       displayName: fullName.trim() || pendingUser.displayName || undefined,
       phone: pendingPhone || pendingUser.phoneNumber || '',
       secretPin: newPin
@@ -435,55 +468,63 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
               </button>
             </div>
 
-            {/* Role Selector (Signup) */}
-            {mode === 'signup' && (
-              <div className="mb-5 space-y-2">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Type de compte
+            {/* Mandatory Role Selector (Signup & Login, bypassed only for Super-Admin email) */}
+            <div className="mb-5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  1. Choisissez votre rôle <span className="text-rose-600">*</span>
                 </label>
-                <div className="grid grid-cols-1 gap-2">
-                  {ROLE_BASE_CARDS.map((roleItem) => {
-                    const Icon = roleItem.icon;
-                    const active = selectedRole === roleItem.id;
-                    const dynamicSubtitle =
-                      roleItem.id === 'operator'
-                        ? `${roleItem.defaultSubtitle} · ${formatFCFA(dynamicCatalog.car_wash.providerShare)}/mission`
-                        : roleItem.id === 'cleaner'
-                          ? `${roleItem.defaultSubtitle} · ${formatFCFA(dynamicCatalog.home_cleaning.providerShare)}/mission`
-                          : roleItem.defaultSubtitle;
-                    return (
-                      <button
-                        key={roleItem.id}
-                        type="button"
-                        onClick={() => setSelectedRole(roleItem.id)}
-                        className={`w-full min-h-[54px] px-4 py-3 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
-                          active
-                            ? 'border-[#0052D4] bg-blue-50/70 ring-2 ring-[#0052D4]/15'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
+                {!selectedRole && (
+                  <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+                    Choix obligatoire
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-2">
+                {ROLE_BASE_CARDS.map((roleItem) => {
+                  const Icon = roleItem.icon;
+                  const active = selectedRole === roleItem.id;
+                  const dynamicSubtitle =
+                    roleItem.id === 'operator'
+                      ? `${roleItem.defaultSubtitle} · ${formatFCFA(dynamicCatalog.car_wash.providerShare)}/mission`
+                      : roleItem.id === 'cleaner'
+                        ? `${roleItem.defaultSubtitle} · ${formatFCFA(dynamicCatalog.home_cleaning.providerShare)}/mission`
+                        : roleItem.defaultSubtitle;
+                  return (
+                    <button
+                      key={roleItem.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRole(roleItem.id);
+                        if (error) setError(null);
+                      }}
+                      className={`w-full min-h-[54px] px-4 py-3 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
+                        active
+                          ? 'border-[#0052D4] bg-blue-50/70 ring-2 ring-[#0052D4]/15'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          active ? 'bg-[#0052D4] text-white' : 'bg-slate-100 text-slate-700'
                         }`}
                       >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                            active ? 'bg-[#0052D4] text-white' : 'bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          <Icon className="w-5 h-5" />
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-bold text-slate-900">{roleItem.title}</p>
+                        <p className="text-xs text-slate-600 truncate">{dynamicSubtitle}</p>
+                      </div>
+                      {active && (
+                        <div className="w-6 h-6 rounded-full bg-[#0052D4] text-white flex items-center justify-center shrink-0">
+                          <Check className="w-3.5 h-3.5" />
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-bold text-slate-900">{roleItem.title}</p>
-                          <p className="text-xs text-slate-600 truncate">{dynamicSubtitle}</p>
-                        </div>
-                        {active && (
-                          <div className="w-6 h-6 rounded-full bg-[#0052D4] text-white flex items-center justify-center shrink-0">
-                            <Check className="w-3.5 h-3.5" />
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-            )}
+            </div>
           </>
         )}
 
@@ -682,8 +723,8 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
 
               <button
                 type="submit"
-                disabled={loading}
-                className={`w-full min-h-[48px] mt-2 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 transition-opacity cursor-pointer disabled:opacity-60 ${
+                disabled={loading || (!isAdminIdentifier && !selectedRole)}
+                className={`w-full min-h-[48px] mt-2 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                   isAdminIdentifier
                     ? 'bg-slate-900 hover:bg-slate-800'
                     : 'bg-gradient-to-r from-[#0052D4] to-[#1E3A8A] hover:opacity-95'
@@ -696,9 +737,11 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                     <span>
                       {isAdminIdentifier
                         ? 'Se connecter en Super-Admin'
-                        : mode === 'signup'
-                          ? 'Créer mon compte'
-                          : 'Se connecter'}
+                        : !selectedRole
+                          ? 'Sélectionnez un rôle ci-dessus'
+                          : mode === 'signup'
+                            ? 'Créer mon compte'
+                            : 'Se connecter'}
                     </span>
                     <ArrowRight className="w-4 h-4" />
                   </>

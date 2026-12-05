@@ -81,6 +81,10 @@ export const URGENT_CAR_WASH_DEFAULT: ServicePricingEntry = {
 export const DEFAULT_MAINTENANCE_MESSAGE =
   'Service temporairement indisponible pour mise à jour.';
 
+export const SUPPORT_WHATSAPP_DISPLAY = '+221 78 961 90 88';
+export const SUPPORT_WHATSAPP_URL =
+  'https://wa.me/221789619088?text=Bonjour%20Dokya%2C%20j%E2%80%99ai%20besoin%20d%E2%80%99aide%20avec%20le%20service%20client.';
+
 export interface DynamicPricingConfig {
   car_wash: ServicePricingEntry;
   car_wash_urgent: ServicePricingEntry;
@@ -156,6 +160,12 @@ export function buildDynamicServiceCatalog(
   };
 }
 
+export interface ProviderLastLocation {
+  lat: number;
+  lng: number;
+  updatedAt: string;
+}
+
 export interface HomeUserAccount {
   uid: string;
   email: string;
@@ -166,6 +176,9 @@ export interface HomeUserAccount {
   role: HomeServiceRole;
   hasSecretPin?: boolean;
   isOnline: boolean;
+  isAvailable?: boolean;
+  currentNeighborhood?: string;
+  lastLocation?: ProviderLastLocation;
   isApproved: boolean;
   isCertified: boolean;
   isSuspended: boolean;
@@ -229,7 +242,10 @@ export interface ServiceOrder {
   providerId: string | null;
   providerName?: string | null;
   providerPhone?: string | null;
-  arrivedAt?: string;
+  arrivedAt?: string | null;
+  assignedByAdmin?: boolean;
+  reassignedAt?: string;
+  reassignedBy?: string;
   durationSeconds?: number;
   rating?: number;
   reviewTags?: string[];
@@ -239,10 +255,25 @@ export interface ServiceOrder {
   refundReason?: string;
   createdAt: string;
   acceptedAt?: string;
-  startedAt?: string;
+  startedAt?: string | null;
   completedAt?: string;
   refundedAt?: string;
   updatedAt: string;
+}
+
+export interface ProviderAdminAlert {
+  id: string;
+  providerId: string;
+  orderId: string;
+  type: 'admin_assigned' | 'reassigned_removed';
+  title: string;
+  message: string;
+  serviceName?: string;
+  neighborhood?: string;
+  providerShare?: number;
+  read: boolean;
+  createdAt: string;
+  readAt?: string;
 }
 
 export interface WithdrawalRequest {

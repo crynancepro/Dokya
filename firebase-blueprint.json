@@ -15,6 +15,9 @@
         "secretPin": { "type": "string", "description": "Salted SHA-256 hash of 4-digit security PIN", "minLength": 71, "maxLength": 71 },
         "hasSecretPin": { "type": "boolean", "description": "Whether the 4-digit secret PIN has been configured" },
         "isOnline": { "type": "boolean", "description": "Provider availability toggle" },
+        "isAvailable": { "type": "boolean", "description": "Real-time provider availability flag synced with online status" },
+        "currentNeighborhood": { "type": "string", "description": "Provider latest reverse-geocoded neighborhood name" },
+        "lastLocation": { "type": "object", "description": "Latest GPS coordinates { lat, lng, updatedAt } for provider dispatching" },
         "isApproved": { "type": "boolean", "description": "Admin verification approval status" },
         "isCertified": { "type": "boolean", "description": "Admin certification status required to view and accept service missions (default false)" },
         "isSuspended": { "type": "boolean", "description": "Admin 1-click suspension flag" },
@@ -77,6 +80,9 @@
         "providerName": { "type": "string" },
         "providerPhone": { "type": "string" },
         "arrivedAt": { "type": "string", "format": "date-time" },
+        "assignedByAdmin": { "type": "boolean", "description": "True when mission was manually dispatched or reassigned by Super-Admin" },
+        "reassignedAt": { "type": "string", "format": "date-time" },
+        "reassignedBy": { "type": "string" },
         "durationSeconds": { "type": "number", "description": "Elapsed service execution time in seconds" },
         "rating": { "type": "number", "description": "Client star rating from 1 to 5" },
         "reviewTags": { "type": "array", "description": "Selected quick review badges" },
@@ -218,6 +224,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["providerId", "averageRating", "totalReviews", "ratingSum", "lastRatedOrderId", "updatedAt"]
+    },
+    "ProviderAdminAlert": {
+      "title": "ProviderAdminAlert",
+      "description": "Real-time administrative dispatch assignment and reassignment alerts delivered to service providers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "providerId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "type": { "type": "string", "enum": ["admin_assigned", "reassigned_removed"] },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "neighborhood": { "type": "string" },
+        "providerShare": { "type": "number" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "providerId", "orderId", "type", "title", "message", "read", "createdAt"]
     }
   },
   "firestore": {
@@ -256,6 +282,10 @@
     "/transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/Transaction" },
       "description": "Financial transactions and revenue splits (providerShare + adminMargin)"
+    },
+    "/provider_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/ProviderAdminAlert" },
+      "description": "Admin assignment and reassignment alerts for providers"
     }
   }
 }
