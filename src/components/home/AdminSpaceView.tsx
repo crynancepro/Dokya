@@ -144,6 +144,31 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
 
   const { pricing: livePricing, catalog: dynamicCatalog } = useDynamicPricing();
   type PricingFormKey = 'car_wash' | 'car_wash_urgent' | 'home_cleaning';
+  type PricingDraftEntry = {
+    clientPrice: string;
+    providerShare: string;
+    commissionAmount: string;
+  };
+  const toPricingDrafts = (
+    form: Pick<DynamicPricingConfig, 'car_wash' | 'car_wash_urgent' | 'home_cleaning'>
+  ): Record<PricingFormKey, PricingDraftEntry> => ({
+    car_wash: {
+      clientPrice: String(form.car_wash.clientPrice),
+      providerShare: String(form.car_wash.providerShare),
+      commissionAmount: String(form.car_wash.commissionAmount)
+    },
+    car_wash_urgent: {
+      clientPrice: String(form.car_wash_urgent.clientPrice),
+      providerShare: String(form.car_wash_urgent.providerShare),
+      commissionAmount: String(form.car_wash_urgent.commissionAmount)
+    },
+    home_cleaning: {
+      clientPrice: String(form.home_cleaning.clientPrice),
+      providerShare: String(form.home_cleaning.providerShare),
+      commissionAmount: String(form.home_cleaning.commissionAmount)
+    }
+  });
+
   const [pricingForm, setPricingForm] = useState<
     Pick<DynamicPricingConfig, 'car_wash' | 'car_wash_urgent' | 'home_cleaning'>
   >({
@@ -151,6 +176,13 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     car_wash_urgent: { ...DEFAULT_PRICING_CONFIG.car_wash_urgent },
     home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
   });
+  const [pricingDrafts, setPricingDrafts] = useState<Record<PricingFormKey, PricingDraftEntry>>(() =>
+    toPricingDrafts({
+      car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+      car_wash_urgent: { ...DEFAULT_PRICING_CONFIG.car_wash_urgent },
+      home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning }
+    })
+  );
   const [maintenanceMessageDraft, setMaintenanceMessageDraft] = useState<string>(
     DEFAULT_MAINTENANCE_MESSAGE
   );
@@ -183,11 +215,13 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   const [selectedReassignProviderId, setSelectedReassignProviderId] = useState<string>('');
 
   useEffect(() => {
-    setPricingForm({
+    const nextForm = {
       car_wash: { ...livePricing.car_wash },
       car_wash_urgent: { ...livePricing.car_wash_urgent },
       home_cleaning: { ...livePricing.home_cleaning }
-    });
+    };
+    setPricingForm(nextForm);
+    setPricingDrafts(toPricingDrafts(nextForm));
   }, [
     livePricing.car_wash.clientPrice,
     livePricing.car_wash.providerShare,
@@ -652,30 +686,44 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     field: keyof ServicePricingEntry,
     rawValue: string
   ) => {
-    const parsed = Math.max(0, Math.round(Number(rawValue) || 0));
-    setPricingForm((prev) => {
-      const current = prev[serviceKey];
-      const next: ServicePricingEntry = { ...current };
-      if (field === 'clientPrice') {
-        next.clientPrice = parsed;
-        next.providerShare = Math.min(current.providerShare, parsed);
-        next.commissionAmount = Math.max(0, parsed - next.providerShare);
-      } else if (field === 'providerShare') {
-        next.providerShare = parsed;
-        if (parsed > current.clientPrice) {
-          next.clientPrice = parsed + current.commissionAmount;
-        } else {
-          next.commissionAmount = Math.max(0, current.clientPrice - parsed);
-        }
-      } else if (field === 'commissionAmount') {
-        next.commissionAmount = parsed;
-        next.clientPrice = current.providerShare + parsed;
+    const cleaned = rawValue.replace(/[^\d]/g, '');
+    const parsed = cleaned === '' ? 0 : Math.max(0, Math.round(Number(cleaned) || 0));
+
+    const current = pricingForm[serviceKey];
+    const next: ServicePricingEntry = { ...current };
+    const currentDraft = pricingDrafts[serviceKey];
+    const nextDraft: PricingDraftEntry = { ...currentDraft };
+
+    if (field === 'clientPrice') {
+      next.clientPrice = parsed;
+      nextDraft.clientPrice = cleaned;
+      if (parsed >= current.providerShare) {
+        next.commissionAmount = parsed - current.providerShare;
+        nextDraft.commissionAmount = String(next.commissionAmount);
+      } else {
+        next.commissionAmount = 0;
+        nextDraft.commissionAmount = '0';
       }
-      return {
-        ...prev,
-        [serviceKey]: next
-      };
-    });
+    } else if (field === 'providerShare') {
+      next.providerShare = parsed;
+      nextDraft.providerShare = cleaned;
+      next.commissionAmount = Math.max(0, current.clientPrice - parsed);
+      nextDraft.commissionAmount = String(next.commissionAmount);
+    } else if (field === 'commissionAmount') {
+      next.commissionAmount = parsed;
+      nextDraft.commissionAmount = cleaned;
+      next.clientPrice = current.providerShare + parsed;
+      nextDraft.clientPrice = String(next.clientPrice);
+    }
+
+    setPricingForm((prev) => ({
+      ...prev,
+      [serviceKey]: next
+    }));
+    setPricingDrafts((prev) => ({
+      ...prev,
+      [serviceKey]: nextDraft
+    }));
   };
 
   const handleSavePricingSubmit = async (e: React.FormEvent) => {
@@ -2753,7 +2801,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                 {
                   key: 'car_wash_urgent' as PricingFormKey,
                   title: '⚡ Lavage Urgent',
-                  roleBadge: 'Option prioritaire · Répartition 1 750 / 1 250 FCFA',
+                  roleBadge: `Option prioritaire · Répartition ${formatFCFA(pricingForm.car_wash_urgent.providerShare)} / ${formatFCFA(pricingForm.car_wash_urgent.commissionAmount)}`,
                   icon: Zap,
                   accentClass: 'bg-amber-100 text-amber-700',
                   borderClass: 'border-amber-300 ring-1 ring-amber-200/60'
@@ -2768,6 +2816,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                 }
               ]).map((service) => {
                 const entry = pricingForm[service.key];
+                const draft = pricingDrafts[service.key];
                 const Icon = service.icon;
                 const invalidBalance =
                   entry.clientPrice < 100 ||
@@ -2802,10 +2851,11 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                         </label>
                         <input
                           type="number"
+                          inputMode="numeric"
                           min={100}
                           step={50}
                           required
-                          value={entry.clientPrice}
+                          value={draft.clientPrice}
                           onChange={(e) =>
                             handleUpdatePricingField(service.key, 'clientPrice', e.target.value)
                           }
@@ -2819,10 +2869,11 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                         </label>
                         <input
                           type="number"
+                          inputMode="numeric"
                           min={0}
                           step={50}
                           required
-                          value={entry.providerShare}
+                          value={draft.providerShare}
                           onChange={(e) =>
                             handleUpdatePricingField(service.key, 'providerShare', e.target.value)
                           }
@@ -2836,10 +2887,11 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                         </label>
                         <input
                           type="number"
+                          inputMode="numeric"
                           min={0}
                           step={50}
                           required
-                          value={entry.commissionAmount}
+                          value={draft.commissionAmount}
                           onChange={(e) =>
                             handleUpdatePricingField(service.key, 'commissionAmount', e.target.value)
                           }
@@ -2853,7 +2905,8 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
 
                       {invalidBalance && (
                         <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
-                          La part prestataire ne peut pas dépasser le prix total client (minimum 100 FCFA).
+                          Équilibre invalide : Part Prestataire ({formatFCFA(entry.providerShare)}) + Marge Dokya (
+                          {formatFCFA(entry.commissionAmount)}) doit égaler le Total Client ({formatFCFA(entry.clientPrice)}, min. 100 FCFA).
                         </div>
                       )}
                     </div>
@@ -2864,7 +2917,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
 
             <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <p className="text-xs text-slate-600">
-                Les commandes déjà en cours conservent leur tarif initial afin de préserver la cohérence du séquestre.
+                Les commandes déjà réglées en ligne conservent leur montant de séquestre ; les demandes « Commander & payer en direct » non encore payées sont synchronisées automatiquement.
               </p>
               <button
                 type="submit"

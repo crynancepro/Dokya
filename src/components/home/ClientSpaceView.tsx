@@ -1026,6 +1026,16 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         setErrorMsg(null);
       }
 
+      const liveOrderPriceForCheck =
+        order.serviceType === 'home_cleaning'
+          ? livePricing.home_cleaning.clientPrice
+          : order.isUrgent || order.washOption === 'urgent'
+            ? urgentCarWashPricing.clientPrice
+            : livePricing.car_wash.clientPrice;
+      const isPendingOrderCheck =
+        (order.hasPaidOnline === false || order.paymentStatus === 'pending') &&
+        order.payoutDone !== true;
+
       try {
         const verifyRes = await fetch('/api/home-services/verify-payment', {
           method: 'POST',
@@ -1038,7 +1048,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             serviceType: order.serviceType,
             isUrgent: Boolean(order.isUrgent),
             washOption: order.washOption || (order.isUrgent ? 'urgent' : 'standard'),
-            amount: order.totalAmount,
+            amount: isPendingOrderCheck ? liveOrderPriceForCheck : order.totalAmount,
             userId: account.uid
           })
         });
@@ -1089,7 +1099,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         }
       }
     },
-    [account.uid, persistCheckoutSession]
+    [account.uid, persistCheckoutSession, livePricing, urgentCarWashPricing]
   );
 
   const handlePayExistingOrderOnline = async (order: ServiceOrder) => {
@@ -1108,12 +1118,24 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         }
       }
 
+      const liveOrderPrice =
+        order.serviceType === 'home_cleaning'
+          ? livePricing.home_cleaning.clientPrice
+          : order.isUrgent || order.washOption === 'urgent'
+            ? urgentCarWashPricing.clientPrice
+            : livePricing.car_wash.clientPrice;
+      const resolvedPayAmount =
+        (order.hasPaidOnline === false || order.paymentStatus === 'pending') &&
+        order.payoutDone !== true
+          ? liveOrderPrice
+          : order.totalAmount;
+
       const res = await fetch('/api/home-services/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
           bookingId: order.id,
-          amount: order.totalAmount,
+          amount: resolvedPayAmount,
           serviceType: order.serviceType,
           isUrgent: Boolean(order.isUrgent),
           washOption: order.washOption || (order.isUrgent ? 'urgent' : 'standard'),
@@ -2155,33 +2177,60 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
                 {/* Timing Choice: Pay immediately vs Pay online when provider finishes */}
                 <div className="pt-2 space-y-2.5">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Moment du paiement en ligne
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Moment du paiement en ligne
+                    </label>
+                    <span className="font-mono text-xs font-extrabold text-slate-900 tabular-nums">
+                      Tarif appliqué : {formatFCFA(effectiveOrderPrice)}
+                    </span>
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={() => setPayNowMode('immediate')}
-                      className={`min-h-[46px] px-3.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                      className={`min-h-[54px] px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                         payNowMode === 'immediate'
-                          ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
-                          : 'border-slate-200 bg-white text-slate-700'
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500/20'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                       }`}
                     >
-                      <p className="text-xs font-extrabold">Payer maintenant (Séquestre OK)</p>
-                      <p className="text-[11px] opacity-80">Validé immédiatement en ligne</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-extrabold">Payer maintenant (Séquestre OK)</p>
+                        <span
+                          className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
+                            payNowMode === 'immediate' ? 'text-emerald-700' : 'text-slate-900'
+                          }`}
+                        >
+                          {formatFCFA(effectiveOrderPrice)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] opacity-80 mt-0.5">
+                        Validé immédiatement en ligne
+                      </p>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPayNowMode('on_site')}
-                      className={`min-h-[46px] px-3.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                      className={`min-h-[54px] px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                         payNowMode === 'on_site'
-                          ? 'border-orange-500 bg-orange-50 text-orange-900'
-                          : 'border-slate-200 bg-white text-slate-700'
+                          ? 'border-orange-500 bg-orange-50 text-orange-900 ring-1 ring-orange-500/20'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                       }`}
                     >
-                      <p className="text-xs font-extrabold">Commander & payer en direct</p>
-                      <p className="text-[11px] opacity-80">Régler en ligne à la fin du travail</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-extrabold">Commander & payer en direct</p>
+                        <span
+                          className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
+                            payNowMode === 'on_site' ? 'text-orange-700' : 'text-slate-900'
+                          }`}
+                        >
+                          {formatFCFA(effectiveOrderPrice)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] opacity-80 mt-0.5">
+                        Régler en ligne à la fin du travail
+                      </p>
                     </button>
                   </div>
                 </div>
@@ -2285,8 +2334,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                       <ShieldCheck className="w-4 h-4" />
                       <span>
                         {payNowMode === 'immediate'
-                          ? `Payer en ligne (${formatFCFA(effectiveOrderPrice)})`
-                          : `Commander maintenant (${formatFCFA(effectiveOrderPrice)} à régler)`}
+                          ? `Payer maintenant (${formatFCFA(effectiveOrderPrice)})`
+                          : `Commander & payer en direct (${formatFCFA(effectiveOrderPrice)})`}
                       </span>
                     </>
                   )}
@@ -2374,6 +2423,19 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                     const statusMeta = renderStatusMeta(order.status);
                     const isFocusedIn3D = featuredOrder?.id === order.id;
                     const OrderIcon = order.serviceType === 'car_wash' ? Car : Sparkles;
+                    const isPendingPayment =
+                      order.status !== 'cancelled_refunded' &&
+                      (order.hasPaidOnline === false || order.paymentStatus === 'pending');
+                    const liveOrderPricing =
+                      order.serviceType === 'home_cleaning'
+                        ? livePricing.home_cleaning
+                        : order.isUrgent || order.washOption === 'urgent'
+                          ? urgentCarWashPricing
+                          : livePricing.car_wash;
+                    const displayedOrderAmount =
+                      isPendingPayment && order.payoutDone !== true
+                        ? liveOrderPricing.clientPrice
+                        : order.totalAmount;
 
                     return (
                       <div
@@ -2428,7 +2490,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
                           <div className="text-right shrink-0">
                             <p className="font-mono text-base font-extrabold text-slate-900 tabular-nums">
-                              {formatFCFA(order.totalAmount)}
+                              {formatFCFA(displayedOrderAmount)}
                             </p>
                             <p className="text-[11px] text-slate-500 mt-0.5">{order.paymentMethod}</p>
                           </div>
@@ -2531,7 +2593,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                     className="min-h-[44px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 android-press"
                                   >
                                     <ShieldCheck className="w-4 h-4" />
-                                    <span>Payer en ligne ({formatFCFA(order.totalAmount)})</span>
+                                    <span>Payer en ligne ({formatFCFA(displayedOrderAmount)})</span>
                                   </button>
                                 </div>
                               </div>

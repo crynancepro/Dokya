@@ -1,9 +1,11 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   increment,
   onSnapshot,
   query,
@@ -12,6 +14,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   orderBy,
   limit
 } from 'firebase/firestore';
@@ -2098,13 +2101,29 @@ export function normalizePricingConfig(raw?: Record<string, any> | null): Dynami
 }
 
 export async function getLivePricingConfig(): Promise<DynamicPricingConfig> {
+  const ref = doc(db, 'settings', 'pricing');
   try {
-    const snap = await getDoc(doc(db, 'settings', 'pricing'));
+    const snap = await getDocFromServer(ref);
     if (snap.exists()) {
       return normalizePricingConfig(snap.data() as Record<string, any>);
     }
-  } catch (err) {
-    console.warn('[getLivePricingConfig warn]:', err);
+    return {
+      car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
+      car_wash_urgent: { ...DEFAULT_PRICING_CONFIG.car_wash_urgent },
+      home_cleaning: { ...DEFAULT_PRICING_CONFIG.home_cleaning },
+      car_wash_available: true,
+      home_cleaning_available: true,
+      maintenance_message: DEFAULT_MAINTENANCE_MESSAGE
+    };
+  } catch (serverErr) {
+    try {
+      const cachedSnap = await getDoc(ref);
+      if (cachedSnap.exists()) {
+        return normalizePricingConfig(cachedSnap.data() as Record<string, any>);
+      }
+    } catch (cacheErr) {
+      console.warn('[getLivePricingConfig warn]:', serverErr, cacheErr);
+    }
   }
   return {
     car_wash: { ...DEFAULT_PRICING_CONFIG.car_wash },
@@ -2223,6 +2242,73 @@ export async function adminUpdatePricingConfig(
 
   try {
     await setDoc(doc(db, 'settings', 'pricing'), payload);
+
+    // Synchroniser les commandes « Commander & payer en direct » non encore réglées en ligne
+    try {
+      const unpaidSnap = await getDocs(
+        query(collection(db, 'service_orders'), where('hasPaidOnline', '==', false))
+      );
+      const nowSyncIso = new Date().toISOString();
+      const pendingUpdates: Array<{
+        ref: ReturnType<typeof doc>;
+        data: Record<string, any>;
+      }> = [];
+
+      unpaidSnap.forEach((docSnap) => {
+        const order = docSnap.data() as Partial<ServiceOrder>;
+        if (
+          order.hasPaidOnline !== false ||
+          order.payoutDone === true ||
+          order.status === 'cancelled_refunded' ||
+          order.paymentStatus === 'paid'
+        ) {
+          return;
+        }
+        const isUrgent =
+          order.serviceType === 'car_wash' &&
+          (Boolean(order.isUrgent) || order.washOption === 'urgent');
+        const targetPricing =
+          order.serviceType === 'home_cleaning'
+            ? payload.home_cleaning
+            : isUrgent
+              ? payload.car_wash_urgent
+              : payload.car_wash;
+
+        const priceChanged = Number(order.totalAmount) !== targetPricing.clientPrice;
+        const shareChanged = Number(order.providerShare) !== targetPricing.providerShare;
+        const marginChanged = Number(order.commissionAmount) !== targetPricing.commissionAmount;
+
+        if (priceChanged || shareChanged || marginChanged) {
+          pendingUpdates.push({
+            ref: docSnap.ref,
+            data: {
+              totalAmount: targetPricing.clientPrice,
+              providerShare: targetPricing.providerShare,
+              commissionAmount: targetPricing.commissionAmount,
+              ...(priceChanged
+                ? {
+                    pendingPaymentToken: deleteField(),
+                    pendingTxId: deleteField(),
+                    pendingPaymentMethod: deleteField()
+                  }
+                : {}),
+              updatedAt: nowSyncIso
+            }
+          });
+        }
+      });
+
+      for (let i = 0; i < pendingUpdates.length; i += 400) {
+        const batch = writeBatch(db);
+        pendingUpdates.slice(i, i + 400).forEach(({ ref, data }) => {
+          batch.update(ref, data);
+        });
+        await batch.commit();
+      }
+    } catch (syncErr) {
+      console.warn('[adminUpdatePricingConfig unpaid orders sync warn]:', syncErr);
+    }
+
     return payload;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'settings/pricing');

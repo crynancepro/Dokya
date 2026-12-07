@@ -50,6 +50,7 @@ import {
   SUPPORT_WHATSAPP_DISPLAY,
   SUPPORT_WHATSAPP_URL,
   ServiceOrder,
+  URGENT_CAR_WASH_DEFAULT,
   WithdrawalMethod,
   WithdrawalRequest,
   formatDurationHMS,
@@ -102,8 +103,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   const isOperator = providerRole === 'operator';
   const isCertified = account.isCertified === true;
   const serviceType = isOperator ? 'car_wash' : 'home_cleaning';
-  const { catalog: dynamicCatalog } = useDynamicPricing();
+  const { pricing: livePricing, catalog: dynamicCatalog } = useDynamicPricing();
   const catalog = dynamicCatalog[serviceType];
+  const urgentProviderShare = (livePricing.car_wash_urgent || URGENT_CAR_WASH_DEFAULT).providerShare;
   const ServiceIcon = isOperator ? Car : Sparkles;
 
   const roleLabels = {
@@ -1026,7 +1028,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   <p className="mt-1 text-xs text-slate-500">
                     Gain net :{' '}
                     <span className="font-mono font-semibold text-slate-700">
-                      {formatFCFA(catalog.providerShare)}
+                      {isOperator
+                        ? `${formatFCFA(catalog.providerShare)} · ⚡ ${formatFCFA(urgentProviderShare)}`
+                        : formatFCFA(catalog.providerShare)}
                     </span>
                   </p>
                 </div>
@@ -1204,6 +1208,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                       {catalog.name} ·{' '}
                       <span className="font-mono font-bold text-white">
                         +{formatFCFA(catalog.providerShare)}
+                        {isOperator ? ` / ⚡ +${formatFCFA(urgentProviderShare)}` : ''}
                       </span>{' '}
                       net par mission
                     </p>

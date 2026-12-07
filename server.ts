@@ -4208,7 +4208,8 @@ async function fetchLiveHomePricing(): Promise<Record<string, { name: string; cl
     )}/databases/${encodeURIComponent(databaseId)}/documents/settings/pricing`;
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
       signal: AbortSignal.timeout(2500)
     });
     if (!res.ok) return HOME_SERVICE_FIXED_PRICES;
@@ -4303,12 +4304,7 @@ app.post('/api/home-services/checkout', async (req, res) => {
     const liveCatalog = await fetchLiveHomePricing();
     const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
-    const resolvedAmount =
-      cleanBookingId && passedAmount > 0
-        ? passedAmount
-        : catalogItem
-          ? catalogItem.clientPrice
-          : passedAmount;
+    const resolvedAmount = catalogItem ? catalogItem.clientPrice : passedAmount;
     const resolvedServiceName = catalogItem ? catalogItem.name : cleanServiceType || 'Service Dokya';
     const resolvedProviderShare = catalogItem
       ? catalogItem.providerShare
@@ -4492,12 +4488,7 @@ app.post('/api/home-services/verify-payment', async (req, res) => {
     const liveCatalog = await fetchLiveHomePricing();
     const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
-    const resolvedAmount =
-      cleanBookingId && passedAmount > 0
-        ? passedAmount
-        : catalogItem
-          ? catalogItem.clientPrice
-          : passedAmount;
+    const resolvedAmount = catalogItem ? catalogItem.clientPrice : passedAmount;
 
     if ((!catalogItem && resolvedAmount <= 0) || !transactionId || !userId) {
       return res.status(400).json({ paid: false, error: 'Paramètres de vérification invalides.' });

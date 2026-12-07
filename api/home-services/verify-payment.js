@@ -35,7 +35,8 @@ async function fetchLiveHomeServiceCatalog() {
     )}/databases/${encodeURIComponent(databaseId)}/documents/settings/pricing`;
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
       signal: AbortSignal.timeout(2500)
     });
     if (!res.ok) return DEFAULT_HOME_SERVICE_CATALOG;
@@ -191,12 +192,7 @@ export default async function handler(req, res) {
     const liveCatalog = await fetchLiveHomeServiceCatalog();
     const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
-    const resolvedAmount =
-      cleanBookingId && passedAmount > 0
-        ? passedAmount
-        : catalogItem
-          ? catalogItem.clientPrice
-          : passedAmount;
+    const resolvedAmount = catalogItem ? catalogItem.clientPrice : passedAmount;
 
     if ((!catalogItem && resolvedAmount <= 0) || (!transactionId && !token) || !userId) {
       return sendJson(res, 400, {
