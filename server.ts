@@ -46,11 +46,16 @@ function getExpressAdminFirestore() {
     process.env.VITE_FIREBASE_PROJECT_ID ||
     'gen-lang-client-0865957742'
   ).trim();
-  const databaseId = (
+  const envDatabaseId = (
+    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
     process.env.FIREBASE_DATABASE_ID ||
     process.env.FIRESTORE_DATABASE_ID ||
-    'ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976'
+    ''
   ).trim();
+  const databaseId =
+    envDatabaseId && envDatabaseId !== '(default)'
+      ? envDatabaseId
+      : 'ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976';
   const adminAppName = 'dokya-express-admin';
   let adminApp = getAdminApps().find((a) => a.name === adminAppName);
   if (!adminApp) {
@@ -3852,7 +3857,11 @@ app.post('/api/webhooks/moneyfusion', async (req, res) => {
       const fallbackShare = resolvedServiceType === 'home_cleaning' ? 3000 : isUrgent ? 1750 : 1250;
       const fallbackMargin = resolvedServiceType === 'home_cleaning' ? 2000 : isUrgent ? 1250 : 500;
       const providerShare = Math.round(Number(personalInfo.providerShare || metadata.providerShare || 0)) || fallbackShare;
-      const adminMargin = Math.round(Number(personalInfo.adminMargin || metadata.adminMargin || 0)) || fallbackMargin;
+      const rawPersonalMargin = personalInfo.adminMargin ?? metadata.adminMargin;
+      const adminMargin =
+        rawPersonalMargin !== undefined && rawPersonalMargin !== null && Number.isFinite(Number(rawPersonalMargin))
+          ? Math.max(0, Math.round(Number(rawPersonalMargin)))
+          : fallbackMargin;
       const totalAmount = Math.round(Number(validatedAmount || amount || 0)) || providerShare + adminMargin;
 
       await db.collection('transactions').doc(searchId).set(
@@ -4189,18 +4198,26 @@ function extractFirestorePricingNumber(field: any, fallback: number): number {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : fallback;
 }
 
-async function fetchLiveHomePricing(): Promise<Record<string, { name: string; clientPrice: number; providerShare: number; commissionAmount: number }>> {
+async function fetchLiveHomePricing(): Promise<{
+  live: boolean;
+  catalog: Record<string, { name: string; clientPrice: number; providerShare: number; commissionAmount: number }>;
+}> {
   const projectId = (
     process.env.FIREBASE_PROJECT_ID ||
     process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
     process.env.VITE_FIREBASE_PROJECT_ID ||
     'gen-lang-client-0865957742'
   ).trim();
-  const databaseId = (
+  const envDatabaseId = (
+    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
     process.env.FIREBASE_DATABASE_ID ||
     process.env.FIRESTORE_DATABASE_ID ||
-    'ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976'
+    ''
   ).trim();
+  const databaseId =
+    envDatabaseId && envDatabaseId !== '(default)'
+      ? envDatabaseId
+      : 'ai-studio-gnrateurdecvlett-49cc73ad-7657-4218-be85-c050974ca976';
 
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -4208,62 +4225,64 @@ async function fetchLiveHomePricing(): Promise<Record<string, { name: string; cl
     )}/databases/${encodeURIComponent(databaseId)}/documents/settings/pricing`;
     const res = await fetch(url, {
       method: 'GET',
-      cache: 'no-store',
       headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
-      signal: AbortSignal.timeout(2500)
+      signal: AbortSignal.timeout(5000)
     });
-    if (!res.ok) return HOME_SERVICE_FIXED_PRICES;
+    if (!res.ok) return { live: false, catalog: HOME_SERVICE_FIXED_PRICES };
     const json: any = await res.json();
     const fields = json?.fields || {};
     const carFields = fields.car_wash?.mapValue?.fields || {};
     const carUrgentFields = fields.car_wash_urgent?.mapValue?.fields || {};
     const cleanFields = fields.home_cleaning?.mapValue?.fields || {};
     return {
-      car_wash: {
-        name: 'Lavage Auto Mobile',
-        clientPrice:
-          extractFirestorePricingNumber(carFields.clientPrice, HOME_SERVICE_FIXED_PRICES.car_wash.clientPrice) ||
-          HOME_SERVICE_FIXED_PRICES.car_wash.clientPrice,
-        providerShare: extractFirestorePricingNumber(
-          carFields.providerShare,
-          HOME_SERVICE_FIXED_PRICES.car_wash.providerShare
-        ),
-        commissionAmount: extractFirestorePricingNumber(
-          carFields.commissionAmount,
-          HOME_SERVICE_FIXED_PRICES.car_wash.commissionAmount
-        )
-      },
-      car_wash_urgent: {
-        name: 'Lavage Auto Urgent ⚡',
-        clientPrice:
-          extractFirestorePricingNumber(carUrgentFields.clientPrice, HOME_SERVICE_FIXED_PRICES.car_wash_urgent.clientPrice) ||
-          HOME_SERVICE_FIXED_PRICES.car_wash_urgent.clientPrice,
-        providerShare: extractFirestorePricingNumber(
-          carUrgentFields.providerShare,
-          HOME_SERVICE_FIXED_PRICES.car_wash_urgent.providerShare
-        ),
-        commissionAmount: extractFirestorePricingNumber(
-          carUrgentFields.commissionAmount,
-          HOME_SERVICE_FIXED_PRICES.car_wash_urgent.commissionAmount
-        )
-      },
-      home_cleaning: {
-        name: 'Nettoyage Maison',
-        clientPrice:
-          extractFirestorePricingNumber(cleanFields.clientPrice, HOME_SERVICE_FIXED_PRICES.home_cleaning.clientPrice) ||
-          HOME_SERVICE_FIXED_PRICES.home_cleaning.clientPrice,
-        providerShare: extractFirestorePricingNumber(
-          cleanFields.providerShare,
-          HOME_SERVICE_FIXED_PRICES.home_cleaning.providerShare
-        ),
-        commissionAmount: extractFirestorePricingNumber(
-          cleanFields.commissionAmount,
-          HOME_SERVICE_FIXED_PRICES.home_cleaning.commissionAmount
-        )
+      live: true,
+      catalog: {
+        car_wash: {
+          name: 'Lavage Auto Mobile',
+          clientPrice:
+            extractFirestorePricingNumber(carFields.clientPrice, HOME_SERVICE_FIXED_PRICES.car_wash.clientPrice) ||
+            HOME_SERVICE_FIXED_PRICES.car_wash.clientPrice,
+          providerShare: extractFirestorePricingNumber(
+            carFields.providerShare,
+            HOME_SERVICE_FIXED_PRICES.car_wash.providerShare
+          ),
+          commissionAmount: extractFirestorePricingNumber(
+            carFields.commissionAmount,
+            HOME_SERVICE_FIXED_PRICES.car_wash.commissionAmount
+          )
+        },
+        car_wash_urgent: {
+          name: 'Lavage Auto Urgent ⚡',
+          clientPrice:
+            extractFirestorePricingNumber(carUrgentFields.clientPrice, HOME_SERVICE_FIXED_PRICES.car_wash_urgent.clientPrice) ||
+            HOME_SERVICE_FIXED_PRICES.car_wash_urgent.clientPrice,
+          providerShare: extractFirestorePricingNumber(
+            carUrgentFields.providerShare,
+            HOME_SERVICE_FIXED_PRICES.car_wash_urgent.providerShare
+          ),
+          commissionAmount: extractFirestorePricingNumber(
+            carUrgentFields.commissionAmount,
+            HOME_SERVICE_FIXED_PRICES.car_wash_urgent.commissionAmount
+          )
+        },
+        home_cleaning: {
+          name: 'Nettoyage Maison',
+          clientPrice:
+            extractFirestorePricingNumber(cleanFields.clientPrice, HOME_SERVICE_FIXED_PRICES.home_cleaning.clientPrice) ||
+            HOME_SERVICE_FIXED_PRICES.home_cleaning.clientPrice,
+          providerShare: extractFirestorePricingNumber(
+            cleanFields.providerShare,
+            HOME_SERVICE_FIXED_PRICES.home_cleaning.providerShare
+          ),
+          commissionAmount: extractFirestorePricingNumber(
+            cleanFields.commissionAmount,
+            HOME_SERVICE_FIXED_PRICES.home_cleaning.commissionAmount
+          )
+        }
       }
     };
   } catch {
-    return HOME_SERVICE_FIXED_PRICES;
+    return { live: false, catalog: HOME_SERVICE_FIXED_PRICES };
   }
 }
 
@@ -4301,10 +4320,17 @@ app.post('/api/home-services/checkout', async (req, res) => {
       cleanServiceType === 'car_wash' &&
       (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
     const resolvedWashOption = cleanIsUrgent ? 'urgent' : 'standard';
-    const liveCatalog = await fetchLiveHomePricing();
+    const { live: hasLiveCatalog, catalog: liveCatalog } = await fetchLiveHomePricing();
     const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
-    const resolvedAmount = catalogItem ? catalogItem.clientPrice : passedAmount;
+    const resolvedAmount =
+      hasLiveCatalog && catalogItem
+        ? catalogItem.clientPrice
+        : passedAmount >= 100
+          ? passedAmount
+          : catalogItem
+            ? catalogItem.clientPrice
+            : passedAmount;
     const resolvedServiceName = catalogItem ? catalogItem.name : cleanServiceType || 'Service Dokya';
     const resolvedProviderShare = catalogItem
       ? catalogItem.providerShare
@@ -4485,10 +4511,17 @@ app.post('/api/home-services/verify-payment', async (req, res) => {
     const cleanIsUrgent =
       cleanServiceType === 'car_wash' &&
       (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
-    const liveCatalog = await fetchLiveHomePricing();
+    const { live: hasLiveCatalog, catalog: liveCatalog } = await fetchLiveHomePricing();
     const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
-    const resolvedAmount = catalogItem ? catalogItem.clientPrice : passedAmount;
+    const resolvedAmount =
+      hasLiveCatalog && catalogItem
+        ? catalogItem.clientPrice
+        : passedAmount >= 100
+          ? passedAmount
+          : catalogItem
+            ? catalogItem.clientPrice
+            : passedAmount;
 
     if ((!catalogItem && resolvedAmount <= 0) || !transactionId || !userId) {
       return res.status(400).json({ paid: false, error: 'Paramètres de vérification invalides.' });

@@ -78,11 +78,14 @@ function getFirebaseAdminDb() {
     DEFAULT_PROJECT_ID
   ).trim();
 
-  const databaseId = (
+  const envDatabaseId = (
+    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
     process.env.FIREBASE_DATABASE_ID ||
     process.env.FIRESTORE_DATABASE_ID ||
-    DEFAULT_DATABASE_ID
+    ''
   ).trim();
+  const databaseId =
+    envDatabaseId && envDatabaseId !== '(default)' ? envDatabaseId : DEFAULT_DATABASE_ID;
 
   let app = getApps().find((a) => a.name === ADMIN_APP_NAME);
   if (!app) {
@@ -795,9 +798,11 @@ export default async function handler(req, res) {
       const providerShare =
         Math.round(Number(personalInfo.providerShare || metadata.providerShare || 0)) ||
         fallbackEntry.providerShare;
+      const rawPersonalMargin = personalInfo.adminMargin ?? metadata.adminMargin;
       const adminMargin =
-        Math.round(Number(personalInfo.adminMargin || metadata.adminMargin || 0)) ||
-        fallbackEntry.commissionAmount;
+        rawPersonalMargin !== undefined && rawPersonalMargin !== null && Number.isFinite(Number(rawPersonalMargin))
+          ? Math.max(0, Math.round(Number(rawPersonalMargin)))
+          : fallbackEntry.commissionAmount;
       const totalAmount =
         Math.round(Number(verifiedAmount || payloadAmount || 0)) || providerShare + adminMargin;
 

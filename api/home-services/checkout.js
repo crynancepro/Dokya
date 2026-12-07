@@ -38,11 +38,14 @@ async function fetchLiveHomeServiceCatalog() {
     process.env.VITE_FIREBASE_PROJECT_ID ||
     DEFAULT_PROJECT_ID
   ).trim();
-  const databaseId = (
+  const envDatabaseId = (
+    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
     process.env.FIREBASE_DATABASE_ID ||
     process.env.FIRESTORE_DATABASE_ID ||
-    DEFAULT_DATABASE_ID
+    ''
   ).trim();
+  const databaseId =
+    envDatabaseId && envDatabaseId !== '(default)' ? envDatabaseId : DEFAULT_DATABASE_ID;
 
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -50,11 +53,10 @@ async function fetchLiveHomeServiceCatalog() {
     )}/databases/${encodeURIComponent(databaseId)}/documents/settings/pricing`;
     const res = await fetch(url, {
       method: 'GET',
-      cache: 'no-store',
       headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
-      signal: AbortSignal.timeout(2500)
+      signal: AbortSignal.timeout(5000)
     });
-    if (!res.ok) return DEFAULT_HOME_SERVICE_CATALOG;
+    if (!res.ok) return { live: false, catalog: DEFAULT_HOME_SERVICE_CATALOG };
     const json = await res.json();
     const fields = json?.fields || {};
     const carFields = fields.car_wash?.mapValue?.fields || {};
@@ -62,55 +64,58 @@ async function fetchLiveHomeServiceCatalog() {
     const cleanFields = fields.home_cleaning?.mapValue?.fields || {};
 
     return {
-      car_wash: {
-        name: 'Lavage Auto Mobile',
-        clientPrice:
-          extractFirestoreNumber(carFields.clientPrice, DEFAULT_HOME_SERVICE_CATALOG.car_wash.clientPrice) ||
-          DEFAULT_HOME_SERVICE_CATALOG.car_wash.clientPrice,
-        providerShare: extractFirestoreNumber(
-          carFields.providerShare,
-          DEFAULT_HOME_SERVICE_CATALOG.car_wash.providerShare
-        ),
-        commissionAmount: extractFirestoreNumber(
-          carFields.commissionAmount,
-          DEFAULT_HOME_SERVICE_CATALOG.car_wash.commissionAmount
-        )
-      },
-      car_wash_urgent: {
-        name: 'Lavage Auto Urgent ⚡',
-        clientPrice:
-          extractFirestoreNumber(
-            carUrgentFields.clientPrice,
-            DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.clientPrice
-          ) || DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.clientPrice,
-        providerShare: extractFirestoreNumber(
-          carUrgentFields.providerShare,
-          DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.providerShare
-        ),
-        commissionAmount: extractFirestoreNumber(
-          carUrgentFields.commissionAmount,
-          DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.commissionAmount
-        )
-      },
-      home_cleaning: {
-        name: 'Nettoyage Maison',
-        clientPrice:
-          extractFirestoreNumber(
-            cleanFields.clientPrice,
-            DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.clientPrice
-          ) || DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.clientPrice,
-        providerShare: extractFirestoreNumber(
-          cleanFields.providerShare,
-          DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.providerShare
-        ),
-        commissionAmount: extractFirestoreNumber(
-          cleanFields.commissionAmount,
-          DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.commissionAmount
-        )
+      live: true,
+      catalog: {
+        car_wash: {
+          name: 'Lavage Auto Mobile',
+          clientPrice:
+            extractFirestoreNumber(carFields.clientPrice, DEFAULT_HOME_SERVICE_CATALOG.car_wash.clientPrice) ||
+            DEFAULT_HOME_SERVICE_CATALOG.car_wash.clientPrice,
+          providerShare: extractFirestoreNumber(
+            carFields.providerShare,
+            DEFAULT_HOME_SERVICE_CATALOG.car_wash.providerShare
+          ),
+          commissionAmount: extractFirestoreNumber(
+            carFields.commissionAmount,
+            DEFAULT_HOME_SERVICE_CATALOG.car_wash.commissionAmount
+          )
+        },
+        car_wash_urgent: {
+          name: 'Lavage Auto Urgent ⚡',
+          clientPrice:
+            extractFirestoreNumber(
+              carUrgentFields.clientPrice,
+              DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.clientPrice
+            ) || DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.clientPrice,
+          providerShare: extractFirestoreNumber(
+            carUrgentFields.providerShare,
+            DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.providerShare
+          ),
+          commissionAmount: extractFirestoreNumber(
+            carUrgentFields.commissionAmount,
+            DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.commissionAmount
+          )
+        },
+        home_cleaning: {
+          name: 'Nettoyage Maison',
+          clientPrice:
+            extractFirestoreNumber(
+              cleanFields.clientPrice,
+              DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.clientPrice
+            ) || DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.clientPrice,
+          providerShare: extractFirestoreNumber(
+            cleanFields.providerShare,
+            DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.providerShare
+          ),
+          commissionAmount: extractFirestoreNumber(
+            cleanFields.commissionAmount,
+            DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.commissionAmount
+          )
+        }
       }
     };
   } catch {
-    return DEFAULT_HOME_SERVICE_CATALOG;
+    return { live: false, catalog: DEFAULT_HOME_SERVICE_CATALOG };
   }
 }
 
@@ -189,11 +194,18 @@ export default async function handler(req, res) {
       cleanServiceType === 'car_wash' &&
       (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
     const resolvedWashOption = cleanIsUrgent ? 'urgent' : 'standard';
-    const liveCatalog = await fetchLiveHomeServiceCatalog();
+    const { live: hasLiveCatalog, catalog: liveCatalog } = await fetchLiveHomeServiceCatalog();
     const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
 
     const passedAmount = Math.round(Number(amount) || 0);
-    const resolvedAmount = catalogItem ? catalogItem.clientPrice : passedAmount;
+    const resolvedAmount =
+      hasLiveCatalog && catalogItem
+        ? catalogItem.clientPrice
+        : passedAmount >= 100
+          ? passedAmount
+          : catalogItem
+            ? catalogItem.clientPrice
+            : passedAmount;
     const resolvedServiceName = catalogItem ? catalogItem.name : cleanServiceType || 'Service Dokya';
     const resolvedProviderShare = catalogItem
       ? catalogItem.providerShare

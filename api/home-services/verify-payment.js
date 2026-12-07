@@ -23,11 +23,14 @@ async function fetchLiveHomeServiceCatalog() {
     process.env.VITE_FIREBASE_PROJECT_ID ||
     DEFAULT_PROJECT_ID
   ).trim();
-  const databaseId = (
+  const envDatabaseId = (
+    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
     process.env.FIREBASE_DATABASE_ID ||
     process.env.FIRESTORE_DATABASE_ID ||
-    DEFAULT_DATABASE_ID
+    ''
   ).trim();
+  const databaseId =
+    envDatabaseId && envDatabaseId !== '(default)' ? envDatabaseId : DEFAULT_DATABASE_ID;
 
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -35,38 +38,40 @@ async function fetchLiveHomeServiceCatalog() {
     )}/databases/${encodeURIComponent(databaseId)}/documents/settings/pricing`;
     const res = await fetch(url, {
       method: 'GET',
-      cache: 'no-store',
       headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
-      signal: AbortSignal.timeout(2500)
+      signal: AbortSignal.timeout(5000)
     });
-    if (!res.ok) return DEFAULT_HOME_SERVICE_CATALOG;
+    if (!res.ok) return { live: false, catalog: DEFAULT_HOME_SERVICE_CATALOG };
     const json = await res.json();
     const fields = json?.fields || {};
     const carFields = fields.car_wash?.mapValue?.fields || {};
     const carUrgentFields = fields.car_wash_urgent?.mapValue?.fields || {};
     const cleanFields = fields.home_cleaning?.mapValue?.fields || {};
     return {
-      car_wash: {
-        clientPrice: extractFirestoreNumber(
-          carFields.clientPrice,
-          DEFAULT_HOME_SERVICE_CATALOG.car_wash.clientPrice
-        )
-      },
-      car_wash_urgent: {
-        clientPrice: extractFirestoreNumber(
-          carUrgentFields.clientPrice,
-          DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.clientPrice
-        )
-      },
-      home_cleaning: {
-        clientPrice: extractFirestoreNumber(
-          cleanFields.clientPrice,
-          DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.clientPrice
-        )
+      live: true,
+      catalog: {
+        car_wash: {
+          clientPrice: extractFirestoreNumber(
+            carFields.clientPrice,
+            DEFAULT_HOME_SERVICE_CATALOG.car_wash.clientPrice
+          )
+        },
+        car_wash_urgent: {
+          clientPrice: extractFirestoreNumber(
+            carUrgentFields.clientPrice,
+            DEFAULT_HOME_SERVICE_CATALOG.car_wash_urgent.clientPrice
+          )
+        },
+        home_cleaning: {
+          clientPrice: extractFirestoreNumber(
+            cleanFields.clientPrice,
+            DEFAULT_HOME_SERVICE_CATALOG.home_cleaning.clientPrice
+          )
+        }
       }
     };
   } catch {
-    return DEFAULT_HOME_SERVICE_CATALOG;
+    return { live: false, catalog: DEFAULT_HOME_SERVICE_CATALOG };
   }
 }
 
@@ -189,10 +194,17 @@ export default async function handler(req, res) {
     const cleanIsUrgent =
       cleanServiceType === 'car_wash' &&
       (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
-    const liveCatalog = await fetchLiveHomeServiceCatalog();
+    const { live: hasLiveCatalog, catalog: liveCatalog } = await fetchLiveHomeServiceCatalog();
     const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
-    const resolvedAmount = catalogItem ? catalogItem.clientPrice : passedAmount;
+    const resolvedAmount =
+      hasLiveCatalog && catalogItem
+        ? catalogItem.clientPrice
+        : passedAmount >= 100
+          ? passedAmount
+          : catalogItem
+            ? catalogItem.clientPrice
+            : passedAmount;
 
     if ((!catalogItem && resolvedAmount <= 0) || (!transactionId && !token) || !userId) {
       return sendJson(res, 400, {
