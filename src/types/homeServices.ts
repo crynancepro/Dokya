@@ -3,6 +3,7 @@ export type HomeServiceRole = 'client' | 'operator' | 'cleaner' | 'admin';
 export type HomeServiceType = 'car_wash' | 'home_cleaning';
 
 export type ServiceOrderStatus =
+  | 'pending'
   | 'paid_pending_dispatch'
   | 'accepted'
   | 'arrived'
@@ -191,6 +192,9 @@ export interface HomeUserAccount {
   totalReviews?: number;
   ratingSum?: number;
   lastRatedOrderId?: string;
+  vehiclePlate?: string;
+  vehicleModel?: string;
+  vehiclePhotoBase64?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -222,6 +226,9 @@ export interface ServiceOrder {
   isUrgent?: boolean;
   washOption?: 'standard' | 'urgent';
   serviceDetail?: string;
+  vehiclePlate?: string;
+  vehicleModel?: string;
+  vehiclePhotoBase64?: string;
   scheduledAt?: string;
   scheduledDate?: string;
   scheduledTime?: string;
@@ -230,7 +237,7 @@ export interface ServiceOrder {
   commissionAmount: number;
   status: ServiceOrderStatus;
   hasPaidOnline: boolean;
-  paymentStatus?: 'pending' | 'paid' | 'refunded';
+  paymentStatus?: 'unpaid' | 'pending' | 'paid' | 'refunded';
   escrowStatus?: 'pending' | 'held' | 'released' | 'refunded';
   payoutDone?: boolean;
   paymentMethod: string;

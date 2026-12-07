@@ -138,6 +138,22 @@ function toIsoDate(value: any, fallback: string): string {
   return fallback;
 }
 
+function requireAuthenticatedUser(expectedUid?: string): FirebaseUser {
+  const current = auth.currentUser;
+  if (!current || (expectedUid && current.uid !== expectedUid)) {
+    throw new Error('Votre session a expiré. Veuillez vous reconnecter.');
+  }
+  return current;
+}
+
+function requireAdminUser(): FirebaseUser {
+  const current = auth.currentUser;
+  if (!current || !isAdminEmail(current.email)) {
+    throw new Error('Session administrateur expirée. Veuillez vous reconnecter.');
+  }
+  return current;
+}
+
 export async function checkUserRegistrationPinStatus(uid: string): Promise<{
   exists: boolean;
   hasSecretPin: boolean;
@@ -162,8 +178,12 @@ export async function ensureHomeUserAccount(
     displayName?: string;
     phone?: string;
     secretPin?: string;
+    vehiclePlate?: string;
   }
 ): Promise<HomeUserAccount> {
+  if (!auth.currentUser || auth.currentUser.uid !== firebaseUser.uid) {
+    throw new Error('Session utilisateur interrompue. Veuillez vous reconnecter.');
+  }
   const userRef = doc(db, 'users', firebaseUser.uid);
   const nowIso = new Date().toISOString();
   const isAdmin = isAdminEmail(firebaseUser.email);
@@ -186,6 +206,7 @@ export async function ensureHomeUserAccount(
         firebaseUser.email?.split('@')[0] ||
         'Utilisateur Dokya';
       const resolvedPhone = options?.phone?.trim() || firebaseUser.phoneNumber || '';
+      const resolvedPlate = (options?.vehiclePlate || '').trim().toUpperCase().slice(0, 40);
 
       const newUser: HomeUserAccount & { secretPin?: string } = {
         uid: firebaseUser.uid,
@@ -196,6 +217,7 @@ export async function ensureHomeUserAccount(
         phone: resolvedPhone,
         role: assignedRole,
         ...(hashedSecretPin ? { secretPin: hashedSecretPin, hasSecretPin: true } : { hasSecretPin: false }),
+        ...(resolvedPlate ? { vehiclePlate: resolvedPlate } : {}),
         isOnline: false,
         isAvailable: false,
         currentNeighborhood: '',
@@ -232,6 +254,10 @@ export async function ensureHomeUserAccount(
       firebaseUser.email?.split('@')[0] ||
       'Utilisateur Dokya';
     const resolvedPhone = options?.phone?.trim() || data.phoneNumber || data.phone || firebaseUser.phoneNumber || '';
+
+    const resolvedPlate =
+      (options?.vehiclePlate || '').trim().toUpperCase().slice(0, 40) ||
+      (typeof data.vehiclePlate === 'string' ? data.vehiclePlate : '');
 
     // Force role: 'admin' in Firestore for the sole authorized Super-Admin email
     if (isAdmin && (data.role !== 'admin' || !data.isApproved || !data.isCertified)) {
@@ -273,6 +299,7 @@ export async function ensureHomeUserAccount(
           displayName: resolvedName,
           phoneNumber: resolvedPhone,
           phone: resolvedPhone,
+          ...(resolvedPlate ? { vehiclePlate: resolvedPlate } : {}),
           ...(hashedSecretPin && !data.secretPin ? { secretPin: hashedSecretPin, hasSecretPin: true } : {}),
           updatedAt: nowIso
         });
@@ -286,6 +313,12 @@ export async function ensureHomeUserAccount(
         hasSecretPin: true,
         ...(resolvedName ? { fullName: resolvedName, displayName: resolvedName } : {}),
         ...(resolvedPhone ? { phoneNumber: resolvedPhone, phone: resolvedPhone } : {}),
+        ...(resolvedPlate ? { vehiclePlate: resolvedPlate } : {}),
+        updatedAt: nowIso
+      });
+    } else if (options?.vehiclePlate?.trim() && options.vehiclePlate.trim().toUpperCase() !== (data.vehiclePlate || '')) {
+      await updateDoc(userRef, {
+        vehiclePlate: options.vehiclePlate.trim().toUpperCase().slice(0, 40),
         updatedAt: nowIso
       });
     }
@@ -315,6 +348,9 @@ export async function ensureHomeUserAccount(
       totalReviews: typeof data.totalReviews === 'number' ? data.totalReviews : 0,
       ratingSum: typeof data.ratingSum === 'number' ? data.ratingSum : 0,
       lastRatedOrderId: data.lastRatedOrderId,
+      vehiclePlate: resolvedPlate || undefined,
+      vehicleModel: typeof data.vehicleModel === 'string' ? data.vehicleModel : undefined,
+      vehiclePhotoBase64: typeof data.vehiclePhotoBase64 === 'string' ? data.vehiclePhotoBase64 : undefined,
       createdAt: toIsoDate(data.createdAt, nowIso),
       updatedAt: toIsoDate(data.updatedAt, nowIso)
     };
@@ -373,6 +409,9 @@ export function subscribeToCurrentUserAccount(
         totalReviews: typeof data.totalReviews === 'number' ? data.totalReviews : 0,
         ratingSum: typeof data.ratingSum === 'number' ? data.ratingSum : 0,
         lastRatedOrderId: data.lastRatedOrderId,
+        vehiclePlate: typeof data.vehiclePlate === 'string' ? data.vehiclePlate : undefined,
+        vehicleModel: typeof data.vehicleModel === 'string' ? data.vehicleModel : undefined,
+        vehiclePhotoBase64: typeof data.vehiclePhotoBase64 === 'string' ? data.vehiclePhotoBase64 : undefined,
         createdAt: toIsoDate(data.createdAt, nowIso),
         updatedAt: toIsoDate(data.updatedAt, nowIso)
       });
@@ -388,6 +427,7 @@ export async function saveUserSecretPin(
   rawPin: string,
   extra?: { fullName?: string; phoneNumber?: string; currentPin?: string }
 ): Promise<void> {
+  requireAuthenticatedUser(uid);
   if (!isValidSecretPin(rawPin)) {
     throw new Error('Le code secret doit contenir exactement 4 chiffres numériques.');
   }
@@ -446,6 +486,7 @@ export async function saveUserSecretPin(
 }
 
 export async function toggleProviderOnlineStatus(uid: string, isOnline: boolean): Promise<void> {
+  requireAuthenticatedUser(uid);
   const path = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
@@ -467,6 +508,21 @@ export async function updateProviderLiveLocation(
     isAvailable?: boolean;
   }
 ): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    return;
+  }
+  if (
+    typeof params.lat !== 'number' ||
+    !Number.isFinite(params.lat) ||
+    params.lat < -90 ||
+    params.lat > 90 ||
+    typeof params.lng !== 'number' ||
+    !Number.isFinite(params.lng) ||
+    params.lng < -180 ||
+    params.lng > 180
+  ) {
+    return;
+  }
   const path = `users/${uid}`;
   const nowIso = new Date().toISOString();
   const cleanNeighborhood = (params.neighborhood || '').trim().slice(0, 160) || 'Position détectée';
@@ -487,6 +543,7 @@ export async function updateProviderLiveLocation(
 }
 
 export async function updateUserPhoneAndName(uid: string, displayName: string, phone: string): Promise<void> {
+  requireAuthenticatedUser(uid);
   const path = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
@@ -494,6 +551,39 @@ export async function updateUserPhoneAndName(uid: string, displayName: string, p
       displayName: displayName.trim(),
       phoneNumber: phone.trim(),
       phone: phone.trim(),
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateClientVehicleProfile(
+  uid: string,
+  params: {
+    vehiclePlate: string;
+    vehicleModel: string;
+    vehiclePhotoBase64?: string;
+  }
+): Promise<void> {
+  requireAuthenticatedUser(uid);
+  const cleanPlate = params.vehiclePlate.trim().toUpperCase().slice(0, 40);
+  const cleanModel = params.vehicleModel.trim().slice(0, 120);
+  const cleanPhoto =
+    typeof params.vehiclePhotoBase64 === 'string' ? params.vehiclePhotoBase64.trim() : undefined;
+
+  if (cleanPhoto !== undefined && cleanPhoto !== '') {
+    if (!cleanPhoto.startsWith('data:image/jpeg;base64,') || cleanPhoto.length > 350000) {
+      throw new Error('La photo du véhicule est invalide ou dépasse la taille maximale autorisée.');
+    }
+  }
+
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      vehiclePlate: cleanPlate,
+      vehicleModel: cleanModel,
+      ...(cleanPhoto !== undefined ? { vehiclePhotoBase64: cleanPhoto } : {}),
       updatedAt: new Date().toISOString()
     });
   } catch (err) {
@@ -516,13 +606,17 @@ export async function createPaidServiceOrder(params: {
   serviceType: HomeServiceType;
   isUrgent?: boolean;
   serviceDetail?: string;
+  vehiclePlate?: string;
+  vehicleModel?: string;
+  vehiclePhotoBase64?: string;
   scheduledAt?: string;
   scheduledDate?: string;
   scheduledTime?: string;
   hasPaidOnline?: boolean;
-  paymentMethod: string;
-  paymentRef: string;
+  paymentMethod?: string;
+  paymentRef?: string;
 }): Promise<{ orderId: string }> {
+  requireAuthenticatedUser(params.clientId);
   if (
     typeof params.clientLat !== 'number' ||
     !Number.isFinite(params.clientLat) ||
@@ -535,8 +629,8 @@ export async function createPaidServiceOrder(params: {
   }
 
   const livePricing = await getLivePricingConfig();
-  const paidOnline = params.hasPaidOnline !== false;
-  if (!paidOnline && !isServiceAvailableInConfig(livePricing, params.serviceType)) {
+  const paidOnline = params.hasPaidOnline === true;
+  if (!isServiceAvailableInConfig(livePricing, params.serviceType)) {
     throw new Error(
       livePricing.maintenance_message || DEFAULT_MAINTENANCE_MESSAGE
     );
@@ -556,6 +650,20 @@ export async function createPaidServiceOrder(params: {
   const cleanAddress = params.address.trim();
   const cleanLandmark = (params.landmark || '').trim();
   const googleMapsLink = buildGoogleMapsSearchLink(params.clientLat, params.clientLng);
+  const cleanVehiclePlate =
+    params.serviceType === 'car_wash'
+      ? (params.vehiclePlate || '').trim().toUpperCase().slice(0, 40)
+      : '';
+  const cleanVehicleModel =
+    params.serviceType === 'car_wash'
+      ? (params.vehicleModel || params.serviceDetail || '').trim().slice(0, 120)
+      : '';
+  const rawPhoto =
+    params.serviceType === 'car_wash' && typeof params.vehiclePhotoBase64 === 'string'
+      ? params.vehiclePhotoBase64.trim()
+      : '';
+  const cleanVehiclePhoto =
+    rawPhoto.startsWith('data:image/jpeg;base64,') && rawPhoto.length <= 350000 ? rawPhoto : '';
 
   const orderRef = doc(db, 'service_orders', orderId);
   const txLedgerRef = doc(db, 'transactions', orderId);
@@ -584,21 +692,27 @@ export async function createPaidServiceOrder(params: {
     serviceName: effectiveServiceName,
     isUrgent,
     washOption,
-    serviceDetail: params.serviceDetail?.trim() || (params.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
+    serviceDetail:
+      params.serviceDetail?.trim() ||
+      cleanVehicleModel ||
+      (params.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
+    ...(cleanVehiclePlate ? { vehiclePlate: cleanVehiclePlate } : {}),
+    ...(cleanVehicleModel ? { vehicleModel: cleanVehicleModel } : {}),
+    ...(cleanVehiclePhoto ? { vehiclePhotoBase64: cleanVehiclePhoto } : {}),
     scheduledAt: params.scheduledAt?.trim() || 'Dès que possible',
     ...(params.scheduledDate?.trim() ? { scheduledDate: params.scheduledDate.trim() } : {}),
     ...(params.scheduledTime?.trim() ? { scheduledTime: params.scheduledTime.trim() } : {}),
     totalAmount: effectivePricing.clientPrice,
     providerShare: effectivePricing.providerShare,
     commissionAmount: effectivePricing.commissionAmount,
-    status: 'paid_pending_dispatch',
+    status: paidOnline ? 'paid_pending_dispatch' : 'pending',
     hasPaidOnline: paidOnline,
-    paymentStatus: paidOnline ? 'paid' : 'pending',
+    paymentStatus: paidOnline ? 'paid' : 'unpaid',
     escrowStatus: paidOnline ? 'held' : 'pending',
     payoutDone: false,
     rated: false,
-    paymentMethod: params.paymentMethod,
-    paymentRef: params.paymentRef,
+    paymentMethod: params.paymentMethod || 'Wave / Orange Money (après acceptation)',
+    paymentRef: params.paymentRef || 'UNPAID_AFTER_ACCEPT',
     ...(paidOnline ? { paidAt: nowIso } : {}),
     providerId: null,
     providerName: null,
@@ -659,6 +773,7 @@ export async function savePendingOrderCheckoutRef(
     pendingPaymentMethod?: string;
   }
 ): Promise<void> {
+  if (!auth.currentUser) return;
   const cleanToken = String(params.pendingPaymentToken || '').trim();
   const cleanTxId = String(params.pendingTxId || '').trim();
   const cleanMethod = String(params.pendingPaymentMethod || '').trim();
@@ -680,6 +795,7 @@ export async function confirmPendingOrderOnlinePayment(
   orderId: string,
   params: { paymentMethod: string; paymentRef: string }
 ): Promise<void> {
+  requireAuthenticatedUser();
   const orderRef = doc(db, 'service_orders', orderId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
   const txLedgerRef = doc(db, 'transactions', orderId);
@@ -777,9 +893,12 @@ export async function confirmPendingOrderOnlinePayment(
         });
 
         if (assignedProviderId) {
+          const exactShareAmount = typeof order.providerShare === 'number' && Number.isFinite(order.providerShare)
+            ? order.providerShare
+            : shareAmount;
           tx.update(doc(db, 'users', assignedProviderId), {
-            walletBalance: increment(shareAmount),
-            totalEarned: increment(shareAmount),
+            walletBalance: increment(exactShareAmount),
+            totalEarned: increment(exactShareAmount),
             lastCreditedOrderId: orderId,
             updatedAt: nowIso
           });
@@ -853,7 +972,7 @@ export function subscribeToAvailableProviderOrders(
   const q = query(
     collection(db, 'service_orders'),
     where('serviceType', '==', serviceType),
-    where('status', '==', 'paid_pending_dispatch'),
+    where('status', 'in', ['pending', 'paid_pending_dispatch']),
     limit(50)
   );
   return onSnapshot(
@@ -894,6 +1013,9 @@ export function subscribeToProviderAssignedOrders(
             landmark: _lm,
             googleMapsLink: _gml,
             location: _loc,
+            vehiclePlate: _vp,
+            vehicleModel: _vm,
+            vehiclePhotoBase64: _vphoto,
             beforePhotoUrl: _beforePhoto,
             afterPhotoUrl: _afterPhoto,
             arrivalVideoUrl: _arrivalVideo,
@@ -927,6 +1049,7 @@ export async function acceptServiceOrder(
   orderId: string,
   provider: { uid: string; displayName: string; phone: string }
 ): Promise<void> {
+  requireAuthenticatedUser(provider.uid);
   const orderRef = doc(db, 'service_orders', orderId);
   const providerRef = doc(db, 'users', provider.uid);
   const nowIso = new Date().toISOString();
@@ -954,7 +1077,7 @@ export async function acceptServiceOrder(
       ) {
         throw new Error('Cette mission ne correspond pas à votre rôle de prestataire.');
       }
-      if (data.status !== 'paid_pending_dispatch' || data.providerId) {
+      if ((data.status !== 'pending' && data.status !== 'paid_pending_dispatch') || data.providerId) {
         throw new Error('Cette mission vient déjà d’être acceptée par un autre prestataire.');
       }
       tx.update(orderRef, {
@@ -984,6 +1107,7 @@ export async function acceptServiceOrder(
 
 // ÉTAPE 1 : Le prestataire confirme son arrivée sur place
 export async function markProviderArrived(orderId: string): Promise<void> {
+  requireAuthenticatedUser();
   const nowIso = new Date().toISOString();
   try {
     await updateDoc(doc(db, 'service_orders', orderId), {
@@ -998,6 +1122,7 @@ export async function markProviderArrived(orderId: string): Promise<void> {
 
 // ÉTAPE 2 : Démarrer le service + Chronomètre en direct
 export async function startProviderService(orderId: string): Promise<void> {
+  requireAuthenticatedUser();
   const orderRef = doc(db, 'service_orders', orderId);
   const nowIso = new Date().toISOString();
   try {
@@ -1027,6 +1152,7 @@ export async function completeMissionAndReleaseEscrow(
   orderId: string,
   providerId: string
 ): Promise<{ creditedAmount: number; isPaidOnline: boolean; durationSeconds: number }> {
+  requireAuthenticatedUser(providerId);
   const orderRef = doc(db, 'service_orders', orderId);
   const providerRef = doc(db, 'users', providerId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
@@ -1054,12 +1180,14 @@ export async function completeMissionAndReleaseEscrow(
 
       const isPaidOnline =
         order.paymentStatus === 'paid' ||
-        (order.hasPaidOnline !== false && order.paymentStatus !== 'pending');
+        (order.hasPaidOnline === true &&
+          order.paymentStatus !== 'unpaid' &&
+          order.paymentStatus !== 'pending');
 
       if (!isPaidOnline) {
         tx.update(orderRef, {
           status: 'completed',
-          paymentStatus: order.paymentStatus || 'pending',
+          paymentStatus: order.paymentStatus === 'pending' ? 'pending' : 'unpaid',
           escrowStatus: 'pending',
           payoutDone: false,
           durationSeconds,
@@ -1171,6 +1299,7 @@ export async function submitOrderRating(params: {
   rating: number;
   reviewTags: string[];
 }): Promise<{ averageRating: number | null; totalReviews: number }> {
+  requireAuthenticatedUser(params.clientId);
   const safeRating = Math.round(Number(params.rating) || 0);
   if (safeRating < 1 || safeRating > 5) {
     throw new Error('Veuillez sélectionner une note entre 1 et 5 étoiles.');
@@ -1279,6 +1408,7 @@ export async function submitWithdrawalRequest(params: {
   destination: string;
   secretPin: string;
 }): Promise<string> {
+  requireAuthenticatedUser(params.providerId);
   const numericAmount = Math.round(Number(params.amount) || 0);
   if (numericAmount < 1000) {
     throw new Error('Le montant minimum de retrait est de 1 000 FCFA.');
@@ -1408,6 +1538,9 @@ export function subscribeToAllUsers(onData: (users: HomeUserAccount[]) => void):
           totalReviews: typeof data.totalReviews === 'number' ? data.totalReviews : 0,
           ratingSum: typeof data.ratingSum === 'number' ? data.ratingSum : 0,
           referralCode: data.referralCode,
+          vehiclePlate: typeof data.vehiclePlate === 'string' ? data.vehiclePlate : undefined,
+          vehicleModel: typeof data.vehicleModel === 'string' ? data.vehicleModel : undefined,
+          vehiclePhotoBase64: typeof data.vehiclePhotoBase64 === 'string' ? data.vehiclePhotoBase64 : undefined,
           createdAt: toIsoDate(data.createdAt, new Date().toISOString()),
           updatedAt: toIsoDate(data.updatedAt, new Date().toISOString())
         });
@@ -1529,6 +1662,7 @@ export async function adminToggleProviderCertification(
   providerId: string,
   isCertified: boolean
 ): Promise<void> {
+  requireAdminUser();
   try {
     await updateDoc(doc(db, 'users', providerId), {
       isCertified,
@@ -1545,6 +1679,7 @@ export async function adminToggleProviderApproval(providerId: string, isApproved
 }
 
 export async function adminToggleProviderSuspension(providerId: string, isSuspended: boolean): Promise<void> {
+  requireAdminUser();
   try {
     await updateDoc(doc(db, 'users', providerId), {
       isSuspended,
@@ -1563,6 +1698,7 @@ export async function adminAdjustProviderBalance(params: {
   reason: string;
   adminEmail: string;
 }): Promise<number> {
+  requireAdminUser();
   const delta = Math.abs(Math.round(Number(params.amount) || 0));
   if (delta <= 0) throw new Error('Le montant doit être supérieur à 0 FCFA.');
 
@@ -1599,6 +1735,7 @@ export async function adminAdjustProviderBalance(params: {
 }
 
 export async function adminMarkWithdrawalPaid(withdrawalId: string, adminEmail: string): Promise<void> {
+  requireAdminUser();
   const ref = doc(db, 'withdrawal_requests', withdrawalId);
   const nowIso = new Date().toISOString();
   try {
@@ -1623,6 +1760,7 @@ export async function adminRejectWithdrawalAndRefund(
   adminEmail: string,
   reason = 'Demande rejetée par l’administrateur'
 ): Promise<void> {
+  requireAdminUser();
   const wRef = doc(db, 'withdrawal_requests', withdrawalId);
   const nowIso = new Date().toISOString();
   try {
@@ -1656,6 +1794,7 @@ export async function adminRejectWithdrawalAndRefund(
 }
 
 export async function adminDeleteUserAccount(userId: string): Promise<void> {
+  requireAdminUser();
   if (!userId) throw new Error('Identifiant utilisateur invalide.');
   if (auth.currentUser?.uid === userId) {
     throw new Error('Impossible de supprimer votre propre compte administrateur.');
@@ -1668,6 +1807,7 @@ export async function adminDeleteUserAccount(userId: string): Promise<void> {
 }
 
 export async function adminForceValidateOrder(orderId: string, adminEmail: string): Promise<void> {
+  requireAdminUser();
   const orderRef = doc(db, 'service_orders', orderId);
   const revenueRef = doc(db, 'platform_revenues', orderId);
   const txLedgerRef = doc(db, 'transactions', orderId);
@@ -1777,6 +1917,7 @@ export async function adminCancelAndRefundOrder(
   adminEmail: string,
   reason = 'Annulation et remboursement par l’administrateur'
 ): Promise<void> {
+  requireAdminUser();
   const orderRef = doc(db, 'service_orders', orderId);
   const nowIso = new Date().toISOString();
   try {
@@ -1807,6 +1948,7 @@ export async function adminAssignOrderToProvider(params: {
   providerId: string;
   adminEmail: string;
 }): Promise<{ providerName: string }> {
+  requireAdminUser();
   const orderRef = doc(db, 'service_orders', params.orderId);
   const providerRef = doc(db, 'users', params.providerId);
   const txLedgerRef = doc(db, 'transactions', params.orderId);
@@ -1828,7 +1970,7 @@ export async function adminAssignOrderToProvider(params: {
       const order = orderSnap.data() as ServiceOrder;
       const provider = providerSnap.data() as Partial<HomeUserAccount>;
 
-      if (order.status !== 'paid_pending_dispatch') {
+      if (order.status !== 'pending' && order.status !== 'paid_pending_dispatch') {
         throw new Error('Cette commande a déjà été assignée. Utilisez la réaffectation.');
       }
       if (provider.isSuspended) {
@@ -1901,6 +2043,7 @@ export async function adminReassignOrderProvider(params: {
   newProviderId: string;
   adminEmail: string;
 }): Promise<{ newProviderName: string; previousProviderName: string | null }> {
+  requireAdminUser();
   const orderRef = doc(db, 'service_orders', params.orderId);
   const newProviderRef = doc(db, 'users', params.newProviderId);
   const txLedgerRef = doc(db, 'transactions', params.orderId);
@@ -2044,7 +2187,7 @@ export function subscribeToProviderAlerts(
 }
 
 export async function markProviderAlertRead(alertId: string): Promise<void> {
-  if (!alertId) return;
+  if (!alertId || !auth.currentUser) return;
   try {
     await updateDoc(doc(db, 'provider_alerts', alertId), {
       read: true,
@@ -2192,6 +2335,7 @@ export async function adminUpdatePricingConfig(
     >,
   adminEmail: string
 ): Promise<DynamicPricingConfig> {
+  requireAdminUser();
   const validateEntry = (label: string, entry: ServicePricingEntry): ServicePricingEntry => {
     const clientPrice = Math.round(Number(entry.clientPrice));
     const providerShare = Math.round(Number(entry.providerShare));
@@ -2323,6 +2467,7 @@ export async function adminUpdateServiceAvailability(
   },
   adminEmail: string
 ): Promise<DynamicPricingConfig> {
+  requireAdminUser();
   const current = await getLivePricingConfig();
   const nextMessage =
     typeof params.maintenance_message === 'string'

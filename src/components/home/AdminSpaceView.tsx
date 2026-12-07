@@ -89,6 +89,10 @@ type UserRoleFilter = 'all' | 'client' | 'operator' | 'cleaner';
 type OrderTabFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'disputes';
 
 const STATUS_LABELS: Record<ServiceOrder['status'], { label: string; colorClass: string }> = {
+  pending: {
+    label: 'En attente de prestataire',
+    colorClass: 'text-amber-700'
+  },
   paid_pending_dispatch: {
     label: 'Disponible · À assigner',
     colorClass: 'text-amber-700'
@@ -316,21 +320,31 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   }, [providers, directoryRoleFilter]);
 
   const stats = useMemo(() => {
-    const validOrders = orders.filter((o) => o.status !== 'cancelled_refunded' && o.hasPaidOnline !== false);
+    const isPaidOrder = (o: ServiceOrder) =>
+      o.paymentStatus === 'paid' ||
+      (o.hasPaidOnline === true &&
+        o.paymentStatus !== 'unpaid' &&
+        o.paymentStatus !== 'pending');
+    const validOrders = orders.filter(
+      (o) => o.status !== 'cancelled_refunded' && isPaidOrder(o)
+    );
     const totalCollectedClients = validOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0);
 
-    const escrowOrders = orders.filter(
+    const escrowOrders = validOrders.filter(
       (o) =>
-        o.hasPaidOnline !== false &&
-        (o.status === 'paid_pending_dispatch' ||
-          o.status === 'accepted' ||
-          o.status === 'arrived' ||
-          o.status === 'in_progress')
+        o.status === 'pending' ||
+        o.status === 'paid_pending_dispatch' ||
+        o.status === 'accepted' ||
+        o.status === 'arrived' ||
+        o.status === 'in_progress'
     );
     const escrowAmount = escrowOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0);
-    const pendingDispatchCount = orders.filter((o) => o.status === 'paid_pending_dispatch').length;
+    const pendingDispatchCount = orders.filter(
+      (o) => o.status === 'pending' || o.status === 'paid_pending_dispatch'
+    ).length;
     const activeOrdersCount = orders.filter(
       (o) =>
+        o.status === 'pending' ||
         o.status === 'paid_pending_dispatch' ||
         o.status === 'accepted' ||
         o.status === 'arrived' ||
@@ -358,7 +372,7 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
     );
     const homeCleaningOrders = validOrders.filter((o) => o.serviceType === 'home_cleaning');
     const disputesCount = orders.filter(
-      (o) => o.status === 'cancelled_refunded' || o.hasPaidOnline === false || Boolean(o.refundReason)
+      (o) => o.status === 'cancelled_refunded' || Boolean(o.refundReason)
     ).length;
 
     return {
@@ -416,7 +430,13 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
       if (orderServiceFilter !== 'all' && o.serviceType !== orderServiceFilter) return false;
-      if (orderFilter === 'pending' && o.status !== 'paid_pending_dispatch') return false;
+      if (
+        orderFilter === 'pending' &&
+        o.status !== 'pending' &&
+        o.status !== 'paid_pending_dispatch'
+      ) {
+        return false;
+      }
       if (
         orderFilter === 'in_progress' &&
         o.status !== 'accepted' &&
@@ -429,7 +449,6 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
       if (
         orderFilter === 'disputes' &&
         o.status !== 'cancelled_refunded' &&
-        o.hasPaidOnline !== false &&
         !o.refundReason
       ) {
         return false;
@@ -2290,7 +2309,8 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                               <span className="font-bold text-slate-900">{order.serviceName}</span>
                               {order.serviceDetail && (
                                 <span className="text-xs font-medium text-slate-500">
-                                  ({order.serviceDetail})
+                                  ({order.serviceDetail}
+                                  {order.vehiclePlate ? ` · ${order.vehiclePlate}` : ''})
                                 </span>
                               )}
                               {order.isUrgent && (
@@ -2304,10 +2324,21 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                               </span>
                               <span
                                 className={`text-xs font-bold ${
-                                  order.hasPaidOnline !== false ? 'text-emerald-700' : 'text-orange-600'
+                                  order.paymentStatus === 'paid' ||
+                                  (order.hasPaidOnline === true &&
+                                    order.paymentStatus !== 'unpaid' &&
+                                    order.paymentStatus !== 'pending')
+                                    ? 'text-emerald-700'
+                                    : 'text-orange-600'
                                 }`}
                               >
-                                · {order.hasPaidOnline !== false ? 'Séquestre OK' : 'Paiement en attente'}
+                                ·{' '}
+                                {order.paymentStatus === 'paid' ||
+                                (order.hasPaidOnline === true &&
+                                  order.paymentStatus !== 'unpaid' &&
+                                  order.paymentStatus !== 'pending')
+                                  ? 'Payée · Séquestre OK'
+                                  : 'Paiement Wave/OM en attente'}
                               </span>
                             </div>
                             <p className="text-sm text-slate-700 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -2452,8 +2483,8 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Admin Dispatching (status === 'paid_pending_dispatch') */}
-                      {order.status === 'paid_pending_dispatch' && (
+                      {/* Admin Dispatching (status === 'pending' | 'paid_pending_dispatch') */}
+                      {(order.status === 'pending' || order.status === 'paid_pending_dispatch') && (
                         <div className="rounded-2xl bg-sky-50/80 border border-sky-200/80 p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
                           <div className="text-xs font-bold text-[#0F2758] flex items-center gap-2">
                             <UserPlus className="w-4 h-4 text-[#0052D4] shrink-0" />

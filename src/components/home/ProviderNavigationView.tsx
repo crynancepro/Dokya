@@ -311,7 +311,9 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
 
   const isPaidOnline =
     mission.paymentStatus === 'paid' ||
-    (mission.hasPaidOnline !== false && mission.paymentStatus !== 'pending');
+    (mission.hasPaidOnline === true &&
+      mission.paymentStatus !== 'unpaid' &&
+      mission.paymentStatus !== 'pending');
 
   const currentStepNumber =
     mission.status === 'accepted'
@@ -374,7 +376,7 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
       ) : (
         <div className="bg-orange-500 text-white px-4 py-2.5 pt-safe text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm z-20">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>Paiement en attente du client · Gain +{formatFCFA(mission.providerShare)} crédité dès confirmation</span>
+          <span>En attente du paiement Wave/Orange Money du client · +{formatFCFA(mission.providerShare)} crédités dès validation</span>
         </div>
       )}
 
@@ -459,6 +461,33 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
               </div>
             )}
           </div>
+
+          {!isPrivacyLocked && mission.serviceType === 'car_wash' && (
+            <div className="rounded-xl bg-sky-50/80 border border-sky-200 p-3 flex items-center gap-3">
+              {mission.vehiclePhotoBase64 ? (
+                <img
+                  src={mission.vehiclePhotoBase64}
+                  alt={mission.vehicleModel || mission.serviceDetail || 'Véhicule client'}
+                  className="w-20 h-14 rounded-lg object-cover border border-sky-200 bg-white shrink-0"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-lg bg-white border border-sky-200 text-[#0052D4] flex items-center justify-center shrink-0">
+                  <Car className="w-5 h-5" />
+                </div>
+              )}
+              <div className="min-w-0 flex-1 text-xs space-y-0.5">
+                <p className="font-extrabold text-slate-900 truncate">
+                  {mission.clientName} ·{' '}
+                  <span className="font-mono text-[#0052D4]">
+                    {mission.vehiclePlate || 'Matricule non renseigné'}
+                  </span>
+                </p>
+                <p className="text-slate-600 truncate">
+                  Modèle : {mission.vehicleModel || mission.serviceDetail || 'Standard'}
+                </p>
+              </div>
+            </div>
+          )}
 
           {!isPrivacyLocked && (mission.location?.neighborhood || mission.neighborhood || mission.location?.address || mission.address) && (() => {
             const navNeighborhood = mission.location?.neighborhood || mission.neighborhood;

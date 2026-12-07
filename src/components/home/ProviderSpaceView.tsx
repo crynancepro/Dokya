@@ -76,6 +76,7 @@ import {
   stopLoopingMissionAlert,
   unlockAlertAudio
 } from '../../lib/providerAlerts';
+import { auth } from '../../lib/firebase';
 import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { PIN_REGEX, isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
@@ -194,12 +195,21 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   const alertedOrderIdsRef = useRef<Set<string>>(new Set());
   const seenAdminAlertIdsRef = useRef<Set<string>>(new Set());
   const gpsInitAttemptedRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
   const prevWalletBalanceRef = useRef<number>(account.walletBalance);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const isRealProviderAccount = account.role === 'operator' || account.role === 'cleaner';
 
   const syncProviderGpsLocation = async (explicitIsAvailable?: boolean) => {
-    if (!isRealProviderAccount) return;
+    if (!isRealProviderAccount || account.isSuspended) return;
+    if (!auth.currentUser || auth.currentUser.uid !== account.uid) return;
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGeoSyncState('error');
       setGeoErrorNote('Géolocalisation non prise en charge sur cet appareil.');
@@ -211,6 +221,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, HIGH_ACCURACY_GEO_OPTIONS);
       });
+      if (!isMountedRef.current || !auth.currentUser || auth.currentUser.uid !== account.uid) {
+        return;
+      }
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
       let neighborhood = account.currentNeighborhood || 'Position détectée';
@@ -222,15 +235,24 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       } catch {
         // Fallback silently to existing or generic label if Nominatim fails
       }
+      if (!isMountedRef.current || !auth.currentUser || auth.currentUser.uid !== account.uid) {
+        return;
+      }
       await updateProviderLiveLocation(account.uid, {
         lat,
         lng,
         neighborhood,
-        isAvailable:
-          typeof explicitIsAvailable === 'boolean' ? explicitIsAvailable : account.isOnline
+        isAvailable: account.isSuspended
+          ? false
+          : typeof explicitIsAvailable === 'boolean'
+            ? explicitIsAvailable
+            : account.isOnline
       });
-      setGeoSyncState('ready');
+      if (isMountedRef.current) {
+        setGeoSyncState('ready');
+      }
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       setGeoSyncState('error');
       if (err?.code === 1) {
         setGeoErrorNote('Autorisez la localisation GPS pour afficher votre quartier en direct.');
@@ -241,11 +263,12 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
   };
 
   useEffect(() => {
-    if (!isRealProviderAccount) return;
+    if (!isRealProviderAccount || account.isSuspended) return;
+    if (!auth.currentUser || auth.currentUser.uid !== account.uid) return;
     if (gpsInitAttemptedRef.current === account.uid) return;
     gpsInitAttemptedRef.current = account.uid;
     void syncProviderGpsLocation();
-  }, [account.uid, isRealProviderAccount]);
+  }, [account.uid, account.isSuspended, isRealProviderAccount]);
 
   useEffect(() => {
     const prev = prevWalletBalanceRef.current;
@@ -639,13 +662,13 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
         mission={navigatingMission}
         account={account}
         onBack={() => setNavigatingMissionId(null)}
-        onMissionCompleted={(creditedAmount, isPaidOnline, missionShare) => {
+        onMissionCompleted={(creditedAmount, isPaidOnline) => {
           setNavigatingMissionId(null);
           setActiveTab('home');
           setSuccessMsg(
             isPaidOnline
               ? `Mission terminée avec succès ! Votre portefeuille a été crédité de +${formatFCFA(creditedAmount)}.`
-              : `Mission terminée ! Votre gain de +${formatFCFA(missionShare)} sera crédité automatiquement dès confirmation du paiement client.`
+              : 'Travail terminé — En attente du paiement Wave/Orange Money du client'
           );
         }}
       />
@@ -1314,13 +1337,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                 <p className="text-xs font-semibold text-slate-500">
                                   <span className="font-mono">{order.id}</span> ·{' '}
                                   {order.paymentStatus === 'paid' ||
-                                  (order.hasPaidOnline !== false && order.paymentStatus !== 'pending') ? (
+                                  (order.hasPaidOnline === true &&
+                                    order.paymentStatus !== 'unpaid' &&
+                                    order.paymentStatus !== 'pending') ? (
                                     <span className="text-emerald-600 font-bold">
                                       Paiement validé (Séquestre OK)
                                     </span>
                                   ) : (
                                     <span className="text-orange-600 font-bold">
-                                      Paiement en attente du client
+                                      Paiement Wave/OM après acceptation
                                     </span>
                                   )}
                                 </p>
@@ -1476,7 +1501,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                             : mission.status === 'completed'
                                               ? isPayoutDone
                                                 ? 'Terminée & Créditée'
-                                                : 'Terminée (Paiement en attente)'
+                                                : 'Travail terminé — En attente du paiement Wave/Orange Money du client'
                                               : 'Annulée'}
                                     </span>
                                   </p>
@@ -1581,10 +1606,49 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               )}
                             </div>
 
+                            {/* Client Vehicle Identification Card for Car Wash Operators (Hidden once finished/paid for privacy) */}
+                            {isOperator && !isFinished && mission.serviceType === 'car_wash' && (
+                              <div className="rounded-2xl bg-sky-50/75 border border-sky-200 p-3.5 flex flex-col sm:flex-row sm:items-center gap-3.5">
+                                {mission.vehiclePhotoBase64 ? (
+                                  <img
+                                    src={mission.vehiclePhotoBase64}
+                                    alt={mission.vehicleModel || mission.serviceDetail || 'Véhicule client'}
+                                    className="w-full sm:w-32 h-24 rounded-xl object-cover border border-sky-200 bg-white shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-16 h-16 rounded-xl bg-white border border-sky-200 text-[#0052D4] flex items-center justify-center shrink-0">
+                                    <Car className="w-7 h-7" />
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1 space-y-1 text-xs">
+                                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0052D4]">
+                                    Véhicule du client à laver
+                                  </p>
+                                  <p className="font-bold text-slate-900">
+                                    Client : {mission.clientName}
+                                  </p>
+                                  <p className="text-slate-700">
+                                    Modèle :{' '}
+                                    <span className="font-semibold text-slate-900">
+                                      {mission.vehicleModel || mission.serviceDetail || 'Standard'}
+                                    </span>
+                                  </p>
+                                  <p className="text-slate-700">
+                                    Matricule :{' '}
+                                    <span className="font-mono font-extrabold text-slate-900">
+                                      {mission.vehiclePlate || 'Non renseigné'}
+                                    </span>
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+
                             {/* Live Payment Status Banner */}
                             {isActive && (
                               mission.paymentStatus === 'paid' ||
-                              (mission.hasPaidOnline !== false && mission.paymentStatus !== 'pending') ? (
+                              (mission.hasPaidOnline === true &&
+                                mission.paymentStatus !== 'unpaid' &&
+                                mission.paymentStatus !== 'pending') ? (
                                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-emerald-800 flex items-center gap-2">
                                   <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                                   <span>Paiement en ligne validé (Séquestre OK)</span>
@@ -1592,9 +1656,18 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               ) : (
                                 <div className="rounded-xl bg-orange-500 text-white px-3.5 py-2.5 text-xs font-extrabold flex items-center gap-2">
                                   <AlertTriangle className="w-4 h-4 shrink-0" />
-                                  <span>Paiement en attente du client — Crédité dès validation du paiement</span>
+                                  <span>En attente du paiement Wave/Orange Money du client</span>
                                 </div>
                               )
+                            )}
+
+                            {mission.status === 'completed' && !isPayoutDone && (
+                              <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs font-bold text-amber-950 flex items-center gap-2">
+                                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                                <span>
+                                  Travail terminé — En attente du paiement Wave/Orange Money du client (+{formatFCFA(mission.providerShare)})
+                                </span>
+                              </div>
                             )}
 
                             {/* Action Steps -> Direct GPS Route Link + Live 3-Step Workflow */}
@@ -2566,14 +2639,15 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                 <div className="pt-2 border-t border-slate-200/80 text-xs flex items-center justify-between">
                   <span className="text-slate-500">Statut paiement</span>
                   {incomingAlertOrder.paymentStatus === 'paid' ||
-                  (incomingAlertOrder.hasPaidOnline !== false &&
+                  (incomingAlertOrder.hasPaidOnline === true &&
+                    incomingAlertOrder.paymentStatus !== 'unpaid' &&
                     incomingAlertOrder.paymentStatus !== 'pending') ? (
                     <span className="font-extrabold text-emerald-600">
                       Payée (Séquestre OK)
                     </span>
                   ) : (
                     <span className="font-extrabold text-orange-600">
-                      Paiement en attente du client
+                      Wave/OM après acceptation
                     </span>
                   )}
                 </div>

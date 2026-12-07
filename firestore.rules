@@ -16,7 +16,7 @@ service cloud.firestore {
     }
 
     function isOrderPaymentPending(data) {
-      return data.get('hasPaidOnline', true) != true || data.get('paymentStatus', 'paid') == 'pending';
+      return data.get('hasPaidOnline', true) != true || data.get('paymentStatus', 'paid') in ['unpaid', 'pending'];
     }
 
     function isAdmin() {
@@ -64,6 +64,12 @@ service cloud.firestore {
         loc.lng <= 180 &&
         loc.updatedAt is string &&
         loc.updatedAt.size() <= 64;
+    }
+
+    function isValidVehiclePhotoBase64(val) {
+      return val is string &&
+        val.size() <= 350000 &&
+        (val == '' || val.matches('^data:image/jpeg;base64,.*'));
     }
 
     function pricingDocExists() {
@@ -300,11 +306,14 @@ service cloud.firestore {
         (!('isAvailable' in request.resource.data) || request.resource.data.isAvailable is bool) &&
         (!('currentNeighborhood' in request.resource.data) || (request.resource.data.currentNeighborhood is string && request.resource.data.currentNeighborhood.size() <= 160)) &&
         (!('lastLocation' in request.resource.data) || isValidProviderLastLocation(request.resource.data.lastLocation)) &&
+        (!('vehiclePlate' in request.resource.data) || (request.resource.data.vehiclePlate is string && request.resource.data.vehiclePlate.size() <= 40)) &&
+        (!('vehicleModel' in request.resource.data) || (request.resource.data.vehicleModel is string && request.resource.data.vehicleModel.size() <= 120)) &&
+        (!('vehiclePhotoBase64' in request.resource.data) || isValidVehiclePhotoBase64(request.resource.data.vehiclePhotoBase64)) &&
         (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71))
       );
 
       allow update: if isAdmin() || (
-        // Case A: Owner updates safe profile fields, secretPin, GPS neighborhood/location, or online/available toggle (if not suspended)
+        // Case A: Owner updates safe profile fields, vehicle info/photo, secretPin, GPS neighborhood/location, or online/available toggle (if not suspended)
         isOwner(userId) &&
         isValidId(userId) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
@@ -316,18 +325,25 @@ service cloud.firestore {
         (!('isAvailable' in request.resource.data) || request.resource.data.isAvailable is bool) &&
         (!('currentNeighborhood' in request.resource.data) || (request.resource.data.currentNeighborhood is string && request.resource.data.currentNeighborhood.size() <= 160)) &&
         (!('lastLocation' in request.resource.data) || isValidProviderLastLocation(request.resource.data.lastLocation)) &&
+        (!('vehiclePlate' in request.resource.data) || (request.resource.data.vehiclePlate is string && request.resource.data.vehiclePlate.size() <= 40)) &&
+        (!('vehicleModel' in request.resource.data) || (request.resource.data.vehicleModel is string && request.resource.data.vehicleModel.size() <= 120)) &&
+        (!('vehiclePhotoBase64' in request.resource.data) || isValidVehiclePhotoBase64(request.resource.data.vehiclePhotoBase64)) &&
         !(resource.data.get('isSuspended', false) == true && (request.resource.data.get('isOnline', false) == true || request.resource.data.get('isAvailable', false) == true))
       ) || (
         // Case B: Assign or update non-admin Home Services role from login/onboarding only if walletBalance == 0 and certification resets to false
         isOwner(userId) &&
         isValidId(userId) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'role', 'isCertified', 'isApproved', 'displayName', 'fullName', 'phone', 'phoneNumber', 'secretPin', 'hasSecretPin', 'updatedAt'
+          'role', 'isCertified', 'isApproved', 'displayName', 'fullName', 'phone', 'phoneNumber',
+          'vehiclePlate', 'vehicleModel', 'vehiclePhotoBase64', 'secretPin', 'hasSecretPin', 'updatedAt'
         ]) &&
         request.resource.data.role in ['client', 'operator', 'cleaner'] &&
         resource.data.get('role', '') != 'admin' &&
         request.resource.data.get('isCertified', false) == false &&
         request.resource.data.get('isApproved', false) == false &&
+        (!('vehiclePlate' in request.resource.data) || (request.resource.data.vehiclePlate is string && request.resource.data.vehiclePlate.size() <= 40)) &&
+        (!('vehicleModel' in request.resource.data) || (request.resource.data.vehicleModel is string && request.resource.data.vehicleModel.size() <= 120)) &&
+        (!('vehiclePhotoBase64' in request.resource.data) || isValidVehiclePhotoBase64(request.resource.data.vehiclePhotoBase64)) &&
         (!('secretPin' in request.resource.data) || (request.resource.data.secretPin is string && request.resource.data.secretPin.size() == 71)) &&
         resource.data.get('isSuspended', false) != true &&
         safeNum(resource.data, 'walletBalance') == 0
@@ -451,7 +467,7 @@ service cloud.firestore {
         isSignedIn() && isValidId(orderId) && resource != null && (
           resource.data.clientId == request.auth.uid ||
           resource.data.get('providerId', null) == request.auth.uid ||
-          (resource.data.status == 'paid_pending_dispatch' && isCertifiedProvider() && canProviderViewServiceType(resource.data.serviceType))
+          (resource.data.status in ['pending', 'paid_pending_dispatch'] && isCertifiedProvider() && canProviderViewServiceType(resource.data.serviceType))
         )
       );
 
@@ -459,7 +475,7 @@ service cloud.firestore {
         isSignedIn() && (
           resource.data.clientId == request.auth.uid ||
           resource.data.get('providerId', null) == request.auth.uid ||
-          (resource.data.status == 'paid_pending_dispatch' && isCertifiedProvider() && canProviderViewServiceType(resource.data.serviceType))
+          (resource.data.status in ['pending', 'paid_pending_dispatch'] && isCertifiedProvider() && canProviderViewServiceType(resource.data.serviceType))
         )
       );
 
@@ -467,8 +483,9 @@ service cloud.firestore {
         isValidId(orderId) &&
         request.resource.data.id == orderId &&
         request.resource.data.clientId == request.auth.uid &&
-        request.resource.data.status == 'paid_pending_dispatch' &&
-        request.resource.data.get('hasPaidOnline', true) is bool &&
+        request.resource.data.status in ['pending', 'paid_pending_dispatch'] &&
+        request.resource.data.get('hasPaidOnline', false) is bool &&
+        request.resource.data.get('paymentStatus', 'unpaid') in ['unpaid', 'pending', 'paid'] &&
         request.resource.data.get('payoutDone', false) == false &&
         request.resource.data.get('providerId', null) == null &&
         request.resource.data.neighborhood is string &&
@@ -494,6 +511,9 @@ service cloud.firestore {
         isValidOrderLocation(request.resource.data.location) &&
         (!('isUrgent' in request.resource.data) || request.resource.data.isUrgent is bool) &&
         (!('washOption' in request.resource.data) || request.resource.data.washOption in ['standard', 'urgent']) &&
+        (!('vehiclePlate' in request.resource.data) || (request.resource.data.vehiclePlate is string && request.resource.data.vehiclePlate.size() <= 40)) &&
+        (!('vehicleModel' in request.resource.data) || (request.resource.data.vehicleModel is string && request.resource.data.vehicleModel.size() <= 120)) &&
+        (!('vehiclePhotoBase64' in request.resource.data) || isValidVehiclePhotoBase64(request.resource.data.vehiclePhotoBase64)) &&
         (!('landmark' in request.resource.data) || (request.resource.data.landmark is string && request.resource.data.landmark.size() <= 240)) &&
         (!('googleMapsLink' in request.resource.data) || (request.resource.data.googleMapsLink is string && request.resource.data.googleMapsLink.size() <= 200 && request.resource.data.googleMapsLink.matches('^https://www\\.google\\.com/maps/.*'))) &&
         (!('scheduledDate' in request.resource.data) || (request.resource.data.scheduledDate is string && request.resource.data.scheduledDate.size() <= 32)) &&
@@ -507,7 +527,7 @@ service cloud.firestore {
             isSignedIn() &&
             resource.data.clientId == request.auth.uid &&
             isOrderPaymentPending(resource.data) &&
-            resource.data.status in ['paid_pending_dispatch', 'accepted', 'arrived', 'in_progress'] &&
+            resource.data.status in ['pending', 'paid_pending_dispatch', 'accepted', 'arrived', 'in_progress'] &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'hasPaidOnline', 'paymentStatus', 'escrowStatus', 'paymentMethod', 'paymentRef', 'paidAt', 'updatedAt'
             ]) &&
@@ -579,7 +599,7 @@ service cloud.firestore {
             isSignedIn() &&
             resource.data.clientId == request.auth.uid &&
             isOrderPaymentPending(resource.data) &&
-            resource.data.status in ['paid_pending_dispatch', 'accepted', 'arrived', 'in_progress', 'completed'] &&
+            resource.data.status in ['pending', 'paid_pending_dispatch', 'accepted', 'arrived', 'in_progress', 'completed'] &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'pendingPaymentToken', 'pendingTxId', 'pendingPaymentMethod', 'updatedAt'
             ]) &&
@@ -591,7 +611,7 @@ service cloud.firestore {
             isSignedIn() &&
             isNotSuspended() &&
             isCertifiedProvider() &&
-            resource.data.status == 'paid_pending_dispatch' &&
+            resource.data.status in ['pending', 'paid_pending_dispatch'] &&
             resource.data.get('providerId', null) == null &&
             canProviderViewServiceType(resource.data.serviceType) &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -654,7 +674,7 @@ service cloud.firestore {
             request.resource.data.status == 'completed' &&
             request.resource.data.durationSeconds is number &&
             request.resource.data.durationSeconds >= 0 &&
-            request.resource.data.get('paymentStatus', 'pending') == 'pending' &&
+            request.resource.data.get('paymentStatus', 'unpaid') in ['unpaid', 'pending'] &&
             request.resource.data.get('escrowStatus', 'pending') == 'pending' &&
             request.resource.data.get('payoutDone', false) == false
           ) || (

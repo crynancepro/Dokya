@@ -172,13 +172,14 @@ export const RootApp: React.FC = () => {
   };
 
   const handleSignOut = async () => {
-    await signOut(auth);
+    setLoadingAccount(false);
     setAccount(null);
     setAdminPreviewRole(null);
     setCurrentRoute('/');
     if (typeof window !== 'undefined') {
       window.history.pushState(null, '', '/');
     }
+    await signOut(auth).catch(() => {});
   };
 
   const resolvedTargetPath: AppRoute | null = React.useMemo(() => {

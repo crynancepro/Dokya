@@ -18,7 +18,6 @@ import {
   Copy,
   Check,
   Smartphone,
-  Coins,
   UserCheck,
   ExternalLink,
   Gift,
@@ -36,7 +35,10 @@ import {
   ShieldAlert,
   Monitor,
   Zap,
-  MessageCircle
+  MessageCircle,
+  Camera,
+  Upload,
+  Trash2
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -57,8 +59,10 @@ import {
   saveUserSecretPin,
   submitOrderRating,
   subscribeToClientOrders,
+  updateClientVehicleProfile,
   updateUserPhoneAndName
 } from '../../lib/homeServicesDb';
+import { compressVehicleImageToBase64 } from '../../lib/vehicleImage';
 import {
   computeFinalInterventionSchedule,
   getSelectableSlotsForDate,
@@ -72,6 +76,7 @@ import {
   queryGeolocationPermissionState,
   reverseGeocodeNominatim
 } from '../../lib/geolocation';
+import { auth } from '../../lib/firebase';
 import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import { isPhoneAuthEmail } from '../../lib/secretPin';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
@@ -81,6 +86,7 @@ import { LeafletLocationPicker } from './LeafletLocationPicker';
 
 function mapOrderStatusTo3D(status?: ServiceOrder['status']): BookingVisualStatus {
   switch (status) {
+    case 'pending':
     case 'paid_pending_dispatch':
       return 'pending';
     case 'accepted':
@@ -103,20 +109,6 @@ interface ClientSpaceViewProps {
 
 type ClientTab = 'home' | 'bookings' | 'profile';
 type BookingFilter = 'all' | 'active' | 'completed';
-
-const MOBILE_OPERATORS = [
-  { id: 'wave', label: 'Wave' },
-  { id: 'orange_money', label: 'Orange Money' },
-  { id: 'free_money', label: 'Free Money' },
-  { id: 'mtn', label: 'MTN / Moov' }
-];
-
-const CRYPTO_NETWORKS = [
-  { id: 'USDTTRC20', label: 'USDT (TRC20)' },
-  { id: 'USDTBSC', label: 'USDT (BEP20)' },
-  { id: 'SOL', label: 'Solana (SOL)' },
-  { id: 'USDCBSC', label: 'USDC (BEP20)' }
-];
 
 const QUICK_NEIGHBORHOODS = [
   'Almadies',
@@ -156,9 +148,6 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     () => getSelectableSlotsForDate(initialSchedule.defaultDate)[0] || '07:00'
   );
   const [phone, setPhone] = useState(account.phone || '');
-  const [paymentMethodType, setPaymentMethodType] = useState<'mobile_money' | 'crypto'>('mobile_money');
-  const [operator, setOperator] = useState('wave');
-  const [cryptoNetwork, setCryptoNetwork] = useState('USDTTRC20');
 
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
   const [copiedReferral, setCopiedReferral] = useState(false);
@@ -171,10 +160,16 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const [submittingRating, setSubmittingRating] = useState(false);
   const [ratingError, setRatingError] = useState<string | null>(null);
 
-  // Profile editing
+  // Profile & Vehicle settings
   const [profileName, setProfileName] = useState(account.displayName || '');
   const [profilePhone, setProfilePhone] = useState(account.phone || '');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [profileVehiclePlate, setProfileVehiclePlate] = useState(account.vehiclePlate || '');
+  const [profileVehicleModel, setProfileVehicleModel] = useState(account.vehicleModel || '');
+  const [profileVehiclePhoto, setProfileVehiclePhoto] = useState(account.vehiclePhotoBase64 || '');
+  const [compressingVehiclePhoto, setCompressingVehiclePhoto] = useState(false);
+  const [savingVehicleProfile, setSavingVehicleProfile] = useState(false);
+  const vehicleFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isInitiating, setIsInitiating] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -186,7 +181,6 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const [showLocationSettingsModal, setShowLocationSettingsModal] = useState(false);
   const [gpsSource, setGpsSource] = useState<'gps' | 'manual' | null>(null);
   const [clientCoords, setClientCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [payNowMode, setPayNowMode] = useState<'immediate' | 'on_site'>('immediate');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const clientPlatform = useMemo(() => detectClientPlatform(), []);
@@ -236,8 +230,16 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const gpsSourceRef = useRef<'gps' | 'manual' | null>(null);
   const hasAttemptedGpsRef = useRef(false);
   const capturingGpsRef = useRef(false);
+  const isMountedRef = useRef(true);
   const clientCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   clientCoordsRef.current = clientCoords;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const checkoutStorageKey = `dokya_pending_hs_checkout_${account.uid}`;
 
@@ -317,7 +319,22 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     if (account.phone && !phone) setPhone(account.phone);
     setProfileName(account.displayName || '');
     setProfilePhone(account.phone || '');
-  }, [account.displayName, account.phone, phone]);
+    setProfileVehiclePlate(account.vehiclePlate || '');
+    setProfileVehicleModel(account.vehicleModel || '');
+    setProfileVehiclePhoto(account.vehiclePhotoBase64 || '');
+    if (selectedService === 'car_wash' && !serviceDetail && account.vehicleModel) {
+      setServiceDetail(account.vehicleModel);
+    }
+  }, [
+    account.displayName,
+    account.phone,
+    account.vehiclePlate,
+    account.vehicleModel,
+    account.vehiclePhotoBase64,
+    phone,
+    selectedService,
+    serviceDetail
+  ]);
 
   useEffect(() => {
     const refreshClock = () => setNowTick(new Date());
@@ -425,6 +442,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     () =>
       orders.filter(
         (o) =>
+          o.status === 'pending' ||
           o.status === 'paid_pending_dispatch' ||
           o.status === 'accepted' ||
           o.status === 'arrived' ||
@@ -438,6 +456,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     if (bookingFilter === 'active') {
       return orders.filter(
         (o) =>
+          o.status === 'pending' ||
           o.status === 'paid_pending_dispatch' ||
           o.status === 'accepted' ||
           o.status === 'arrived' ||
@@ -461,7 +480,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     const acceptedOrArrived = orders.find((o) => o.status === 'accepted' || o.status === 'arrived');
     if (acceptedOrArrived) return acceptedOrArrived;
 
-    const pending = orders.find((o) => o.status === 'paid_pending_dispatch');
+    const pending = orders.find(
+      (o) => o.status === 'pending' || o.status === 'paid_pending_dispatch'
+    );
     if (pending) return pending;
 
     const recentlyCompleted = orders.find((o) => {
@@ -747,116 +768,48 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       }
     }
 
-    if (payNowMode === 'on_site') {
-      setIsInitiating(true);
-      try {
-        const { orderId } = await createPaidServiceOrder({
-          clientId: account.uid,
-          clientName: account.displayName,
-          clientPhone: phone.trim(),
-          neighborhood: neighborhood.trim(),
-          address: address.trim(),
-          landmark: landmark.trim(),
-          clientLat: clientCoords.lat,
-          clientLng: clientCoords.lng,
-          serviceType: selectedService,
-          isUrgent: isUrgentSelected,
-          serviceDetail:
-            serviceDetail.trim() ||
-            (selectedService === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
-          scheduledAt: finalSchedule.scheduledAt,
-          scheduledDate: finalSchedule.scheduledDate,
-          scheduledTime: finalSchedule.scheduledTime,
-          hasPaidOnline: false,
-          paymentMethod: 'En attente de règlement en ligne',
-          paymentRef: 'PENDING_ONLINE'
-        });
-        setLandmark('');
-        setServiceDetail('');
-        setIsUrgentWash(false);
-        setActiveTab('bookings');
-        setBookingFilter('all');
-        setSuccessMsg(
-          `Demande ${orderId} diffusée (${finalSchedule.scheduledAt}) ! Réglez en ligne depuis « Mes Réservations » pour valider le paiement.`
-        );
-      } catch (err: any) {
-        setErrorMsg(err?.message || 'Impossible de créer la commande.');
-      } finally {
-        setIsInitiating(false);
-      }
-      return;
-    }
-
     setIsInitiating(true);
     try {
-      const res = await fetch('/api/home-services/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          serviceType: selectedService,
-          isUrgent: isUrgentSelected,
-          washOption: isUrgentSelected ? 'urgent' : 'standard',
-          amount: effectiveOrderPrice,
-          customerName: account.displayName,
-          customerPhone: phone.trim(),
-          neighborhood: neighborhood.trim(),
-          address: address.trim(),
-          phoneNumber: phone.trim(),
-          userId: account.uid,
-          userEmail: account.email,
-          userName: account.displayName,
-          paymentMethodType,
-          operator,
-          cryptoNetwork
-        })
-      });
-      const rawText = await res.text();
-      let data: any = {};
-      try {
-        data = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        throw new Error(`Réponse serveur invalide (HTTP ${res.status}). Vérifiez le endpoint /api/home-services/checkout.`);
-      }
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Impossible de préparer le paiement en ligne.');
-      }
+      const resolvedModel =
+        selectedService === 'car_wash'
+          ? serviceDetail.trim() || account.vehicleModel?.trim() || 'Véhicule standard'
+          : serviceDetail.trim() || 'Logement standard';
 
-      const resolvedCheckoutUrl = data.paymentUrl || data.checkoutUrl || undefined;
-      const resolvedPaymentLabel =
-        data.paymentMethodLabel ||
-        (paymentMethodType === 'crypto' ? `Crypto · ${cryptoNetwork}` : `Mobile Money · ${operator}`);
-      const nextSession: CheckoutSessionState = {
-        mode: data.mode,
-        transactionId: data.transactionId,
-        token: data.token,
-        serverToken: data.serverToken,
-        checkoutUrl: resolvedCheckoutUrl,
-        amount: data.amount,
+      const { orderId } = await createPaidServiceOrder({
+        clientId: account.uid,
+        clientName: account.displayName,
+        clientPhone: phone.trim(),
+        neighborhood: neighborhood.trim(),
+        address: address.trim(),
+        landmark: landmark.trim(),
+        clientLat: clientCoords.lat,
+        clientLng: clientCoords.lng,
         serviceType: selectedService,
         isUrgent: isUrgentSelected,
-        paymentMethodLabel: resolvedPaymentLabel,
-        draftOrder: {
-          clientName: account.displayName,
-          clientPhone: phone.trim(),
-          neighborhood: neighborhood.trim(),
-          address: address.trim(),
-          landmark: landmark.trim(),
-          clientLat: clientCoords.lat,
-          clientLng: clientCoords.lng,
-          serviceType: selectedService,
-          isUrgent: isUrgentSelected,
-          serviceDetail:
-            serviceDetail.trim() ||
-            (selectedService === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
-          scheduledAt: finalSchedule.scheduledAt,
-          scheduledDate: finalSchedule.scheduledDate,
-          scheduledTime: finalSchedule.scheduledTime
-        }
-      };
-      persistCheckoutSession(nextSession);
-      setCheckoutSession(nextSession);
+        serviceDetail: resolvedModel,
+        vehiclePlate: selectedService === 'car_wash' ? (account.vehiclePlate || '').trim() : '',
+        vehicleModel: selectedService === 'car_wash' ? resolvedModel : '',
+        vehiclePhotoBase64:
+          selectedService === 'car_wash' ? account.vehiclePhotoBase64 || '' : '',
+        scheduledAt: finalSchedule.scheduledAt,
+        scheduledDate: finalSchedule.scheduledDate,
+        scheduledTime: finalSchedule.scheduledTime,
+        hasPaidOnline: false,
+        paymentMethod: 'Wave / Orange Money (après acceptation)',
+        paymentRef: 'UNPAID_AFTER_ACCEPT'
+      });
+
+      setLandmark('');
+      setServiceDetail('');
+      setIsUrgentWash(false);
+      setFocusedOrderId(orderId);
+      setActiveTab('bookings');
+      setBookingFilter('all');
+      setSuccessMsg(
+        `Commande ${orderId} créée (${finalSchedule.scheduledAt}) ! Dès qu'un professionnel accepte votre demande, vous pourrez régler par Wave ou Orange Money.`
+      );
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Erreur lors de l’initialisation du paiement.');
+      setErrorMsg(err?.message || 'Impossible de créer la commande.');
     } finally {
       setIsInitiating(false);
     }
@@ -911,6 +864,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           if (!options?.silent) {
             setErrorMsg(verifyData.error || 'Le paiement n’a pas encore été confirmé par l’opérateur.');
           }
+          return 'pending';
+        }
+
+        if (!isMountedRef.current || !auth.currentUser || auth.currentUser.uid !== account.uid) {
           return 'pending';
         }
 
@@ -1033,7 +990,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             ? urgentCarWashPricing.clientPrice
             : livePricing.car_wash.clientPrice;
       const isPendingOrderCheck =
-        (order.hasPaidOnline === false || order.paymentStatus === 'pending') &&
+        order.paymentStatus !== 'paid' &&
+        (order.hasPaidOnline !== true ||
+          order.paymentStatus === 'unpaid' ||
+          order.paymentStatus === 'pending') &&
         order.payoutDone !== true;
 
       try {
@@ -1056,6 +1016,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         const verifyData = verifyRaw ? JSON.parse(verifyRaw) : {};
 
         if (verifyRes.ok && verifyData.paid) {
+          if (!isMountedRef.current || !auth.currentUser || auth.currentUser.uid !== account.uid) {
+            return false;
+          }
           try {
             await confirmPendingOrderOnlinePayment(order.id, {
               paymentMethod: order.pendingPaymentMethod || 'Mobile Money (Money Fusion)',
@@ -1102,7 +1065,10 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     [account.uid, persistCheckoutSession, livePricing, urgentCarWashPricing]
   );
 
-  const handlePayExistingOrderOnline = async (order: ServiceOrder) => {
+  const handlePayExistingOrderOnline = async (
+    order: ServiceOrder,
+    chosenOperator: 'wave' | 'orange_money'
+  ) => {
     setIsInitiating(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -1124,11 +1090,13 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           : order.isUrgent || order.washOption === 'urgent'
             ? urgentCarWashPricing.clientPrice
             : livePricing.car_wash.clientPrice;
+      const isOrderUnpaid =
+        order.paymentStatus !== 'paid' &&
+        (order.hasPaidOnline !== true ||
+          order.paymentStatus === 'unpaid' ||
+          order.paymentStatus === 'pending');
       const resolvedPayAmount =
-        (order.hasPaidOnline === false || order.paymentStatus === 'pending') &&
-        order.payoutDone !== true
-          ? liveOrderPrice
-          : order.totalAmount;
+        isOrderUnpaid && order.payoutDone !== true ? liveOrderPrice : order.totalAmount;
 
       const res = await fetch('/api/home-services/checkout', {
         method: 'POST',
@@ -1147,9 +1115,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           userId: account.uid,
           userEmail: account.email,
           userName: account.displayName,
-          paymentMethodType,
-          operator,
-          cryptoNetwork
+          paymentMethodType: 'mobile_money',
+          operator: chosenOperator
         })
       });
       const rawText = await res.text();
@@ -1166,7 +1133,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       const resolvedCheckoutUrl = data.paymentUrl || data.checkoutUrl || undefined;
       const resolvedPaymentLabel =
         data.paymentMethodLabel ||
-        (paymentMethodType === 'crypto' ? `Crypto · ${cryptoNetwork}` : `Mobile Money · ${operator}`);
+        (chosenOperator === 'wave' ? 'Wave' : 'Orange Money');
 
       if (data.mode === 'moneyfusion') {
         await savePendingOrderCheckoutRef(order.id, {
@@ -1273,6 +1240,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         return;
       }
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!isMountedRef.current || !auth.currentUser || auth.currentUser.uid !== account.uid) return;
       void verifyAndFinalizeSession(activeGatewaySession, { silent: true });
     };
 
@@ -1290,13 +1258,17 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       window.removeEventListener('focus', triggerSilentVerify);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [checkoutSession, backgroundSession, verifyAndFinalizeSession]);
+  }, [checkoutSession, backgroundSession, verifyAndFinalizeSession, account.uid]);
 
   // Self-healing continuous auto-reconciliation for unpaid orders with pending Money Fusion tokens
   useEffect(() => {
     if (!orders.length) return;
     const unpaidWithToken = orders.filter((order) => {
-      const isPending = order.hasPaidOnline === false || order.paymentStatus === 'pending';
+      const isPending =
+        order.paymentStatus !== 'paid' &&
+        (order.hasPaidOnline !== true ||
+          order.paymentStatus === 'unpaid' ||
+          order.paymentStatus === 'pending');
       return (
         order.status !== 'cancelled_refunded' &&
         isPending &&
@@ -1308,6 +1280,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
     const checkPendingOrders = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!isMountedRef.current || !auth.currentUser || auth.currentUser.uid !== account.uid) return;
       const nowMs = Date.now();
       unpaidWithToken.forEach((order) => {
         if (inFlightOrderChecksRef.current.has(order.id)) return;
@@ -1357,6 +1330,41 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     }
   };
 
+  const handleVehiclePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg(null);
+    setCompressingVehiclePhoto(true);
+    try {
+      const compressedBase64 = await compressVehicleImageToBase64(file);
+      setProfileVehiclePhoto(compressedBase64);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Impossible de compresser la photo du véhicule.');
+    } finally {
+      setCompressingVehiclePhoto(false);
+    }
+  };
+
+  const handleSaveVehicleProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingVehicleProfile(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      await updateClientVehicleProfile(account.uid, {
+        vehiclePlate: profileVehiclePlate,
+        vehicleModel: profileVehicleModel,
+        vehiclePhotoBase64: profileVehiclePhoto
+      });
+      setSuccessMsg('Informations et photo de votre véhicule enregistrées.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Impossible d’enregistrer le véhicule.');
+    } finally {
+      setSavingVehicleProfile(false);
+    }
+  };
+
   const handleCopyReferral = () => {
     navigator.clipboard?.writeText(referralCode).catch(() => {});
     setCopiedReferral(true);
@@ -1396,10 +1404,12 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
   const renderStatusMeta = (status: ServiceOrder['status']) => {
     switch (status) {
+      case 'pending':
+        return { label: 'Recherche d’un prestataire...', color: 'text-amber-600' };
       case 'paid_pending_dispatch':
-        return { label: 'Payée · Recherche prestataire', color: 'text-amber-600' };
+        return { label: 'Recherche prestataire', color: 'text-amber-600' };
       case 'accepted':
-        return { label: 'Prestataire en route', color: 'text-[#0052D4]' };
+        return { label: 'Prestataire confirmé · En route', color: 'text-[#0052D4]' };
       case 'arrived':
         return { label: 'Prestataire arrivé sur place', color: 'text-[#0052D4]' };
       case 'in_progress':
@@ -2175,139 +2185,47 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   </div>
                 )}
 
-                {/* Timing Choice: Pay immediately vs Pay online when provider finishes */}
-                <div className="pt-2 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Moment du paiement en ligne
-                    </label>
-                    <span className="font-mono text-xs font-extrabold text-slate-900 tabular-nums">
-                      Tarif appliqué : {formatFCFA(effectiveOrderPrice)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setPayNowMode('immediate')}
-                      className={`min-h-[54px] px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                        payNowMode === 'immediate'
-                          ? 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500/20'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-extrabold">Payer maintenant (Séquestre OK)</p>
-                        <span
-                          className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
-                            payNowMode === 'immediate' ? 'text-emerald-700' : 'text-slate-900'
-                          }`}
-                        >
-                          {formatFCFA(effectiveOrderPrice)}
-                        </span>
+                {selectedService === 'car_wash' && (
+                  <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200 p-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {account.vehiclePhotoBase64 ? (
+                        <img
+                          src={account.vehiclePhotoBase64}
+                          alt={account.vehicleModel || 'Mon véhicule'}
+                          className="w-14 h-11 rounded-xl object-cover border border-slate-200 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-xl bg-sky-50 border border-sky-200 text-[#0052D4] flex items-center justify-center shrink-0">
+                          <Car className="w-5 h-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-slate-900 truncate">
+                          {account.vehiclePlate
+                            ? `Matricule : ${account.vehiclePlate}`
+                            : 'Matricule non renseigné'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {account.vehiclePhotoBase64
+                            ? 'Photo véhicule enregistrée · visible par le laveur'
+                            : 'Ajoutez la photo & le matricule dans Profil → Mon Véhicule'}
+                        </p>
                       </div>
-                      <p className="text-[11px] opacity-80 mt-0.5">
-                        Validé immédiatement en ligne
-                      </p>
-                    </button>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setPayNowMode('on_site')}
-                      className={`min-h-[54px] px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                        payNowMode === 'on_site'
-                          ? 'border-orange-500 bg-orange-50 text-orange-900 ring-1 ring-orange-500/20'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
+                      onClick={() => setActiveTab('profile')}
+                      className="shrink-0 min-h-[36px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-[#0052D4] cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-extrabold">Commander & payer en direct</p>
-                        <span
-                          className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
-                            payNowMode === 'on_site' ? 'text-orange-700' : 'text-slate-900'
-                          }`}
-                        >
-                          {formatFCFA(effectiveOrderPrice)}
-                        </span>
-                      </div>
-                      <p className="text-[11px] opacity-80 mt-0.5">
-                        Régler en ligne à la fin du travail
-                      </p>
+                      {account.vehiclePlate || account.vehiclePhotoBase64 ? 'Modifier' : 'Configurer'}
                     </button>
                   </div>
-                </div>
-
-                {/* Payment Method Selection */}
-                <div className="pt-1 space-y-3">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Passerelle Mobile Money / Crypto
-                  </label>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethodType('mobile_money')}
-                      className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                        paymentMethodType === 'mobile_money'
-                          ? 'border-[#0052D4] bg-[#0052D4] text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      <Smartphone className="w-4 h-4" />
-                      <span>Mobile Money</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethodType('crypto')}
-                      className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                        paymentMethodType === 'crypto'
-                          ? 'border-[#0052D4] bg-[#0052D4] text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      <Coins className="w-4 h-4" />
-                      <span>Crypto (USDT / SOL)</span>
-                    </button>
-                  </div>
-
-                  {paymentMethodType === 'mobile_money' ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {MOBILE_OPERATORS.map((op) => (
-                        <button
-                          key={op.id}
-                          type="button"
-                          onClick={() => setOperator(op.id)}
-                          className={`min-h-[40px] px-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
-                            operator === op.id
-                              ? 'border-[#0052D4] bg-blue-50 text-[#0052D4]'
-                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                          }`}
-                        >
-                          {op.label}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {CRYPTO_NETWORKS.map((net) => (
-                        <button
-                          key={net.id}
-                          type="button"
-                          onClick={() => setCryptoNetwork(net.id)}
-                          className={`min-h-[40px] px-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
-                            cryptoNetwork === net.id
-                              ? 'border-[#0052D4] bg-blue-50 text-[#0052D4]'
-                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                          }`}
-                        >
-                          {net.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                )}
 
                 <div className="rounded-xl bg-[#F5F7FA] border border-slate-200 p-3.5 text-xs text-slate-600 flex items-start gap-2.5">
                   <Lock className="w-4 h-4 text-[#0052D4] shrink-0 mt-0.5" />
                   <span>
-                    Suivez chaque étape de la mission en temps réel (arrivée, chronomètre d’intervention et clôture). Vos fonds restent protégés en séquestre jusqu’à la fin du service.
+                    Commandez maintenant sans payer à l’avance. Dès qu’un professionnel accepte votre demande, réglez facilement par <strong>Wave</strong> ou <strong>Orange Money</strong>.
                   </span>
                 </div>
 
@@ -2317,9 +2235,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   className={`w-full min-h-[50px] rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50 ${
                     !isSelectedServiceAvailable
                       ? 'bg-slate-400 cursor-not-allowed'
-                      : payNowMode === 'immediate'
-                        ? 'bg-[#0052D4] hover:bg-[#1E3A8A] cursor-pointer'
-                        : 'bg-orange-600 hover:bg-orange-700 cursor-pointer'
+                      : 'bg-[#0052D4] hover:bg-[#1E3A8A] cursor-pointer'
                   }`}
                 >
                   {isInitiating ? (
@@ -2332,11 +2248,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   ) : (
                     <>
                       <ShieldCheck className="w-4 h-4" />
-                      <span>
-                        {payNowMode === 'immediate'
-                          ? `Payer maintenant (${formatFCFA(effectiveOrderPrice)})`
-                          : `Commander & payer en direct (${formatFCFA(effectiveOrderPrice)})`}
-                      </span>
+                      <span>Commander maintenant ({formatFCFA(effectiveOrderPrice)})</span>
                     </>
                   )}
                 </button>
@@ -2423,9 +2335,13 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                     const statusMeta = renderStatusMeta(order.status);
                     const isFocusedIn3D = featuredOrder?.id === order.id;
                     const OrderIcon = order.serviceType === 'car_wash' ? Car : Sparkles;
+                    const isPaidOnline =
+                      order.paymentStatus === 'paid' ||
+                      (order.hasPaidOnline === true &&
+                        order.paymentStatus !== 'unpaid' &&
+                        order.paymentStatus !== 'pending');
                     const isPendingPayment =
-                      order.status !== 'cancelled_refunded' &&
-                      (order.hasPaidOnline === false || order.paymentStatus === 'pending');
+                      order.status !== 'cancelled_refunded' && !isPaidOnline;
                     const liveOrderPricing =
                       order.serviceType === 'home_cleaning'
                         ? livePricing.home_cleaning
@@ -2483,7 +2399,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                 {order.neighborhood} · {order.address}
                               </p>
                               <p className="mt-0.5 text-xs text-slate-500">
-                                {order.serviceDetail || 'Standard'} · {order.scheduledAt || 'Dès que possible'}
+                                {order.serviceDetail || 'Standard'}
+                                {order.vehiclePlate ? ` · ${order.vehiclePlate}` : ''} ·{' '}
+                                {order.scheduledAt || 'Dès que possible'}
                               </p>
                             </div>
                           </div>
@@ -2499,7 +2417,7 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                         {/* 5-Step Live Progress Stepper */}
                         {order.status !== 'cancelled_refunded' && (() => {
                           const stepIndex =
-                            order.status === 'paid_pending_dispatch'
+                            order.status === 'pending' || order.status === 'paid_pending_dispatch'
                               ? 0
                               : order.status === 'accepted'
                                 ? 1
@@ -2543,28 +2461,43 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                           );
                         })()}
 
-                        {/* Live Online Payment Banner / Delayed Checkout */}
+                        {/* Payment Status Banner: Waiting for provider acceptance vs Wave / Orange Money payment */}
                         {order.status !== 'cancelled_refunded' && (() => {
-                          const isPendingPayment =
-                            order.hasPaidOnline === false || order.paymentStatus === 'pending';
                           const hasPendingCheckoutRef = Boolean(
                             order.pendingPaymentToken || order.pendingTxId
                           );
+                          const isAwaitingProvider =
+                            order.status === 'pending' || order.status === 'paid_pending_dispatch';
+
+                          if (isPendingPayment && isAwaitingProvider) {
+                            return (
+                              <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 flex items-start gap-2.5">
+                                <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                                <p className="text-xs font-semibold text-amber-950 leading-relaxed">
+                                  Recherche d&apos;un prestataire en cours... Vous pourrez régler par Wave ou Orange Money dès qu&apos;un professionnel aura accepté votre demande.
+                                </p>
+                              </div>
+                            );
+                          }
+
                           if (isPendingPayment) {
                             return (
-                              <div className="rounded-xl bg-orange-50 border border-orange-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                <div className="flex items-start gap-2.5">
-                                  <AlertTriangle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5" />
-                                  <div>
-                                    <p className="text-xs font-extrabold text-orange-800">
-                                      Paiement en attente de confirmation en ligne
-                                    </p>
-                                    <p className="text-xs text-orange-700 mt-0.5">
-                                      Réglez en ligne pour valider le séquestre et déclencher la rémunération du prestataire.
-                                    </p>
+                              <div className="rounded-2xl bg-sky-50 border border-[#0052D4]/30 p-4 space-y-3">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-start gap-2.5">
+                                    <ShieldCheck className="w-5 h-5 text-[#0052D4] shrink-0 mt-0.5" />
+                                    <div>
+                                      <p className="text-xs font-extrabold text-slate-900">
+                                        Votre prestataire est confirmé ! Réglez votre prestation maintenant ou à la fin du service :
+                                      </p>
+                                      <p className="text-[11px] font-semibold text-slate-600 mt-0.5">
+                                        Montant à régler :{' '}
+                                        <span className="font-mono font-extrabold text-[#0052D4]">
+                                          {formatFCFA(displayedOrderAmount)}
+                                        </span>
+                                      </p>
+                                    </div>
                                   </div>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2 shrink-0">
                                   {hasPendingCheckoutRef && (
                                     <button
                                       type="button"
@@ -2573,27 +2506,42 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                                         e.stopPropagation();
                                         void handleCheckExistingOrderPayment(order, { silent: false });
                                       }}
-                                      className="min-h-[44px] px-3.5 rounded-xl bg-white border border-orange-300 hover:bg-orange-100 text-orange-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 android-press"
+                                      className="min-h-[36px] px-3 rounded-xl bg-white border border-sky-200 hover:bg-sky-100 text-[#0052D4] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
                                     >
                                       {checkingOrderId === order.id ? (
-                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                       ) : (
-                                        <RefreshCw className="w-4 h-4" />
+                                        <RefreshCw className="w-3.5 h-3.5" />
                                       )}
                                       <span>Vérifier</span>
                                     </button>
                                   )}
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2.5">
                                   <button
                                     type="button"
                                     disabled={isInitiating || checkingOrderId === order.id}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      void handlePayExistingOrderOnline(order);
+                                      void handlePayExistingOrderOnline(order, 'wave');
                                     }}
-                                    className="min-h-[44px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 android-press"
+                                    className="min-h-[46px] px-4 rounded-xl bg-[#1DC3F4] hover:bg-[#0EA5E9] text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shadow-xs android-press"
                                   >
-                                    <ShieldCheck className="w-4 h-4" />
-                                    <span>Payer en ligne ({formatFCFA(displayedOrderAmount)})</span>
+                                    <Smartphone className="w-4 h-4 shrink-0" />
+                                    <span>Wave</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isInitiating || checkingOrderId === order.id}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handlePayExistingOrderOnline(order, 'orange_money');
+                                    }}
+                                    className="min-h-[46px] px-4 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shadow-xs android-press"
+                                  >
+                                    <Smartphone className="w-4 h-4 shrink-0" />
+                                    <span>Orange Money</span>
                                   </button>
                                 </div>
                               </div>
@@ -2790,6 +2738,148 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                 >
                   {savingProfile ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                   <span>Enregistrer</span>
+                </button>
+              </form>
+
+              {/* Mon Véhicule Card (Plate, Model & Compressed JPEG 0.6 Photo) */}
+              <form
+                onSubmit={handleSaveVehicleProfile}
+                className="rounded-3xl bg-white border border-slate-200/80 p-5 sm:p-6 space-y-4 shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#0052D4]">
+                      <Car className="w-4 h-4" />
+                      <span>Identification pour le Lavage Auto</span>
+                    </div>
+                    <h2 className="mt-1 text-base font-extrabold text-slate-900">Mon Véhicule</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Votre matricule et la photo de votre voiture aident le laveur à identifier rapidement votre véhicule.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Matricule du véhicule
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={profileVehiclePlate}
+                      onChange={(e) => setProfileVehiclePlate(e.target.value.toUpperCase())}
+                      placeholder="Ex: AA-123-BB"
+                      className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono font-bold text-sm uppercase focus:outline-none focus:border-[#0052D4]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Modèle / Couleur
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={profileVehicleModel}
+                      onChange={(e) => setProfileVehicleModel(e.target.value)}
+                      placeholder="Ex: Toyota Corolla Grise"
+                      className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm focus:outline-none focus:border-[#0052D4]"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Photo de votre voiture (1 photo max · compression auto)
+                    </label>
+                    {profileVehiclePhoto && (
+                      <button
+                        type="button"
+                        onClick={() => setProfileVehiclePhoto('')}
+                        className="text-xs font-bold text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Supprimer</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <input
+                    ref={vehicleFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleVehiclePhotoChange}
+                    className="hidden"
+                  />
+
+                  {profileVehiclePhoto ? (
+                    <div className="rounded-2xl border border-slate-200 bg-[#F5F7FA] p-3 flex flex-col sm:flex-row sm:items-center gap-4">
+                      <img
+                        src={profileVehiclePhoto}
+                        alt={profileVehicleModel || 'Photo véhicule'}
+                        className="w-full sm:w-44 h-32 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+                      />
+                      <div className="space-y-2 min-w-0 flex-1">
+                        <p className="text-xs font-bold text-slate-900">
+                          Photo prête · visible par votre laveur certifié
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Optimisée automatiquement (JPEG 600px max) pour un chargement instantané sur mobile.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={compressingVehiclePhoto}
+                          onClick={() => vehicleFileInputRef.current?.click()}
+                          className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                        >
+                          {compressingVehiclePhoto ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Camera className="w-4 h-4 text-[#0052D4]" />
+                          )}
+                          <span>Remplacer la photo</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={compressingVehiclePhoto}
+                      onClick={() => vehicleFileInputRef.current?.click()}
+                      className="w-full min-h-[96px] rounded-2xl border-2 border-dashed border-slate-300 bg-[#F5F7FA] hover:border-[#0052D4] hover:bg-sky-50/40 p-4 flex flex-col items-center justify-center gap-1.5 text-slate-600 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {compressingVehiclePhoto ? (
+                        <>
+                          <Loader2 className="w-6 h-6 animate-spin text-[#0052D4]" />
+                          <span className="text-xs font-bold">Compression de l’image en cours...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="w-6 h-6 text-[#0052D4]" />
+                          <span className="text-xs font-extrabold text-slate-800">
+                            Télécharger la photo de votre voiture
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            JPG, PNG ou WebP · redimensionnée automatiquement à 600px
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingVehicleProfile || compressingVehiclePhoto}
+                  className="min-h-[46px] px-5 rounded-xl bg-[#0052D4] hover:bg-[#1E3A8A] text-white text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {savingVehicleProfile ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>Enregistrer mon véhicule</span>
                 </button>
               </form>
 

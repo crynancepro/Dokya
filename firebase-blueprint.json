@@ -30,6 +30,9 @@
         "totalReviews": { "type": "number", "description": "Total number of client reviews received" },
         "ratingSum": { "type": "number", "description": "Cumulative sum of client star ratings" },
         "lastRatedOrderId": { "type": "string" },
+        "vehiclePlate": { "type": "string", "maxLength": 40, "description": "Client vehicle license plate number" },
+        "vehicleModel": { "type": "string", "maxLength": 120, "description": "Client vehicle brand and model" },
+        "vehiclePhotoBase64": { "type": "string", "maxLength": 350000, "description": "Client vehicle photo compressed as JPEG base64 (max 600px)" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -56,6 +59,9 @@
         "isUrgent": { "type": "boolean", "description": "Whether Lavage Urgent priority option was selected" },
         "washOption": { "type": "string", "enum": ["standard", "urgent"] },
         "serviceDetail": { "type": "string", "description": "Vehicle model or housing size" },
+        "vehiclePlate": { "type": "string", "maxLength": 40, "description": "Client vehicle license plate snapshot for car wash orders" },
+        "vehicleModel": { "type": "string", "maxLength": 120, "description": "Client vehicle model snapshot for car wash orders" },
+        "vehiclePhotoBase64": { "type": "string", "maxLength": 350000, "description": "Client vehicle photo JPEG base64 snapshot for car wash orders" },
         "scheduledAt": { "type": "string", "description": "Formatted preferred date and time including +30 min travel margin" },
         "scheduledDate": { "type": "string", "description": "Scheduled intervention date (YYYY-MM-DD)" },
         "scheduledTime": { "type": "string", "description": "Scheduled intervention time (HH:MM) between 07:00 and 20:00" },
@@ -64,10 +70,10 @@
         "commissionAmount": { "type": "number", "description": "Dokya platform commission in FCFA from settings/pricing" },
         "status": {
           "type": "string",
-          "enum": ["paid_pending_dispatch", "accepted", "arrived", "in_progress", "completed", "cancelled_refunded"]
+          "enum": ["pending", "paid_pending_dispatch", "accepted", "arrived", "in_progress", "completed", "cancelled_refunded"]
         },
         "hasPaidOnline": { "type": "boolean", "description": "Whether online escrow payment is confirmed" },
-        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "refunded"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "pending", "paid", "refunded"] },
         "escrowStatus": { "type": "string", "enum": ["pending", "held", "released", "refunded"] },
         "payoutDone": { "type": "boolean", "description": "Whether provider payout and commission were released" },
         "paymentMethod": { "type": "string" },

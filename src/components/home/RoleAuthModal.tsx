@@ -101,6 +101,7 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
       : null
   );
   const [fullName, setFullName] = useState('');
+  const [vehiclePlate, setVehiclePlate] = useState('');
   const [countryCode, setCountryCode] = useState('+221');
   const [identifierInput, setIdentifierInput] = useState('');
   const [pinCode, setPinCode] = useState('');
@@ -133,6 +134,7 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
           : null
       );
       setStep('form');
+      setVehiclePlate('');
       setPinCode('');
       setConfirmPinCode('');
       setAdminPassword('');
@@ -290,7 +292,11 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
             preferredRole: selectedRole,
             displayName: fullName.trim(),
             phone: e164Phone,
-            secretPin: pinCode
+            secretPin: pinCode,
+            vehiclePlate:
+              selectedRole === 'client' && vehiclePlate.trim()
+                ? vehiclePlate.trim().toUpperCase()
+                : undefined
           });
           onAuthenticated(account.role);
           onClose();
@@ -384,7 +390,11 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
       preferredRole: selectedRole || 'client',
       displayName: fullName.trim() || pendingUser.displayName || undefined,
       phone: pendingPhone || pendingUser.phoneNumber || '',
-      secretPin: newPin
+      secretPin: newPin,
+      vehiclePlate:
+        (selectedRole || 'client') === 'client' && vehiclePlate.trim()
+          ? vehiclePlate.trim().toUpperCase()
+          : undefined
     });
     setPendingUser(null);
     onAuthenticated(account.role);
@@ -567,6 +577,26 @@ export const RoleAuthModal: React.FC<RoleAuthModalProps> = ({
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Moussa Diallo"
                       className="w-full min-h-[46px] pl-10 pr-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/20"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {mode === 'signup' && !isAdminIdentifier && selectedRole === 'client' && (
+                <div>
+                  <label htmlFor="auth-vehicle-plate" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Matricule du véhicule <span className="text-slate-400 font-normal">(pour Lavage Auto)</span>
+                  </label>
+                  <div className="relative">
+                    <Car className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="auth-vehicle-plate"
+                      type="text"
+                      maxLength={40}
+                      value={vehiclePlate}
+                      onChange={(e) => setVehiclePlate(e.target.value.toUpperCase())}
+                      placeholder="Ex: AA-123-BB"
+                      className="w-full min-h-[46px] pl-10 pr-4 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono font-bold text-sm uppercase focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/20"
                     />
                   </div>
                 </div>
