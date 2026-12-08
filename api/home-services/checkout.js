@@ -175,6 +175,8 @@ export default async function handler(req, res) {
       serviceType = '',
       isUrgent = false,
       washOption = '',
+      standardCount,
+      urgentCount,
       customerName = '',
       customerPhone = '',
       phoneNumber = '',
@@ -193,28 +195,73 @@ export default async function handler(req, res) {
     const cleanIsUrgent =
       cleanServiceType === 'car_wash' &&
       (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
-    const resolvedWashOption = cleanIsUrgent ? 'urgent' : 'standard';
+    const hasExplicitCounts =
+      cleanServiceType === 'car_wash' &&
+      (standardCount !== undefined || urgentCount !== undefined);
+    const resolvedStdCount =
+      cleanServiceType === 'car_wash'
+        ? hasExplicitCounts
+          ? Math.max(0, Math.min(20, Math.floor(Number(standardCount) || 0)))
+          : cleanIsUrgent
+            ? 0
+            : 1
+        : 0;
+    const resolvedUrgCount =
+      cleanServiceType === 'car_wash'
+        ? hasExplicitCounts
+          ? Math.max(0, Math.min(20, Math.floor(Number(urgentCount) || 0)))
+          : cleanIsUrgent
+            ? 1
+            : 0
+        : 0;
+    const totalVehicleCount = resolvedStdCount + resolvedUrgCount;
+    const resolvedWashOption =
+      cleanServiceType === 'car_wash' && resolvedUrgCount > 0 && resolvedStdCount === 0
+        ? 'urgent'
+        : 'standard';
+
     const { live: hasLiveCatalog, catalog: liveCatalog } = await fetchLiveHomeServiceCatalog();
+    const stdCatalogItem = liveCatalog.car_wash;
+    const urgCatalogItem = liveCatalog.car_wash_urgent;
     const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
 
     const passedAmount = Math.round(Number(amount) || 0);
-    const resolvedAmount =
-      hasLiveCatalog && catalogItem
-        ? catalogItem.clientPrice
-        : passedAmount >= 100
-          ? passedAmount
-          : catalogItem
-            ? catalogItem.clientPrice
-            : passedAmount;
-    const resolvedServiceName = catalogItem ? catalogItem.name : cleanServiceType || 'Service Dokya';
-    const resolvedProviderShare = catalogItem
-      ? catalogItem.providerShare
-      : cleanIsUrgent
-        ? 1750
-        : 1250;
-    const resolvedAdminMargin = catalogItem
-      ? catalogItem.commissionAmount
-      : Math.max(0, resolvedAmount - resolvedProviderShare);
+    let resolvedAmount = passedAmount;
+    let resolvedProviderShare = cleanIsUrgent ? 1750 : 1250;
+    let resolvedAdminMargin = Math.max(0, resolvedAmount - resolvedProviderShare);
+    let resolvedServiceName = catalogItem ? catalogItem.name : cleanServiceType || 'Service Dokya';
+
+    if (cleanServiceType === 'car_wash' && stdCatalogItem && urgCatalogItem) {
+      if (totalVehicleCount < 1 || totalVehicleCount > 20) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Le nombre de véhicules doit être compris entre 1 et 20.'
+        });
+      }
+      resolvedAmount =
+        resolvedStdCount * stdCatalogItem.clientPrice +
+        resolvedUrgCount * urgCatalogItem.clientPrice;
+      resolvedProviderShare =
+        resolvedStdCount * stdCatalogItem.providerShare +
+        resolvedUrgCount * urgCatalogItem.providerShare;
+      resolvedAdminMargin =
+        resolvedStdCount * stdCatalogItem.commissionAmount +
+        resolvedUrgCount * urgCatalogItem.commissionAmount;
+      resolvedServiceName =
+        totalVehicleCount >= 2
+          ? `Lavage Auto Groupé (${totalVehicleCount} véhicules)`
+          : resolvedUrgCount > 0
+            ? urgCatalogItem.name
+            : stdCatalogItem.name;
+    } else if (hasLiveCatalog && catalogItem) {
+      resolvedAmount = catalogItem.clientPrice;
+      resolvedProviderShare = catalogItem.providerShare;
+      resolvedAdminMargin = catalogItem.commissionAmount;
+    } else if (catalogItem) {
+      resolvedAmount = passedAmount >= 100 ? passedAmount : catalogItem.clientPrice;
+      resolvedProviderShare = catalogItem.providerShare;
+      resolvedAdminMargin = catalogItem.commissionAmount;
+    }
 
     if (!catalogItem && resolvedAmount <= 0) {
       return sendJson(res, 400, {
@@ -278,7 +325,11 @@ export default async function handler(req, res) {
         transactionId
       )}&serviceType=${encodeURIComponent(cleanServiceType)}&washOption=${encodeURIComponent(
         resolvedWashOption
-      )}${cleanBookingId ? `&bookingId=${encodeURIComponent(cleanBookingId)}` : ''}`;
+      )}${
+        cleanServiceType === 'car_wash'
+          ? `&standardCount=${resolvedStdCount}&urgentCount=${resolvedUrgCount}`
+          : ''
+      }${cleanBookingId ? `&bookingId=${encodeURIComponent(cleanBookingId)}` : ''}`;
       const webhookUrl = `${appBaseUrl}/api/webhooks/moneyfusion`;
 
       const paymentPayload = {
@@ -295,8 +346,11 @@ export default async function handler(req, res) {
             bookingId: cleanBookingId || undefined,
             userEmail: String(userEmail || ''),
             serviceType: cleanServiceType,
-            isUrgent: cleanIsUrgent,
+            isUrgent: resolvedWashOption === 'urgent',
             washOption: resolvedWashOption,
+            standardCount: resolvedStdCount,
+            urgentCount: resolvedUrgCount,
+            vehicleCount: totalVehicleCount,
             providerShare: resolvedProviderShare,
             adminMargin: resolvedAdminMargin,
             transactionId,
@@ -306,8 +360,11 @@ export default async function handler(req, res) {
         metadata: {
           bookingId: cleanBookingId || undefined,
           serviceType: cleanServiceType,
-          isUrgent: cleanIsUrgent,
+          isUrgent: resolvedWashOption === 'urgent',
           washOption: resolvedWashOption,
+          standardCount: resolvedStdCount,
+          urgentCount: resolvedUrgCount,
+          vehicleCount: totalVehicleCount,
           providerShare: resolvedProviderShare,
           adminMargin: resolvedAdminMargin,
           transactionId,

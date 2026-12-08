@@ -199,6 +199,55 @@ export interface HomeUserAccount {
   updatedAt: string;
 }
 
+export type OrderVehicleType = 'Citadine' | 'Berline' | 'SUV / 4x4' | 'Utilitaire';
+
+export type OrderItemStatus = 'en_attente' | 'en_cours' | 'termine' | 'annule';
+
+export const ORDER_VEHICLE_TYPES: OrderVehicleType[] = [
+  'Citadine',
+  'Berline',
+  'SUV / 4x4',
+  'Utilitaire'
+];
+
+export const STANDARD_WASH_MINUTES = 40;
+export const URGENT_WASH_MINUTES = 35;
+
+export interface DraftOrderVehicle {
+  vehicleType: OrderVehicleType;
+  washOption: 'standard' | 'urgent';
+  vehicleModel: string;
+  vehicleColor: string;
+  vehiclePlate: string;
+  vehiclePhotoBase64?: string;
+  notes?: string;
+}
+
+export interface ServiceOrderItem {
+  id: string;
+  orderId: string;
+  clientId: string;
+  orderIndex: number;
+  vehicleType: OrderVehicleType;
+  washOption: 'standard' | 'urgent';
+  isUrgent: boolean;
+  vehicleModel: string;
+  vehicleColor: string;
+  vehiclePlate: string;
+  vehiclePhotoBase64?: string;
+  notes?: string;
+  unitPrice: number;
+  providerShare: number;
+  commissionAmount: number;
+  estimatedMinutes: number;
+  status: OrderItemStatus;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  cancelledAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ServiceOrderLocation {
   lat: number;
   lng: number;
@@ -229,6 +278,13 @@ export interface ServiceOrder {
   vehiclePlate?: string;
   vehicleModel?: string;
   vehiclePhotoBase64?: string;
+  isGroupOrder?: boolean;
+  vehicleCount?: number;
+  activeVehicleCount?: number;
+  completedVehicleCount?: number;
+  standardCount?: number;
+  urgentCount?: number;
+  estimatedDurationMinutes?: number;
   scheduledAt?: string;
   scheduledDate?: string;
   scheduledTime?: string;

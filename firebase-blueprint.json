@@ -62,6 +62,13 @@
         "vehiclePlate": { "type": "string", "maxLength": 40, "description": "Client vehicle license plate snapshot for car wash orders" },
         "vehicleModel": { "type": "string", "maxLength": 120, "description": "Client vehicle model snapshot for car wash orders" },
         "vehiclePhotoBase64": { "type": "string", "maxLength": 350000, "description": "Client vehicle photo JPEG base64 snapshot for car wash orders" },
+        "isGroupOrder": { "type": "boolean", "description": "True when order contains 2 or more vehicles" },
+        "vehicleCount": { "type": "number", "description": "Initial number of vehicles ordered" },
+        "activeVehicleCount": { "type": "number", "description": "Number of non-cancelled vehicles remaining in the order" },
+        "completedVehicleCount": { "type": "number", "description": "Number of vehicles already completed sequentially" },
+        "standardCount": { "type": "number", "description": "Number of active standard car wash vehicles" },
+        "urgentCount": { "type": "number", "description": "Number of active urgent car wash vehicles" },
+        "estimatedDurationMinutes": { "type": "number", "description": "Cumulative estimated duration in minutes" },
         "scheduledAt": { "type": "string", "description": "Formatted preferred date and time including +30 min travel margin" },
         "scheduledDate": { "type": "string", "description": "Scheduled intervention date (YYYY-MM-DD)" },
         "scheduledTime": { "type": "string", "description": "Scheduled intervention time (HH:MM) between 07:00 and 20:00" },
@@ -250,6 +257,36 @@
         "readAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "providerId", "orderId", "type", "title", "message", "read", "createdAt"]
+    },
+    "OrderItem": {
+      "title": "OrderItem",
+      "description": "Individual vehicle item inside a car wash parent service order executed sequentially",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orderId": { "type": "string" },
+        "clientId": { "type": "string" },
+        "orderIndex": { "type": "number" },
+        "vehicleType": { "type": "string", "enum": ["Citadine", "Berline", "SUV / 4x4", "Utilitaire"] },
+        "washOption": { "type": "string", "enum": ["standard", "urgent"] },
+        "isUrgent": { "type": "boolean" },
+        "vehicleModel": { "type": "string" },
+        "vehicleColor": { "type": "string" },
+        "vehiclePlate": { "type": "string" },
+        "vehiclePhotoBase64": { "type": "string", "maxLength": 350000 },
+        "notes": { "type": "string" },
+        "unitPrice": { "type": "number" },
+        "providerShare": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "estimatedMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["en_attente", "en_cours", "termine", "annule"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "cancelledAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "clientId", "orderIndex", "vehicleType", "washOption", "unitPrice", "providerShare", "commissionAmount", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -260,6 +297,10 @@
     "/service_orders/{orderId}": {
       "schema": { "$ref": "#/entities/ServiceOrder" },
       "description": "Home service orders with escrow amounts and live status"
+    },
+    "/service_orders/{orderId}/order_items/{itemId}": {
+      "schema": { "$ref": "#/entities/OrderItem" },
+      "description": "Child vehicle items inside a service order executed one by one"
     },
     "/service_orders/{orderId}/secrets/{secretId}": {
       "schema": { "$ref": "#/entities/OrderPinSecret" },

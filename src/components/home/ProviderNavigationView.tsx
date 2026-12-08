@@ -26,14 +26,17 @@ import {
 import {
   HomeUserAccount,
   ServiceOrder,
+  ServiceOrderItem,
   formatDurationHMS,
   formatFCFA
 } from '../../types/homeServices';
 import { useDynamicPricing } from '../../hooks/useDynamicPricing';
 import {
   completeMissionAndReleaseEscrow,
+  completeVehicleItemAndAdvance,
   markProviderArrived,
-  startProviderService
+  startProviderService,
+  subscribeToOrderItems
 } from '../../lib/homeServicesDb';
 import { buildGoogleMapsSearchLink } from '../../lib/geolocation';
 
@@ -169,6 +172,8 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [vehicleAdvanceMsg, setVehicleAdvanceMsg] = useState<string | null>(null);
+  const [orderItems, setOrderItems] = useState<ServiceOrderItem[]>([]);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(() => {
     if (mission.status === 'in_progress' && mission.startedAt) {
       const startMs = new Date(mission.startedAt).getTime();
@@ -176,6 +181,45 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     }
     return mission.durationSeconds || 0;
   });
+
+  // Subscribe to multi-vehicle order_items for car_wash missions (strictly gated while active)
+  useEffect(() => {
+    if (isPrivacyLocked || mission.serviceType !== 'car_wash') {
+      setOrderItems([]);
+      return;
+    }
+    const unsub = subscribeToOrderItems(mission.id, (items) => {
+      setOrderItems(items);
+    });
+    return () => unsub();
+  }, [mission.id, mission.serviceType, isPrivacyLocked]);
+
+  const activeOrderItems = useMemo(
+    () => orderItems.filter((item) => item.status !== 'annule'),
+    [orderItems]
+  );
+
+  const currentVehicle = useMemo(
+    () =>
+      activeOrderItems.find((item) => item.status === 'en_cours') ||
+      activeOrderItems.find((item) => item.status === 'en_attente') ||
+      null,
+    [activeOrderItems]
+  );
+
+  const currentVehiclePos = currentVehicle
+    ? activeOrderItems.findIndex((item) => item.id === currentVehicle.id) + 1
+    : 0;
+  const totalActiveVehicles = activeOrderItems.length;
+  const hasRemainingAfterCurrent = currentVehicle
+    ? activeOrderItems.some((item) => item.id !== currentVehicle.id && item.status === 'en_attente')
+    : false;
+  const totalDeclaredVehicles =
+    totalActiveVehicles > 0
+      ? totalActiveVehicles
+      : mission.activeVehicleCount ?? mission.vehicleCount ?? 1;
+  const isMultiVehicleMission =
+    mission.serviceType === 'car_wash' && (totalDeclaredVehicles >= 2 || Boolean(mission.isGroupOrder));
 
   // Live stopwatch ticking every second during Step 2 -> Step 3 (in_progress)
   useEffect(() => {
@@ -348,18 +392,36 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
     }
   };
 
-  // ÉTAPE 3 : Terminer le service + arrêter chronomètre + libérer ou attendre paiement
+  // ÉTAPE 3 : Terminer le véhicule courant (séquentiel) ou clôturer la commande
   const handleFinishWork = async () => {
     setErrorMsg(null);
+    setVehicleAdvanceMsg(null);
     setSubmitting(true);
     try {
-      const { creditedAmount, isPaidOnline: paid } = await completeMissionAndReleaseEscrow(
-        mission.id,
-        account.uid
-      );
-      onMissionCompleted(creditedAmount, paid, mission.providerShare);
+      if (mission.serviceType === 'car_wash' && currentVehicle) {
+        const closedPos = currentVehiclePos || 1;
+        const totalAtStep = totalActiveVehicles || 1;
+        const result = await completeVehicleItemAndAdvance({
+          orderId: mission.id,
+          itemId: currentVehicle.id,
+          providerId: account.uid
+        });
+        if (result.orderCompleted) {
+          onMissionCompleted(result.creditedAmount, result.isPaidOnline, mission.providerShare);
+        } else {
+          setVehicleAdvanceMsg(
+            `Véhicule ${closedPos} terminé — Passage au véhicule ${closedPos + 1} sur ${totalAtStep}.`
+          );
+        }
+      } else {
+        const { creditedAmount, isPaidOnline: paid } = await completeMissionAndReleaseEscrow(
+          mission.id,
+          account.uid
+        );
+        onMissionCompleted(creditedAmount, paid, mission.providerShare);
+      }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Impossible de clôturer la mission pour le moment.');
+      setErrorMsg(err?.message || 'Impossible de clôturer cette étape pour le moment.');
     } finally {
       setSubmitting(false);
     }
@@ -429,7 +491,9 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                   )}
                 </div>
                 <p className="text-xs text-slate-600 truncate">
-                  {mission.isUrgent ? 'Lavage Auto Urgent ⚡' : catalog.name} · {mission.serviceDetail || 'Standard'}
+                  {isMultiVehicleMission
+                    ? `Commande groupée : ${totalDeclaredVehicles} véhicules au total · Même adresse`
+                    : `${mission.isUrgent ? 'Lavage Auto Urgent ⚡' : catalog.name} · ${mission.serviceDetail || 'Standard'}`}
                   {mission.scheduledAt ? ` · ${mission.scheduledAt}` : ''}
                 </p>
               </div>
@@ -463,30 +527,125 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
           </div>
 
           {!isPrivacyLocked && mission.serviceType === 'car_wash' && (
-            <div className="rounded-xl bg-sky-50/80 border border-sky-200 p-3 flex items-center gap-3">
-              {mission.vehiclePhotoBase64 ? (
-                <img
-                  src={mission.vehiclePhotoBase64}
-                  alt={mission.vehicleModel || mission.serviceDetail || 'Véhicule client'}
-                  className="w-20 h-14 rounded-lg object-cover border border-sky-200 bg-white shrink-0"
-                />
-              ) : (
-                <div className="w-12 h-12 rounded-lg bg-white border border-sky-200 text-[#0052D4] flex items-center justify-center shrink-0">
-                  <Car className="w-5 h-5" />
-                </div>
-              )}
-              <div className="min-w-0 flex-1 text-xs space-y-0.5">
-                <p className="font-extrabold text-slate-900 truncate">
-                  {mission.clientName} ·{' '}
-                  <span className="font-mono text-[#0052D4]">
-                    {mission.vehiclePlate || 'Matricule non renseigné'}
+            mission.status === 'in_progress' && currentVehicle ? (
+              <div className="rounded-2xl bg-sky-50/90 border border-sky-200 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0052D4] text-white text-xs font-extrabold">
+                    <Car className="w-3.5 h-3.5" />
+                    <span>
+                      Véhicule {currentVehiclePos} sur {totalActiveVehicles}
+                    </span>
                   </span>
-                </p>
-                <p className="text-slate-600 truncate">
-                  Modèle : {mission.vehicleModel || mission.serviceDetail || 'Standard'}
-                </p>
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded-md bg-white border border-sky-200 text-slate-700 text-[11px] font-bold">
+                      {currentVehicle.vehicleType}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
+                        currentVehicle.isUrgent
+                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                          : 'bg-sky-100 text-[#0052D4] border border-sky-200'
+                      }`}
+                    >
+                      {currentVehicle.isUrgent ? '⚡ Urgent' : 'Standard'}
+                    </span>
+                  </div>
+                </div>
+
+                {totalActiveVehicles > 1 && (
+                  <div className="flex items-center gap-1.5">
+                    {activeOrderItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`h-1.5 flex-1 rounded-full transition-colors ${
+                          item.status === 'termine'
+                            ? 'bg-emerald-500'
+                            : item.id === currentVehicle.id
+                              ? 'bg-[#0052D4]'
+                              : 'bg-slate-200'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3">
+                  {currentVehicle.vehiclePhotoBase64 ? (
+                    <img
+                      src={currentVehicle.vehiclePhotoBase64}
+                      alt={currentVehicle.vehicleModel || currentVehicle.vehicleType}
+                      className="w-20 h-14 rounded-lg object-cover border border-sky-200 bg-white shrink-0"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-lg bg-white border border-sky-200 text-[#0052D4] flex items-center justify-center shrink-0">
+                      <Car className="w-5 h-5" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 text-xs space-y-0.5">
+                    <p className="font-extrabold text-slate-900 truncate">
+                      {currentVehicle.vehicleModel || currentVehicle.vehicleType}
+                      {currentVehicle.vehicleColor ? ` · ${currentVehicle.vehicleColor}` : ''}
+                    </p>
+                    <p className="text-slate-700 truncate">
+                      Plaque :{' '}
+                      <span className="font-mono font-extrabold text-[#0052D4]">
+                        {currentVehicle.vehiclePlate || 'Non renseignée'}
+                      </span>
+                    </p>
+                    {currentVehicle.notes && (
+                      <p className="text-[11px] text-slate-600 truncate">
+                        Note : {currentVehicle.notes}
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
+            ) : isMultiVehicleMission ? (
+              <div className="rounded-xl bg-sky-50/90 border border-sky-200 p-3.5 flex items-start gap-3 text-xs">
+                <div className="w-11 h-11 rounded-xl bg-[#0052D4] text-white flex items-center justify-center shrink-0 font-mono font-extrabold text-sm">
+                  {totalDeclaredVehicles}x
+                </div>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="font-extrabold text-slate-900">
+                    Commande groupée : {totalDeclaredVehicles} véhicules au total • Même adresse
+                  </p>
+                  <p className="text-slate-600">
+                    {typeof mission.standardCount === 'number' || typeof mission.urgentCount === 'number'
+                      ? `${mission.standardCount || 0} Standard · ${mission.urgentCount || 0} Urgent`
+                      : 'Lavage multi-véhicules'}
+                    {mission.estimatedDurationMinutes ? ` · ~${mission.estimatedDurationMinutes} min cumulées` : ''}
+                  </p>
+                  <p className="text-[11px] font-semibold text-[#0052D4]">
+                    Chaque véhicule s’affichera séquentiellement l’un après l’autre dès le démarrage.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-sky-50/80 border border-sky-200 p-3 flex items-center gap-3">
+                {mission.vehiclePhotoBase64 ? (
+                  <img
+                    src={mission.vehiclePhotoBase64}
+                    alt={mission.vehicleModel || mission.serviceDetail || 'Véhicule client'}
+                    className="w-20 h-14 rounded-lg object-cover border border-sky-200 bg-white shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-lg bg-white border border-sky-200 text-[#0052D4] flex items-center justify-center shrink-0">
+                    <Car className="w-5 h-5" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 text-xs space-y-0.5">
+                  <p className="font-extrabold text-slate-900 truncate">
+                    {mission.clientName} ·{' '}
+                    <span className="font-mono text-[#0052D4]">
+                      {mission.vehiclePlate || 'Matricule non renseigné'}
+                    </span>
+                  </p>
+                  <p className="text-slate-600 truncate">
+                    Modèle : {mission.vehicleModel || mission.serviceDetail || 'Standard'}
+                  </p>
+                </div>
+              </div>
+            )
           )}
 
           {!isPrivacyLocked && (mission.location?.neighborhood || mission.neighborhood || mission.location?.address || mission.address) && (() => {
@@ -580,6 +739,13 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
             </div>
           )}
 
+          {vehicleAdvanceMsg && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs font-bold text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{vehicleAdvanceMsg}</span>
+            </div>
+          )}
+
           {/* 3-STEP PROGRESS INDICATOR */}
           <div className="grid grid-cols-3 gap-2 text-center">
             {[
@@ -618,7 +784,9 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                     Chronomètre en direct
                   </p>
                   <p className="text-xs text-blue-100 mt-0.5">
-                    Service en cours · Durée enregistrée à la clôture
+                    {currentVehicle && isMultiVehicleMission
+                      ? `Véhicule ${currentVehiclePos} sur ${totalActiveVehicles} en cours`
+                      : 'Service en cours · Durée enregistrée à la clôture'}
                   </p>
                 </div>
               </div>
@@ -656,7 +824,9 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
           {mission.status === 'arrived' && (
             <div className="space-y-3">
               <p className="text-xs font-semibold text-slate-600">
-                Étape 2 : Lancez le service pour déclencher le chronomètre en direct.
+                {isMultiVehicleMission
+                  ? `Étape 2 : Lancez le service pour afficher le Véhicule 1 sur ${totalDeclaredVehicles} et démarrer le chronomètre.`
+                  : 'Étape 2 : Lancez le service pour déclencher le chronomètre en direct.'}
               </p>
               <button
                 type="button"
@@ -669,17 +839,52 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                 ) : (
                   <>
                     <Play className="w-5 h-5" />
-                    <span>Démarrer le service</span>
+                    <span>
+                      {isMultiVehicleMission
+                        ? `Démarrer le lavage (${totalDeclaredVehicles} véhicules)`
+                        : 'Démarrer le service'}
+                    </span>
                   </>
                 )}
               </button>
             </div>
           )}
 
-          {/* STEP 3 ACTION: TERMINER LE SERVICE */}
+          {/* STEP 3 ACTION: TERMINER LE VÉHICULE COURANT OU LE SERVICE */}
           {mission.status === 'in_progress' && (
             <div className="space-y-3">
-              {!isPaidOnline && (
+              {currentVehicle && isMultiVehicleMission && (
+                <div className="rounded-2xl border-2 border-[#0052D4]/30 bg-sky-50/70 p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#0052D4]">
+                      En cours · Véhicule {currentVehiclePos} sur {totalActiveVehicles}
+                    </p>
+                    <span className="font-mono text-xs font-extrabold text-emerald-700">
+                      Part véhicule : +{formatFCFA(currentVehicle.providerShare)}
+                    </span>
+                  </div>
+                  <p className="text-sm font-extrabold text-slate-900">
+                    {currentVehicle.vehicleType} — {currentVehicle.vehicleModel || 'Standard'}
+                    {currentVehicle.vehicleColor ? ` (${currentVehicle.vehicleColor})` : ''}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+                    <span className="font-mono font-bold text-[#0052D4]">
+                      Plaque : {currentVehicle.vehiclePlate || 'Non renseignée'}
+                    </span>
+                    <span>·</span>
+                    <span className="font-bold">
+                      {currentVehicle.isUrgent ? '⚡ Formule Urgente' : 'Formule Standard'}
+                    </span>
+                  </div>
+                  {currentVehicle.notes && (
+                    <p className="text-xs text-slate-600 bg-white rounded-lg border border-sky-100 px-2.5 py-1.5">
+                      Note client : {currentVehicle.notes}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {!hasRemainingAfterCurrent && !isPaidOnline && (
                 <div className="rounded-xl bg-orange-50 border border-orange-300 p-3.5 text-xs font-semibold text-orange-900 flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
                   <span>
@@ -701,9 +906,15 @@ export const ProviderNavigationView: React.FC<ProviderNavigationViewProps> = ({
                   <>
                     <CheckCircle2 className="w-5 h-5" />
                     <span>
-                      {isPaidOnline
-                        ? `Terminer le service (+${formatFCFA(mission.providerShare)})`
-                        : 'Terminer le service (Paiement en attente du client)'}
+                      {currentVehicle && hasRemainingAfterCurrent
+                        ? `Terminer ce véhicule (Véhicule ${currentVehiclePos} sur ${totalActiveVehicles})`
+                        : currentVehicle && isMultiVehicleMission
+                          ? isPaidOnline
+                            ? `Terminer le dernier véhicule (+${formatFCFA(mission.providerShare)})`
+                            : 'Terminer le dernier véhicule (Paiement en attente)'
+                          : isPaidOnline
+                            ? `Terminer le service (+${formatFCFA(mission.providerShare)})`
+                            : 'Terminer le service (Paiement en attente du client)'}
                     </span>
                   </>
                 )}

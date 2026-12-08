@@ -38,16 +38,25 @@ import {
   MessageCircle,
   Camera,
   Upload,
-  Trash2
+  Trash2,
+  Plus,
+  Pencil,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
+  DraftOrderVehicle,
   HomeServiceType,
   HomeUserAccount,
+  ORDER_VEHICLE_TYPES,
+  OrderVehicleType,
+  STANDARD_WASH_MINUTES,
   SUPPORT_WHATSAPP_DISPLAY,
   SUPPORT_WHATSAPP_URL,
   ServiceOrder,
   URGENT_CAR_WASH_DEFAULT,
+  URGENT_WASH_MINUTES,
   formatDurationHMS,
   formatFCFA,
   isServiceAvailableInConfig
@@ -83,6 +92,7 @@ import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { SecretPinSetupForm } from './SecretPinSetupForm';
 import { BookingStatus3DScene, BookingVisualStatus } from './BookingStatus3DScene';
 import { LeafletLocationPicker } from './LeafletLocationPicker';
+import { OrderVehicleChecklist } from './OrderVehicleChecklist';
 
 function mapOrderStatusTo3D(status?: ServiceOrder['status']): BookingVisualStatus {
   switch (status) {
@@ -110,6 +120,18 @@ interface ClientSpaceViewProps {
 type ClientTab = 'home' | 'bookings' | 'profile';
 type BookingFilter = 'all' | 'active' | 'completed';
 
+interface CartVehicleDraft extends DraftOrderVehicle {
+  localId: string;
+}
+
+function formatEstimatedMinutesLabel(totalMinutes: number): string {
+  const safe = Math.max(0, Math.round(totalMinutes));
+  if (safe < 60) return `${safe} min`;
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+  return mins === 0 ? `${hours}h` : `${hours}h ${String(mins).padStart(2, '0')} min`;
+}
+
 const QUICK_NEIGHBORHOODS = [
   'Almadies',
   'Plateau',
@@ -133,6 +155,21 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
   const [selectedService, setSelectedService] = useState<HomeServiceType>('car_wash');
   const [isUrgentWash, setIsUrgentWash] = useState(false);
+  const [cartVehicles, setCartVehicles] = useState<CartVehicleDraft[]>(() => [
+    {
+      localId: `veh-${Date.now()}-1`,
+      vehicleType: 'Berline',
+      washOption: 'standard',
+      vehicleModel: account.vehicleModel || '',
+      vehicleColor: '',
+      vehiclePlate: account.vehiclePlate || '',
+      vehiclePhotoBase64: account.vehiclePhotoBase64 || '',
+      notes: ''
+    }
+  ]);
+  const [expandedVehicleId, setExpandedVehicleId] = useState<string | null>(() => null);
+  const [uploadingCartVehicleId, setUploadingCartVehicleId] = useState<string | null>(null);
+  const hasEditedFirstVehicleRef = useRef(false);
   const [neighborhood, setNeighborhood] = useState('');
   const [detectedNeighborhood, setDetectedNeighborhood] = useState('');
   const [address, setAddress] = useState('');
@@ -194,6 +231,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     amount: number;
     serviceType: HomeServiceType;
     isUrgent?: boolean;
+    standardCount?: number;
+    urgentCount?: number;
     paymentMethodLabel: string;
     existingOrderId?: string;
     draftOrder?: {
@@ -325,6 +364,22 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     if (selectedService === 'car_wash' && !serviceDetail && account.vehicleModel) {
       setServiceDetail(account.vehicleModel);
     }
+    if (!hasEditedFirstVehicleRef.current) {
+      setCartVehicles((prev) => {
+        if (prev.length !== 1) return prev;
+        const first = prev[0];
+        if (first.vehicleModel || first.vehiclePlate || first.vehiclePhotoBase64) return prev;
+        if (!account.vehicleModel && !account.vehiclePlate && !account.vehiclePhotoBase64) return prev;
+        return [
+          {
+            ...first,
+            vehicleModel: account.vehicleModel || '',
+            vehiclePlate: account.vehiclePlate || '',
+            vehiclePhotoBase64: account.vehiclePhotoBase64 || ''
+          }
+        ];
+      });
+    }
   }, [
     account.displayName,
     account.phone,
@@ -426,13 +481,59 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
   const { pricing: livePricing, catalog: dynamicCatalog } = useDynamicPricing();
   const activeCatalog = dynamicCatalog[selectedService];
   const urgentCarWashPricing = livePricing.car_wash_urgent || URGENT_CAR_WASH_DEFAULT;
-  const isUrgentSelected = selectedService === 'car_wash' && isUrgentWash;
-  const effectiveOrderPrice = isUrgentSelected
-    ? urgentCarWashPricing.clientPrice
-    : activeCatalog.clientPrice;
-  const effectiveOrderTitle = isUrgentSelected
-    ? 'Lavage Auto Urgent ⚡'
-    : activeCatalog.name;
+
+  const carWashCartSummary = useMemo(() => {
+    let standardCount = 0;
+    let urgentCount = 0;
+    let totalAmount = 0;
+    let totalMinutes = 0;
+    const missingIdIndices: number[] = [];
+
+    cartVehicles.forEach((v, idx) => {
+      const isUrg = v.washOption === 'urgent';
+      if (isUrg) urgentCount += 1;
+      else standardCount += 1;
+      totalAmount += isUrg ? urgentCarWashPricing.clientPrice : livePricing.car_wash.clientPrice;
+      totalMinutes += isUrg ? URGENT_WASH_MINUTES : STANDARD_WASH_MINUTES;
+      const hasId =
+        Boolean(v.vehicleModel.trim()) ||
+        Boolean(v.vehicleColor.trim()) ||
+        Boolean(v.vehiclePlate.trim());
+      if (!hasId) {
+        missingIdIndices.push(idx + 1);
+      }
+    });
+
+    const vehicleCount = cartVehicles.length;
+    const isGroupOrder = vehicleCount >= 2;
+    const isAllUrgent = urgentCount > 0 && standardCount === 0;
+    return {
+      vehicleCount,
+      standardCount,
+      urgentCount,
+      totalAmount,
+      totalMinutes,
+      isGroupOrder,
+      isAllUrgent,
+      missingIdIndices,
+      requiresIdentification: isGroupOrder && missingIdIndices.length > 0
+    };
+  }, [cartVehicles, livePricing.car_wash.clientPrice, urgentCarWashPricing.clientPrice]);
+
+  const isUrgentSelected =
+    selectedService === 'car_wash' && (carWashCartSummary.isAllUrgent || isUrgentWash);
+  const effectiveOrderPrice =
+    selectedService === 'car_wash'
+      ? carWashCartSummary.totalAmount
+      : activeCatalog.clientPrice;
+  const effectiveOrderTitle =
+    selectedService === 'car_wash'
+      ? carWashCartSummary.isGroupOrder
+        ? `Lavage Auto Groupé (${carWashCartSummary.vehicleCount} véhicules)`
+        : carWashCartSummary.isAllUrgent
+          ? 'Lavage Auto Urgent ⚡'
+          : activeCatalog.name
+      : activeCatalog.name;
   const isCarWashAvailable = isServiceAvailableInConfig(livePricing, 'car_wash');
   const isHomeCleaningAvailable = isServiceAvailableInConfig(livePricing, 'home_cleaning');
   const isSelectedServiceAvailable = isServiceAvailableInConfig(livePricing, selectedService);
@@ -715,7 +816,67 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     [runReverseGeocode]
   );
 
-  const handleStartCheckout = async (e: React.FormEvent) => {
+    const handleAddCartVehicle = () => {
+      if (cartVehicles.length >= 20) {
+        setErrorMsg('Maximum 20 véhicules autorisés par commande.');
+        return;
+      }
+      const nextId = `veh-${Date.now()}-${cartVehicles.length + 1}`;
+      setCartVehicles((prev) => [
+        ...prev,
+        {
+          localId: nextId,
+          vehicleType: 'Berline',
+          washOption: 'standard',
+          vehicleModel: '',
+          vehicleColor: '',
+          vehiclePlate: '',
+          vehiclePhotoBase64: '',
+          notes: ''
+        }
+      ]);
+      setExpandedVehicleId(nextId);
+      setErrorMsg(null);
+    };
+
+    const handleUpdateCartVehicle = (
+      localId: string,
+      patch: Partial<CartVehicleDraft>
+    ) => {
+      hasEditedFirstVehicleRef.current = true;
+      setCartVehicles((prev) =>
+        prev.map((item) => (item.localId === localId ? { ...item, ...patch } : item))
+      );
+    };
+
+    const handleRemoveCartVehicle = (localId: string) => {
+      if (cartVehicles.length <= 1) return;
+      setCartVehicles((prev) => prev.filter((item) => item.localId !== localId));
+      if (expandedVehicleId === localId) {
+        setExpandedVehicleId(null);
+      }
+    };
+
+    const handleCartVehiclePhotoUpload = async (
+      localId: string,
+      e: React.ChangeEvent<HTMLInputElement>
+    ) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      setUploadingCartVehicleId(localId);
+      setErrorMsg(null);
+      try {
+        const compressed = await compressVehicleImageToBase64(file);
+        handleUpdateCartVehicle(localId, { vehiclePhotoBase64: compressed });
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Impossible de compresser la photo du véhicule.');
+      } finally {
+        setUploadingCartVehicleId(null);
+      }
+    };
+
+    const handleStartCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -723,6 +884,18 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     if (!isSelectedServiceAvailable) {
       setErrorMsg(
         `Le service ${activeCatalog.name} est temporairement indisponible : ${maintenanceMessage}`
+      );
+      return;
+    }
+
+    if (selectedService === 'car_wash' && carWashCartSummary.requiresIdentification) {
+      const firstMissingIdx = carWashCartSummary.missingIdIndices[0] - 1;
+      const missingTarget = cartVehicles[firstMissingIdx];
+      if (missingTarget) {
+        setExpandedVehicleId(missingTarget.localId);
+      }
+      setErrorMsg(
+        `Commande groupée : renseignez au moins la marque/modèle, la couleur ou la plaque d’immatriculation pour chaque véhicule (Véhicule #${carWashCartSummary.missingIdIndices.join(', #')}).`
       );
       return;
     }
@@ -770,10 +943,24 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
 
     setIsInitiating(true);
     try {
+      const firstCartVehicle = cartVehicles[0];
       const resolvedModel =
         selectedService === 'car_wash'
-          ? serviceDetail.trim() || account.vehicleModel?.trim() || 'Véhicule standard'
+          ? firstCartVehicle?.vehicleModel.trim() ||
+            account.vehicleModel?.trim() ||
+            'Véhicule standard'
           : serviceDetail.trim() || 'Logement standard';
+
+      const cleanVehiclesPayload: DraftOrderVehicle[] | undefined =
+        selectedService === 'car_wash'
+          ? cartVehicles.map(({ localId: _localId, ...rest }) => ({
+              ...rest,
+              vehicleModel: rest.vehicleModel.trim(),
+              vehicleColor: rest.vehicleColor.trim(),
+              vehiclePlate: rest.vehiclePlate.trim().toUpperCase(),
+              notes: (rest.notes || '').trim()
+            }))
+          : undefined;
 
       const { orderId } = await createPaidServiceOrder({
         clientId: account.uid,
@@ -787,10 +974,16 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         serviceType: selectedService,
         isUrgent: isUrgentSelected,
         serviceDetail: resolvedModel,
-        vehiclePlate: selectedService === 'car_wash' ? (account.vehiclePlate || '').trim() : '',
+        vehiclePlate:
+          selectedService === 'car_wash'
+            ? (firstCartVehicle?.vehiclePlate || account.vehiclePlate || '').trim()
+            : '',
         vehicleModel: selectedService === 'car_wash' ? resolvedModel : '',
         vehiclePhotoBase64:
-          selectedService === 'car_wash' ? account.vehiclePhotoBase64 || '' : '',
+          selectedService === 'car_wash'
+            ? firstCartVehicle?.vehiclePhotoBase64 || account.vehiclePhotoBase64 || ''
+            : '',
+        vehicles: cleanVehiclesPayload,
         scheduledAt: finalSchedule.scheduledAt,
         scheduledDate: finalSchedule.scheduledDate,
         scheduledTime: finalSchedule.scheduledTime,
@@ -802,6 +995,21 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
       setLandmark('');
       setServiceDetail('');
       setIsUrgentWash(false);
+      hasEditedFirstVehicleRef.current = false;
+      const freshId = `veh-${Date.now()}-1`;
+      setCartVehicles([
+        {
+          localId: freshId,
+          vehicleType: 'Berline',
+          washOption: 'standard',
+          vehicleModel: account.vehicleModel || '',
+          vehicleColor: '',
+          vehiclePlate: account.vehiclePlate || '',
+          vehiclePhotoBase64: account.vehiclePhotoBase64 || '',
+          notes: ''
+        }
+      ]);
+      setExpandedVehicleId(null);
       setFocusedOrderId(orderId);
       setActiveTab('bookings');
       setBookingFilter('all');
@@ -841,6 +1049,12 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             serviceType: session.serviceType,
             isUrgent: sessionIsUrgent,
             washOption: sessionIsUrgent ? 'urgent' : 'standard',
+            ...(session.serviceType === 'car_wash' && session.standardCount !== undefined
+              ? { standardCount: session.standardCount }
+              : {}),
+            ...(session.serviceType === 'car_wash' && session.urgentCount !== undefined
+              ? { urgentCount: session.urgentCount }
+              : {}),
             amount: session.amount,
             userId: account.uid
           })
@@ -983,12 +1197,27 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         setErrorMsg(null);
       }
 
+      const stdCountForOrder =
+        order.serviceType === 'car_wash'
+          ? typeof order.standardCount === 'number'
+            ? order.standardCount
+            : order.isUrgent || order.washOption === 'urgent'
+              ? 0
+              : 1
+          : 0;
+      const urgCountForOrder =
+        order.serviceType === 'car_wash'
+          ? typeof order.urgentCount === 'number'
+            ? order.urgentCount
+            : order.isUrgent || order.washOption === 'urgent'
+              ? 1
+              : 0
+          : 0;
       const liveOrderPriceForCheck =
         order.serviceType === 'home_cleaning'
           ? livePricing.home_cleaning.clientPrice
-          : order.isUrgent || order.washOption === 'urgent'
-            ? urgentCarWashPricing.clientPrice
-            : livePricing.car_wash.clientPrice;
+          : stdCountForOrder * livePricing.car_wash.clientPrice +
+            urgCountForOrder * urgentCarWashPricing.clientPrice;
       const isPendingOrderCheck =
         order.paymentStatus !== 'paid' &&
         (order.hasPaidOnline !== true ||
@@ -1008,6 +1237,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
             serviceType: order.serviceType,
             isUrgent: Boolean(order.isUrgent),
             washOption: order.washOption || (order.isUrgent ? 'urgent' : 'standard'),
+            ...(order.serviceType === 'car_wash'
+              ? { standardCount: stdCountForOrder, urgentCount: urgCountForOrder }
+              : {}),
             amount: isPendingOrderCheck ? liveOrderPriceForCheck : order.totalAmount,
             userId: account.uid
           })
@@ -1084,12 +1316,27 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         }
       }
 
+      const stdCountForOrder =
+        order.serviceType === 'car_wash'
+          ? typeof order.standardCount === 'number'
+            ? order.standardCount
+            : order.isUrgent || order.washOption === 'urgent'
+              ? 0
+              : 1
+          : 0;
+      const urgCountForOrder =
+        order.serviceType === 'car_wash'
+          ? typeof order.urgentCount === 'number'
+            ? order.urgentCount
+            : order.isUrgent || order.washOption === 'urgent'
+              ? 1
+              : 0
+          : 0;
       const liveOrderPrice =
         order.serviceType === 'home_cleaning'
           ? livePricing.home_cleaning.clientPrice
-          : order.isUrgent || order.washOption === 'urgent'
-            ? urgentCarWashPricing.clientPrice
-            : livePricing.car_wash.clientPrice;
+          : stdCountForOrder * livePricing.car_wash.clientPrice +
+            urgCountForOrder * urgentCarWashPricing.clientPrice;
       const isOrderUnpaid =
         order.paymentStatus !== 'paid' &&
         (order.hasPaidOnline !== true ||
@@ -1107,6 +1354,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           serviceType: order.serviceType,
           isUrgent: Boolean(order.isUrgent),
           washOption: order.washOption || (order.isUrgent ? 'urgent' : 'standard'),
+          ...(order.serviceType === 'car_wash'
+            ? { standardCount: stdCountForOrder, urgentCount: urgCountForOrder }
+            : {}),
           customerName: order.clientName || account.displayName,
           customerPhone: order.clientPhone,
           neighborhood: order.neighborhood,
@@ -1152,6 +1402,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
         amount: data.amount,
         serviceType: order.serviceType,
         isUrgent: Boolean(order.isUrgent),
+        ...(order.serviceType === 'car_wash'
+          ? { standardCount: stdCountForOrder, urgentCount: urgCountForOrder }
+          : {}),
         paymentMethodLabel: resolvedPaymentLabel,
         existingOrderId: order.id
       };
@@ -1178,6 +1431,16 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
     const urlToken = params.get('token') || '';
     const urlBookingId = params.get('bookingId') || '';
     const urlServiceType = params.get('serviceType') as HomeServiceType | null;
+    const urlStdCountRaw = params.get('standardCount');
+    const urlUrgCountRaw = params.get('urgentCount');
+    const urlStdCount =
+      urlStdCountRaw !== null && Number.isFinite(Number(urlStdCountRaw))
+        ? Math.max(0, Math.floor(Number(urlStdCountRaw)))
+        : undefined;
+    const urlUrgCount =
+      urlUrgCountRaw !== null && Number.isFinite(Number(urlUrgCountRaw))
+        ? Math.max(0, Math.floor(Number(urlUrgCountRaw)))
+        : undefined;
 
     if (hsPayment !== 'return' && !urlTx && !urlToken) return;
     handledReturnUrlRef.current = true;
@@ -1196,7 +1459,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
           ...persisted,
           token: urlToken || persisted.token,
           transactionId: urlTx || persisted.transactionId,
-          existingOrderId: urlBookingId || persisted.existingOrderId
+          existingOrderId: urlBookingId || persisted.existingOrderId,
+          standardCount: urlStdCount ?? persisted.standardCount,
+          urgentCount: urlUrgCount ?? persisted.urgentCount
         }
       : urlTx || urlToken
         ? {
@@ -1208,6 +1473,8 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
               urlServiceType === 'home_cleaning' || urlServiceType === 'car_wash'
                 ? urlServiceType
                 : 'car_wash',
+            standardCount: urlStdCount,
+            urgentCount: urlUrgCount,
             paymentMethodLabel: 'Mobile Money (Money Fusion)',
             existingOrderId: urlBookingId || undefined
           }
@@ -1787,7 +2054,9 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className="text-xs font-semibold text-slate-500">
-                        Prestation sélectionnée · {activeCatalog.durationEstimate}
+                        {selectedService === 'car_wash'
+                          ? `Prestation sélectionnée · ${carWashCartSummary.vehicleCount} véhicule${carWashCartSummary.vehicleCount > 1 ? 's' : ''} · ~${formatEstimatedMinutesLabel(carWashCartSummary.totalMinutes)}`
+                          : `Prestation sélectionnée · ${activeCatalog.durationEstimate}`}
                       </p>
                       <div className="flex flex-wrap items-center gap-2 mt-0.5">
                         <p className="text-lg font-extrabold text-slate-900">
@@ -1815,67 +2084,398 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   </div>
 
                   {selectedService === 'car_wash' && (
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={isUrgentWash}
-                      disabled={!isSelectedServiceAvailable}
-                      onClick={() => setIsUrgentWash((prev) => !prev)}
-                      className={`w-full rounded-2xl border p-3.5 sm:p-4 text-left transition-all flex items-center justify-between gap-3 cursor-pointer android-press disabled:opacity-50 ${
-                        isUrgentWash
-                          ? 'border-amber-400 bg-gradient-to-r from-amber-50 to-orange-50/80 ring-2 ring-amber-400/20 shadow-xs'
-                          : 'border-slate-200 bg-[#F5F7FA] hover:border-amber-300'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
-                            isUrgentWash
-                              ? 'bg-amber-500 border-amber-500 text-white'
-                              : 'bg-white border-slate-300 text-transparent'
-                          }`}
-                        >
-                          <Check className="w-4 h-4" />
-                        </div>
-                        <div
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                            isUrgentWash
-                              ? 'bg-amber-500 text-white shadow-xs'
-                              : 'bg-amber-100 text-amber-700'
-                          }`}
-                        >
-                          <Zap className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-extrabold text-slate-900">
-                            ⚡ Lavage Urgent
+                    <div className="space-y-3 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                            Véhicules à laver ({carWashCartSummary.vehicleCount})
                           </p>
-                          <p className="text-xs text-slate-600">
-                            Passage prioritaire immédiat · Passe de{' '}
-                            <span className="font-mono font-semibold">
-                              {formatFCFA(livePricing.car_wash.clientPrice)}
-                            </span>{' '}
-                            à{' '}
-                            <span className="font-mono font-bold text-amber-700">
-                              {formatFCFA(urgentCarWashPricing.clientPrice)}
-                            </span>
+                          <p className="text-[11px] text-slate-500">
+                            Commandez pour vos voitures ou celles de vos proches à la même adresse (tarifs unitaires sans remise).
                           </p>
                         </div>
+                        {carWashCartSummary.isGroupOrder && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${
+                              carWashCartSummary.requiresIdentification
+                                ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            }`}
+                          >
+                            {carWashCartSummary.requiresIdentification
+                              ? 'Identification requise sur chaque véhicule'
+                              : 'Tous les véhicules identifiés ✓'}
+                          </span>
+                        )}
                       </div>
 
-                      <div className="text-right shrink-0">
-                        <span
-                          className={`font-mono text-sm font-extrabold tabular-nums ${
-                            isUrgentWash ? 'text-amber-700' : 'text-slate-700'
-                          }`}
-                        >
-                          {formatFCFA(urgentCarWashPricing.clientPrice)}
-                        </span>
-                        <p className="text-[10px] font-bold text-slate-500">
-                          {isUrgentWash ? 'Activé' : 'Option'}
-                        </p>
+                      <div className="space-y-2.5">
+                        {cartVehicles.map((vehicle, idx) => {
+                          const isExpanded =
+                            cartVehicles.length === 1 || expandedVehicleId === vehicle.localId;
+                          const unitPrice =
+                            vehicle.washOption === 'urgent'
+                              ? urgentCarWashPricing.clientPrice
+                              : livePricing.car_wash.clientPrice;
+                          const estMins =
+                            vehicle.washOption === 'urgent'
+                              ? URGENT_WASH_MINUTES
+                              : STANDARD_WASH_MINUTES;
+                          const hasAnyIdentification =
+                            Boolean(vehicle.vehicleModel.trim()) ||
+                            Boolean(vehicle.vehicleColor.trim()) ||
+                            Boolean(vehicle.vehiclePlate.trim());
+                          const showRequiredWarning =
+                            carWashCartSummary.isGroupOrder && !hasAnyIdentification;
+
+                          const idPreview = [
+                            vehicle.vehicleModel.trim(),
+                            vehicle.vehicleColor.trim(),
+                            vehicle.vehiclePlate.trim()
+                          ]
+                            .filter(Boolean)
+                            .join(' · ');
+
+                          return (
+                            <div
+                              key={vehicle.localId}
+                              className={`rounded-2xl border p-3.5 sm:p-4 transition-all ${
+                                showRequiredWarning
+                                  ? 'border-amber-300 bg-amber-50/40'
+                                  : isExpanded
+                                    ? 'border-[#0052D4]/40 bg-[#F8FAFC]'
+                                    : 'border-slate-200 bg-white'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-8 h-8 rounded-xl bg-sky-100 text-[#0052D4] font-mono text-xs font-extrabold flex items-center justify-center shrink-0">
+                                    #{idx + 1}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-xs font-extrabold text-slate-900">
+                                        {vehicle.vehicleType}
+                                      </span>
+                                      {vehicle.washOption === 'urgent' ? (
+                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold border border-amber-200">
+                                          <Zap className="w-2.5 h-2.5 fill-amber-500 text-amber-600" />
+                                          <span>Urgent</span>
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 text-[10px] font-bold">
+                                          Standard
+                                        </span>
+                                      )}
+                                      <span className="text-[10px] font-mono text-slate-500">
+                                        ~{estMins} min
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                                      {idPreview ||
+                                        (carWashCartSummary.isGroupOrder
+                                          ? 'Identification requise (modèle, couleur ou plaque)'
+                                          : 'Renseignez votre véhicule ci-dessous')}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">
+                                    {formatFCFA(unitPrice)}
+                                  </span>
+                                  {cartVehicles.length > 1 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedVehicleId(isExpanded ? null : vehicle.localId)
+                                        }
+                                        className="min-h-[32px] px-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        title={isExpanded ? 'Réduire' : 'Modifier ce véhicule'}
+                                      >
+                                        {isExpanded ? (
+                                          <ChevronUp className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <Pencil className="w-3 h-3" />
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveCartVehicle(vehicle.localId)}
+                                        className="min-h-[32px] px-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 inline-flex items-center justify-center cursor-pointer"
+                                        title="Supprimer ce véhicule"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isExpanded && (
+                                <div className="mt-3.5 pt-3.5 border-t border-slate-200/80 space-y-3.5">
+                                  {/* Type de véhicule */}
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                                      Type de véhicule
+                                    </label>
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                      {ORDER_VEHICLE_TYPES.map((vType: OrderVehicleType) => {
+                                        const activeType = vehicle.vehicleType === vType;
+                                        return (
+                                          <button
+                                            key={vType}
+                                            type="button"
+                                            onClick={() =>
+                                              handleUpdateCartVehicle(vehicle.localId, {
+                                                vehicleType: vType
+                                              })
+                                            }
+                                            className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                                              activeType
+                                                ? 'border-[#0052D4] bg-[#0052D4] text-white'
+                                                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                            }`}
+                                          >
+                                            {vType}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {/* Formule de lavage */}
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                                      Formule de lavage
+                                    </label>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateCartVehicle(vehicle.localId, {
+                                            washOption: 'standard'
+                                          })
+                                        }
+                                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                                          vehicle.washOption === 'standard'
+                                            ? 'border-[#0052D4] bg-sky-50/80 ring-1 ring-[#0052D4]/30'
+                                            : 'border-slate-300 bg-white hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        <div>
+                                          <p className="text-xs font-extrabold text-slate-900">
+                                            Lavage Standard
+                                          </p>
+                                          <p className="text-[11px] text-slate-500">
+                                            ~{STANDARD_WASH_MINUTES} min · Complet
+                                          </p>
+                                        </div>
+                                        <span className="font-mono text-xs font-extrabold text-[#0052D4]">
+                                          {formatFCFA(livePricing.car_wash.clientPrice)}
+                                        </span>
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateCartVehicle(vehicle.localId, {
+                                            washOption: 'urgent'
+                                          })
+                                        }
+                                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                                          vehicle.washOption === 'urgent'
+                                            ? 'border-amber-400 bg-amber-50 ring-1 ring-amber-400/40'
+                                            : 'border-slate-300 bg-white hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        <div>
+                                          <p className="text-xs font-extrabold text-slate-900 inline-flex items-center gap-1">
+                                            <Zap className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
+                                            <span>Lavage Urgent</span>
+                                          </p>
+                                          <p className="text-[11px] text-slate-500">
+                                            ~{URGENT_WASH_MINUTES} min · Prioritaire
+                                          </p>
+                                        </div>
+                                        <span className="font-mono text-xs font-extrabold text-amber-700">
+                                          {formatFCFA(urgentCarWashPricing.clientPrice)}
+                                        </span>
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Identification */}
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                                        Marque / Modèle{carWashCartSummary.isGroupOrder ? ' *' : ''}
+                                      </label>
+                                      <input
+                                        type="text"
+                                        maxLength={120}
+                                        value={vehicle.vehicleModel}
+                                        onChange={(e) =>
+                                          handleUpdateCartVehicle(vehicle.localId, {
+                                            vehicleModel: e.target.value
+                                          })
+                                        }
+                                        placeholder="Ex: Toyota Corolla"
+                                        className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs focus:outline-none focus:border-[#0052D4]"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                                        Couleur{carWashCartSummary.isGroupOrder ? ' *' : ''}
+                                      </label>
+                                      <input
+                                        type="text"
+                                        maxLength={60}
+                                        value={vehicle.vehicleColor}
+                                        onChange={(e) =>
+                                          handleUpdateCartVehicle(vehicle.localId, {
+                                            vehicleColor: e.target.value
+                                          })
+                                        }
+                                        placeholder="Ex: Gris, Blanc..."
+                                        className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs focus:outline-none focus:border-[#0052D4]"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                                        Plaque d’immatriculation{carWashCartSummary.isGroupOrder ? ' *' : ''}
+                                      </label>
+                                      <input
+                                        type="text"
+                                        maxLength={40}
+                                        value={vehicle.vehiclePlate}
+                                        onChange={(e) =>
+                                          handleUpdateCartVehicle(vehicle.localId, {
+                                            vehiclePlate: e.target.value.toUpperCase()
+                                          })
+                                        }
+                                        placeholder="Ex: DK-4821-AB"
+                                        className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono text-xs uppercase focus:outline-none focus:border-[#0052D4]"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  {showRequiredWarning && (
+                                    <p className="text-[11px] font-bold text-amber-800 flex items-center gap-1.5">
+                                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                      <span>
+                                        Pour 2 véhicules ou plus, renseignez au moins la marque/modèle, la couleur ou la plaque sur ce véhicule.
+                                      </span>
+                                    </p>
+                                  )}
+
+                                  {/* Note & Photo */}
+                                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                                    <input
+                                      type="text"
+                                      maxLength={240}
+                                      value={vehicle.notes || ''}
+                                      onChange={(e) =>
+                                        handleUpdateCartVehicle(vehicle.localId, {
+                                          notes: e.target.value
+                                        })
+                                      }
+                                      placeholder="Note optionnelle (ex: garée sous l’arbre, sièges cuir...)"
+                                      className="flex-1 min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs focus:outline-none focus:border-[#0052D4]"
+                                    />
+                                    <label className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
+                                      {uploadingCartVehicleId === vehicle.localId ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0052D4]" />
+                                      ) : (
+                                        <Camera className="w-3.5 h-3.5 text-[#0052D4]" />
+                                      )}
+                                      <span>
+                                        {vehicle.vehiclePhotoBase64 ? 'Photo OK' : 'Photo (optionnel)'}
+                                      </span>
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(ev) =>
+                                          void handleCartVehiclePhotoUpload(vehicle.localId, ev)
+                                        }
+                                      />
+                                    </label>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    </button>
+
+                      <button
+                        type="button"
+                        disabled={!isSelectedServiceAvailable || cartVehicles.length >= 20}
+                        onClick={handleAddCartVehicle}
+                        className="w-full min-h-[46px] px-4 rounded-2xl border-2 border-dashed border-[#0052D4]/45 bg-sky-50/70 hover:bg-sky-100/70 text-[#0052D4] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 android-press"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>+ Ajouter un autre véhicule</span>
+                      </button>
+
+                      {/* Récapitulatif détaillé du panier multi-véhicules */}
+                      <div className="rounded-2xl bg-slate-900 text-white p-4 space-y-2.5">
+                        <div className="flex items-center justify-between text-xs font-extrabold text-sky-200 uppercase tracking-wider">
+                          <span>Récapitulatif de la commande</span>
+                          <span>
+                            {carWashCartSummary.vehicleCount} véhicule
+                            {carWashCartSummary.vehicleCount > 1 ? 's' : ''}
+                          </span>
+                        </div>
+                        <div className="space-y-1.5 border-y border-white/15 py-2.5">
+                          {cartVehicles.map((v, i) => {
+                            const price =
+                              v.washOption === 'urgent'
+                                ? urgentCarWashPricing.clientPrice
+                                : livePricing.car_wash.clientPrice;
+                            const labelParts = [
+                              `#${i + 1} ${v.vehicleType}`,
+                              v.washOption === 'urgent' ? 'Urgent ⚡' : 'Standard',
+                              v.vehicleModel.trim() || v.vehiclePlate.trim() || v.vehicleColor.trim()
+                            ].filter(Boolean);
+                            return (
+                              <div
+                                key={v.localId}
+                                className="flex items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="text-slate-200 truncate">
+                                  {labelParts.join(' · ')}
+                                </span>
+                                <span className="font-mono font-bold text-white shrink-0 tabular-nums">
+                                  {formatFCFA(price)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center justify-between text-xs text-slate-300">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-sky-300" />
+                            <span>Durée totale cumulée estimée</span>
+                          </span>
+                          <span className="font-mono font-bold text-white">
+                            ~{formatEstimatedMinutesLabel(carWashCartSummary.totalMinutes)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="text-xs font-bold text-slate-200">
+                            Montant total cumulé (sans remise)
+                          </span>
+                          <span className="font-mono text-lg font-extrabold text-sky-300 tabular-nums">
+                            {formatFCFA(carWashCartSummary.totalAmount)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
                   )}
 
                   {activeCatalog.includedItems?.length > 0 && (
@@ -2064,23 +2664,21 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      {selectedService === 'car_wash' ? 'Modèle de véhicule' : 'Taille du logement'}
-                    </label>
-                    <input
-                      type="text"
-                      value={serviceDetail}
-                      onChange={(e) => setServiceDetail(e.target.value)}
-                      placeholder={
-                        selectedService === 'car_wash'
-                          ? 'Ex: Toyota Corolla, 4x4 Prado...'
-                          : 'Ex: Appartement 3 pièces, Villa...'
-                      }
-                      className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/15"
-                    />
-                  </div>
+                <div className={`grid grid-cols-1 ${selectedService === 'home_cleaning' ? 'sm:grid-cols-2' : ''} gap-3.5`}>
+                  {selectedService === 'home_cleaning' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Taille du logement
+                      </label>
+                      <input
+                        type="text"
+                        value={serviceDetail}
+                        onChange={(e) => setServiceDetail(e.target.value)}
+                        placeholder="Ex: Appartement 3 pièces, Villa..."
+                        className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:border-[#0052D4] focus:ring-2 focus:ring-[#0052D4]/15"
+                      />
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -2342,15 +2940,30 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                         order.paymentStatus !== 'pending');
                     const isPendingPayment =
                       order.status !== 'cancelled_refunded' && !isPaidOnline;
-                    const liveOrderPricing =
+                    const stdCountForCard =
+                      order.serviceType === 'car_wash'
+                        ? typeof order.standardCount === 'number'
+                          ? order.standardCount
+                          : order.isUrgent || order.washOption === 'urgent'
+                            ? 0
+                            : 1
+                        : 0;
+                    const urgCountForCard =
+                      order.serviceType === 'car_wash'
+                        ? typeof order.urgentCount === 'number'
+                          ? order.urgentCount
+                          : order.isUrgent || order.washOption === 'urgent'
+                            ? 1
+                            : 0
+                        : 0;
+                    const liveOrderClientPrice =
                       order.serviceType === 'home_cleaning'
-                        ? livePricing.home_cleaning
-                        : order.isUrgent || order.washOption === 'urgent'
-                          ? urgentCarWashPricing
-                          : livePricing.car_wash;
+                        ? livePricing.home_cleaning.clientPrice
+                        : stdCountForCard * livePricing.car_wash.clientPrice +
+                          urgCountForCard * urgentCarWashPricing.clientPrice;
                     const displayedOrderAmount =
                       isPendingPayment && order.payoutDone !== true
-                        ? liveOrderPricing.clientPrice
+                        ? liveOrderClientPrice
                         : order.totalAmount;
 
                     return (
@@ -2460,6 +3073,17 @@ export const ClientSpaceView: React.FC<ClientSpaceViewProps> = ({
                             </div>
                           );
                         })()}
+
+                        {/* Multi-vehicle itemized breakdown + partial cancellation controls */}
+                        <OrderVehicleChecklist
+                          order={order}
+                          clientId={account.uid}
+                          onItemCancelled={(msg) => {
+                            setErrorMsg(null);
+                            setSuccessMsg(msg);
+                          }}
+                          onError={(errText) => setErrorMsg(errText)}
+                        />
 
                         {/* Payment Status Banner: Waiting for provider acceptance vs Wave / Orange Money payment */}
                         {order.status !== 'cancelled_refunded' && (() => {

@@ -86,27 +86,94 @@ service cloud.firestore {
         data.commissionAmount == entry.commissionAmount;
     }
 
+    function matchesCarWashCounts(data, stdCount, urgCount) {
+      let stdPrice = pricingDocExists() ? pricingDoc().car_wash.clientPrice : 1750;
+      let stdShare = pricingDocExists() ? pricingDoc().car_wash.providerShare : 1250;
+      let stdComm = pricingDocExists() ? pricingDoc().car_wash.commissionAmount : 500;
+      let urgPrice = (pricingDocExists() && ('car_wash_urgent' in pricingDoc())) ? pricingDoc().car_wash_urgent.clientPrice : 3000;
+      let urgShare = (pricingDocExists() && ('car_wash_urgent' in pricingDoc())) ? pricingDoc().car_wash_urgent.providerShare : 1750;
+      let urgComm = (pricingDocExists() && ('car_wash_urgent' in pricingDoc())) ? pricingDoc().car_wash_urgent.commissionAmount : 1250;
+      return stdCount is int &&
+        urgCount is int &&
+        stdCount >= 0 &&
+        urgCount >= 0 &&
+        stdCount + urgCount >= 1 &&
+        stdCount + urgCount <= 20 &&
+        data.totalAmount == (stdCount * stdPrice) + (urgCount * urgPrice) &&
+        data.providerShare == (stdCount * stdShare) + (urgCount * urgShare) &&
+        data.commissionAmount == (stdCount * stdComm) + (urgCount * urgComm);
+    }
+
     function isValidCatalogOrder(data) {
+      let stdCount = ('standardCount' in data)
+        ? data.standardCount
+        : (data.get('isUrgent', false) == true ? 0 : 1);
+      let urgCount = ('urgentCount' in data)
+        ? data.urgentCount
+        : (data.get('isUrgent', false) == true ? 1 : 0);
       return (
-        data.serviceType == 'car_wash' && (
-          (
-            data.get('isUrgent', false) == true && (
-              (pricingDocExists() && ('car_wash_urgent' in pricingDoc()) && matchesPricingEntry(data, pricingDoc().car_wash_urgent)) ||
-              ((!pricingDocExists() || !('car_wash_urgent' in pricingDoc())) && data.totalAmount == 3000 && data.providerShare == 1750 && data.commissionAmount == 1250)
-            )
-          ) || (
-            data.get('isUrgent', false) != true && (
-              (pricingDocExists() && matchesPricingEntry(data, pricingDoc().car_wash)) ||
-              (!pricingDocExists() && data.totalAmount == 1750 && data.providerShare == 1250 && data.commissionAmount == 500)
-            )
-          )
-        )
+        data.serviceType == 'car_wash' &&
+        matchesCarWashCounts(data, stdCount, urgCount)
       ) || (
         data.serviceType == 'home_cleaning' && (
           (pricingDocExists() && matchesPricingEntry(data, pricingDoc().home_cleaning)) ||
           (!pricingDocExists() && data.totalAmount == 5000 && data.providerShare == 3000 && data.commissionAmount == 2000)
         )
       );
+    }
+
+    function isValidOrderItemDoc(data, orderId, itemId) {
+      return data.keys().hasAll([
+          'id', 'orderId', 'clientId', 'orderIndex', 'vehicleType', 'washOption',
+          'isUrgent', 'vehicleModel', 'vehicleColor', 'vehiclePlate',
+          'unitPrice', 'providerShare', 'commissionAmount', 'estimatedMinutes',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'orderId', 'clientId', 'orderIndex', 'vehicleType', 'washOption',
+          'isUrgent', 'vehicleModel', 'vehicleColor', 'vehiclePlate',
+          'vehiclePhotoBase64', 'notes', 'unitPrice', 'providerShare',
+          'commissionAmount', 'estimatedMinutes', 'status',
+          'startedAt', 'completedAt', 'cancelledAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == itemId &&
+        isValidId(data.id) &&
+        data.orderId == orderId &&
+        isValidId(data.orderId) &&
+        isValidId(data.clientId) &&
+        data.orderIndex is int &&
+        data.orderIndex >= 1 &&
+        data.orderIndex <= 20 &&
+        data.vehicleType in ['Citadine', 'Berline', 'SUV / 4x4', 'Utilitaire'] &&
+        data.washOption in ['standard', 'urgent'] &&
+        data.isUrgent is bool &&
+        data.isUrgent == (data.washOption == 'urgent') &&
+        data.vehicleModel is string &&
+        data.vehicleModel.size() <= 120 &&
+        data.vehicleColor is string &&
+        data.vehicleColor.size() <= 60 &&
+        data.vehiclePlate is string &&
+        data.vehiclePlate.size() <= 40 &&
+        (!('vehiclePhotoBase64' in data) || isValidVehiclePhotoBase64(data.vehiclePhotoBase64)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 240)) &&
+        data.unitPrice is number &&
+        data.unitPrice >= 100 &&
+        data.providerShare is number &&
+        data.providerShare >= 0 &&
+        data.commissionAmount is number &&
+        data.commissionAmount >= 0 &&
+        data.providerShare + data.commissionAmount == data.unitPrice &&
+        data.estimatedMinutes is int &&
+        data.estimatedMinutes >= 5 &&
+        data.estimatedMinutes <= 180 &&
+        data.status in ['en_attente', 'en_cours', 'termine', 'annule'] &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 64 &&
+        data.updatedAt is string &&
+        data.updatedAt.size() <= 64 &&
+        (!('startedAt' in data) || data.startedAt == null || (data.startedAt is string && data.startedAt.size() <= 64)) &&
+        (!('completedAt' in data) || data.completedAt == null || (data.completedAt is string && data.completedAt.size() <= 64)) &&
+        (!('cancelledAt' in data) || data.cancelledAt == null || (data.cancelledAt is string && data.cancelledAt.size() <= 64));
     }
 
     function isValidPricingEntry(entry) {
@@ -514,6 +581,13 @@ service cloud.firestore {
         (!('vehiclePlate' in request.resource.data) || (request.resource.data.vehiclePlate is string && request.resource.data.vehiclePlate.size() <= 40)) &&
         (!('vehicleModel' in request.resource.data) || (request.resource.data.vehicleModel is string && request.resource.data.vehicleModel.size() <= 120)) &&
         (!('vehiclePhotoBase64' in request.resource.data) || isValidVehiclePhotoBase64(request.resource.data.vehiclePhotoBase64)) &&
+        (!('isGroupOrder' in request.resource.data) || request.resource.data.isGroupOrder is bool) &&
+        (!('vehicleCount' in request.resource.data) || (request.resource.data.vehicleCount is int && request.resource.data.vehicleCount >= 1 && request.resource.data.vehicleCount <= 20)) &&
+        (!('activeVehicleCount' in request.resource.data) || (request.resource.data.activeVehicleCount is int && request.resource.data.activeVehicleCount >= 1 && request.resource.data.activeVehicleCount <= 20 && request.resource.data.activeVehicleCount == request.resource.data.get('vehicleCount', 1))) &&
+        (!('completedVehicleCount' in request.resource.data) || (request.resource.data.completedVehicleCount is int && request.resource.data.completedVehicleCount == 0)) &&
+        (!('standardCount' in request.resource.data) || (request.resource.data.standardCount is int && request.resource.data.standardCount >= 0 && request.resource.data.standardCount <= 20)) &&
+        (!('urgentCount' in request.resource.data) || (request.resource.data.urgentCount is int && request.resource.data.urgentCount >= 0 && request.resource.data.urgentCount <= 20)) &&
+        (!('estimatedDurationMinutes' in request.resource.data) || (request.resource.data.estimatedDurationMinutes is int && request.resource.data.estimatedDurationMinutes >= 1 && request.resource.data.estimatedDurationMinutes <= 2400)) &&
         (!('landmark' in request.resource.data) || (request.resource.data.landmark is string && request.resource.data.landmark.size() <= 240)) &&
         (!('googleMapsLink' in request.resource.data) || (request.resource.data.googleMapsLink is string && request.resource.data.googleMapsLink.size() <= 200 && request.resource.data.googleMapsLink.matches('^https://www\\.google\\.com/maps/.*'))) &&
         (!('scheduledDate' in request.resource.data) || (request.resource.data.scheduledDate is string && request.resource.data.scheduledDate.size() <= 32)) &&
@@ -644,6 +718,18 @@ service cloud.firestore {
             request.resource.data.startedAt is string &&
             request.resource.data.startedAt.size() <= 64
           ) || (
+            // Step 2c: Assigned provider finishes one non-final vehicle in a grouped order and advances sequentially
+            isSignedIn() &&
+            isNotSuspended() &&
+            resource.data.status == 'in_progress' &&
+            resource.data.get('providerId', null) == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'completedVehicleCount', 'updatedAt'
+            ]) &&
+            request.resource.data.completedVehicleCount is int &&
+            request.resource.data.completedVehicleCount == safeNum(resource.data, 'completedVehicleCount') + 1 &&
+            request.resource.data.completedVehicleCount < resource.data.get('activeVehicleCount', 1)
+          ) || (
             // Step 3a (Workflow Step 3): Assigned provider closes paid mission -> immediate wallet credit + commission
             isSignedIn() &&
             isNotSuspended() &&
@@ -651,7 +737,7 @@ service cloud.firestore {
             resource.data.get('providerId', null) == request.auth.uid &&
             !isOrderPaymentPending(resource.data) &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'durationSeconds', 'completedAt', 'updatedAt'
+              'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'durationSeconds', 'completedVehicleCount', 'completedAt', 'updatedAt'
             ]) &&
             request.resource.data.status == 'completed' &&
             request.resource.data.durationSeconds is number &&
@@ -669,7 +755,7 @@ service cloud.firestore {
             resource.data.get('providerId', null) == request.auth.uid &&
             isOrderPaymentPending(resource.data) &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'durationSeconds', 'completedAt', 'updatedAt'
+              'status', 'paymentStatus', 'escrowStatus', 'payoutDone', 'durationSeconds', 'completedVehicleCount', 'completedAt', 'updatedAt'
             ]) &&
             request.resource.data.status == 'completed' &&
             request.resource.data.durationSeconds is number &&
@@ -677,6 +763,59 @@ service cloud.firestore {
             request.resource.data.get('paymentStatus', 'unpaid') in ['unpaid', 'pending'] &&
             request.resource.data.get('escrowStatus', 'pending') == 'pending' &&
             request.resource.data.get('payoutDone', false) == false
+          ) || (
+            // Step 3c: Client performs atomic partial cancellation of one en_attente vehicle in a car_wash order
+            isSignedIn() &&
+            resource.data.clientId == request.auth.uid &&
+            resource.data.serviceType == 'car_wash' &&
+            resource.data.status in ['pending', 'paid_pending_dispatch', 'accepted', 'arrived', 'in_progress'] &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'activeVehicleCount', 'standardCount', 'urgentCount', 'isGroupOrder',
+              'totalAmount', 'providerShare', 'commissionAmount', 'estimatedDurationMinutes',
+              'serviceName', 'serviceDetail', 'isUrgent', 'washOption',
+              'pendingPaymentToken', 'pendingTxId', 'pendingPaymentMethod',
+              'status', 'paymentStatus', 'escrowStatus', 'payoutDone',
+              'refundReason', 'refundedAt', 'completedAt', 'durationSeconds', 'updatedAt'
+            ]) &&
+            request.resource.data.activeVehicleCount is int &&
+            request.resource.data.activeVehicleCount == resource.data.get('activeVehicleCount', 1) - 1 &&
+            request.resource.data.standardCount is int &&
+            request.resource.data.urgentCount is int &&
+            request.resource.data.standardCount <= resource.data.get('standardCount', 1) &&
+            request.resource.data.urgentCount <= resource.data.get('urgentCount', 0) &&
+            (request.resource.data.standardCount + request.resource.data.urgentCount) == request.resource.data.activeVehicleCount && (
+              (
+                // Subcase 1: At least 1 active vehicle remains (stays on current status)
+                request.resource.data.activeVehicleCount >= 1 &&
+                request.resource.data.activeVehicleCount > resource.data.get('completedVehicleCount', 0) &&
+                request.resource.data.status == resource.data.status &&
+                isValidCatalogOrder(request.resource.data)
+              ) || (
+                // Subcase 2: Zero vehicles remain and none completed -> order cancelled
+                request.resource.data.activeVehicleCount == 0 &&
+                resource.data.get('completedVehicleCount', 0) == 0 &&
+                request.resource.data.totalAmount == 0 &&
+                request.resource.data.providerShare == 0 &&
+                request.resource.data.commissionAmount == 0 &&
+                request.resource.data.status == 'cancelled_refunded'
+              ) || (
+                // Subcase 3: Unstarted waiting vehicle cancelled while in_progress and prior vehicle(s) already completed -> complete order
+                request.resource.data.activeVehicleCount >= 1 &&
+                resource.data.status == 'in_progress' &&
+                request.resource.data.activeVehicleCount == resource.data.get('completedVehicleCount', 0) &&
+                isValidCatalogOrder(request.resource.data) &&
+                request.resource.data.status == 'completed' &&
+                (
+                  isOrderPaymentPending(resource.data) || (
+                    existsAfter(/databases/$(database)/documents/platform_revenues/$(orderId)) &&
+                    (
+                      resource.data.get('providerId', null) == null ||
+                      getAfter(/databases/$(database)/documents/users/$(resource.data.providerId)).data.lastCreditedOrderId == orderId
+                    )
+                  )
+                )
+              )
+            )
           ) || (
             // Step 4: Client submits star rating (1..5) and quick review tags once after mission completion
             isSignedIn() &&
@@ -735,6 +874,81 @@ service cloud.firestore {
           getAfter(/databases/$(database)/documents/service_orders/$(orderId)).data.clientId == request.auth.uid;
 
         allow update, delete: if isAdmin();
+      }
+
+      // Grouped multi-vehicle items subcollection (sequentially processed one at a time by operator)
+      match /order_items/{itemId} {
+        allow get: if isAdmin() || (
+          isSignedIn() &&
+          isValidId(orderId) &&
+          isValidId(itemId) &&
+          exists(/databases/$(database)/documents/service_orders/$(orderId)) && (
+            get(/databases/$(database)/documents/service_orders/$(orderId)).data.clientId == request.auth.uid ||
+            get(/databases/$(database)/documents/service_orders/$(orderId)).data.get('providerId', null) == request.auth.uid
+          )
+        );
+
+        allow list: if isAdmin() || (
+          isSignedIn() &&
+          isValidId(orderId) &&
+          exists(/databases/$(database)/documents/service_orders/$(orderId)) && (
+            get(/databases/$(database)/documents/service_orders/$(orderId)).data.clientId == request.auth.uid ||
+            get(/databases/$(database)/documents/service_orders/$(orderId)).data.get('providerId', null) == request.auth.uid
+          )
+        );
+
+        allow create: if isAdmin() || (
+          isSignedIn() &&
+          isValidId(orderId) &&
+          isValidId(itemId) &&
+          isValidOrderItemDoc(request.resource.data, orderId, itemId) &&
+          request.resource.data.clientId == request.auth.uid &&
+          request.resource.data.status == 'en_attente' &&
+          existsAfter(/databases/$(database)/documents/service_orders/$(orderId)) &&
+          getAfter(/databases/$(database)/documents/service_orders/$(orderId)).data.clientId == request.auth.uid
+        );
+
+        allow update: if isAdmin() || (
+          isSignedIn() &&
+          isValidId(orderId) &&
+          isValidId(itemId) &&
+          isValidOrderItemDoc(request.resource.data, orderId, itemId) &&
+          exists(/databases/$(database)/documents/service_orders/$(orderId)) && (
+            (
+              // Operator transitions waiting vehicle -> in progress (when starting mission or advancing sequentially)
+              isNotSuspended() &&
+              get(/databases/$(database)/documents/service_orders/$(orderId)).data.get('providerId', null) == request.auth.uid &&
+              get(/databases/$(database)/documents/service_orders/$(orderId)).data.status in ['arrived', 'in_progress'] &&
+              resource.data.status == 'en_attente' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'startedAt', 'updatedAt']) &&
+              request.resource.data.status == 'en_cours' &&
+              request.resource.data.startedAt is string &&
+              request.resource.data.startedAt.size() <= 64
+            ) || (
+              // Operator completes active vehicle
+              isNotSuspended() &&
+              get(/databases/$(database)/documents/service_orders/$(orderId)).data.get('providerId', null) == request.auth.uid &&
+              get(/databases/$(database)/documents/service_orders/$(orderId)).data.status == 'in_progress' &&
+              resource.data.status == 'en_cours' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt']) &&
+              request.resource.data.status == 'termine' &&
+              request.resource.data.completedAt is string &&
+              request.resource.data.completedAt.size() <= 64
+            ) || (
+              // Client cancels an en_attente vehicle individually (atomic with parent total recomputation)
+              get(/databases/$(database)/documents/service_orders/$(orderId)).data.clientId == request.auth.uid &&
+              get(/databases/$(database)/documents/service_orders/$(orderId)).data.status in ['pending', 'paid_pending_dispatch', 'accepted', 'arrived', 'in_progress'] &&
+              resource.data.status == 'en_attente' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledAt', 'updatedAt']) &&
+              request.resource.data.status == 'annule' &&
+              request.resource.data.cancelledAt is string &&
+              request.resource.data.cancelledAt.size() <= 64 &&
+              getAfter(/databases/$(database)/documents/service_orders/$(orderId)).data.activeVehicleCount == get(/databases/$(database)/documents/service_orders/$(orderId)).data.get('activeVehicleCount', 1) - 1
+            )
+          )
+        );
+
+        allow delete: if isAdmin();
       }
     }
 

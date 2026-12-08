@@ -2307,6 +2307,21 @@ export const AdminSpaceView: React.FC<AdminSpaceViewProps> = ({
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               <span className="font-mono text-xs text-slate-500">{order.id}</span>
                               <span className="font-bold text-slate-900">{order.serviceName}</span>
+                              {order.serviceType === 'car_wash' &&
+                                ((order.activeVehicleCount ?? order.vehicleCount ?? 1) >= 2 || order.isGroupOrder) && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100 text-[#0052D4] text-[11px] font-extrabold border border-sky-200">
+                                    <Car className="w-3 h-3" />
+                                    <span>
+                                      {order.activeVehicleCount ?? order.vehicleCount ?? 1} véhicules
+                                      {order.status === 'in_progress' || order.status === 'completed'
+                                        ? ` (${order.completedVehicleCount ?? 0}/${order.activeVehicleCount ?? order.vehicleCount ?? 1} terminés)`
+                                        : ''}
+                                      {order.estimatedDurationMinutes
+                                        ? ` · ~${order.estimatedDurationMinutes} min`
+                                        : ''}
+                                    </span>
+                                  </span>
+                                )}
                               {order.serviceDetail && (
                                 <span className="text-xs font-medium text-slate-500">
                                   ({order.serviceDetail}

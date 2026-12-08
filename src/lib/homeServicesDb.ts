@@ -37,6 +37,7 @@ import {
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
   DEFAULT_PRICING_CONFIG,
+  DraftOrderVehicle,
   DynamicPricingConfig,
   HomeServiceRole,
   HomeServiceTransaction,
@@ -45,9 +46,12 @@ import {
   PlatformRevenue,
   ProviderAdminAlert,
   SERVICE_CATALOG,
+  STANDARD_WASH_MINUTES,
   ServiceOrder,
+  ServiceOrderItem,
   ServicePricingEntry,
   URGENT_CAR_WASH_DEFAULT,
+  URGENT_WASH_MINUTES,
   WithdrawalMethod,
   WithdrawalRequest,
   buildDynamicServiceCatalog,
@@ -609,6 +613,7 @@ export async function createPaidServiceOrder(params: {
   vehiclePlate?: string;
   vehicleModel?: string;
   vehiclePhotoBase64?: string;
+  vehicles?: DraftOrderVehicle[];
   scheduledAt?: string;
   scheduledDate?: string;
   scheduledTime?: string;
@@ -636,13 +641,6 @@ export async function createPaidServiceOrder(params: {
     );
   }
   const catalog = buildDynamicServiceCatalog(livePricing)[params.serviceType];
-  const isUrgent = params.serviceType === 'car_wash' && Boolean(params.isUrgent);
-  const washOption: 'standard' | 'urgent' = isUrgent ? 'urgent' : 'standard';
-  const effectivePricing = isUrgent
-    ? livePricing.car_wash_urgent || URGENT_CAR_WASH_DEFAULT
-    : catalog;
-  const effectiveServiceName = isUrgent ? 'Lavage Auto Urgent ⚡' : catalog.name;
-
   const orderId = `BOOK-${String(Date.now()).slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
   const nowIso = new Date().toISOString();
 
@@ -650,20 +648,154 @@ export async function createPaidServiceOrder(params: {
   const cleanAddress = params.address.trim();
   const cleanLandmark = (params.landmark || '').trim();
   const googleMapsLink = buildGoogleMapsSearchLink(params.clientLat, params.clientLng);
-  const cleanVehiclePlate =
-    params.serviceType === 'car_wash'
-      ? (params.vehiclePlate || '').trim().toUpperCase().slice(0, 40)
-      : '';
-  const cleanVehicleModel =
-    params.serviceType === 'car_wash'
-      ? (params.vehicleModel || params.serviceDetail || '').trim().slice(0, 120)
-      : '';
-  const rawPhoto =
-    params.serviceType === 'car_wash' && typeof params.vehiclePhotoBase64 === 'string'
+
+  const isCarWash = params.serviceType === 'car_wash';
+  const defaultUrgent = isCarWash && Boolean(params.isUrgent);
+  const rawPhotoFallback =
+    isCarWash && typeof params.vehiclePhotoBase64 === 'string'
       ? params.vehiclePhotoBase64.trim()
       : '';
-  const cleanVehiclePhoto =
-    rawPhoto.startsWith('data:image/jpeg;base64,') && rawPhoto.length <= 350000 ? rawPhoto : '';
+  const cleanPhotoFallback =
+    rawPhotoFallback.startsWith('data:image/jpeg;base64,') && rawPhotoFallback.length <= 350000
+      ? rawPhotoFallback
+      : '';
+
+  const draftVehicles: DraftOrderVehicle[] =
+    isCarWash && Array.isArray(params.vehicles) && params.vehicles.length > 0
+      ? params.vehicles
+      : isCarWash
+        ? [
+            {
+              vehicleType: 'Berline',
+              washOption: defaultUrgent ? 'urgent' : 'standard',
+              vehicleModel: (params.vehicleModel || params.serviceDetail || '').trim(),
+              vehicleColor: '',
+              vehiclePlate: (params.vehiclePlate || '').trim().toUpperCase(),
+              vehiclePhotoBase64: cleanPhotoFallback,
+              notes: ''
+            }
+          ]
+        : [];
+
+  if (isCarWash && draftVehicles.length > 20) {
+    throw new Error('Maximum 20 véhicules autorisés par commande groupée.');
+  }
+
+  if (isCarWash && draftVehicles.length >= 2) {
+    const missingIndex = draftVehicles.findIndex(
+      (v) =>
+        !String(v.vehicleModel || '').trim() &&
+        !String(v.vehicleColor || '').trim() &&
+        !String(v.vehiclePlate || '').trim()
+    );
+    if (missingIndex >= 0) {
+      throw new Error(
+        `Véhicule #${missingIndex + 1} : renseignez au moins la marque/modèle, la couleur ou la plaque d’immatriculation pour éviter toute confusion sur place.`
+      );
+    }
+  }
+
+  const stdPricing = livePricing.car_wash || DEFAULT_PRICING_CONFIG.car_wash;
+  const urgPricing = livePricing.car_wash_urgent || URGENT_CAR_WASH_DEFAULT;
+
+  let standardCount = 0;
+  let urgentCount = 0;
+  let totalAmount = 0;
+  let totalProviderShare = 0;
+  let totalCommissionAmount = 0;
+  let estimatedDurationMinutes = 0;
+
+  const orderItemsToCreate: ServiceOrderItem[] = [];
+  if (isCarWash) {
+    draftVehicles.forEach((v, idx) => {
+      const washOption: 'standard' | 'urgent' = v.washOption === 'urgent' ? 'urgent' : 'standard';
+      const itemUrgent = washOption === 'urgent';
+      const entry = itemUrgent ? urgPricing : stdPricing;
+      const estMins = itemUrgent ? URGENT_WASH_MINUTES : STANDARD_WASH_MINUTES;
+      if (itemUrgent) urgentCount += 1;
+      else standardCount += 1;
+      totalAmount += entry.clientPrice;
+      totalProviderShare += entry.providerShare;
+      totalCommissionAmount += entry.commissionAmount;
+      estimatedDurationMinutes += estMins;
+
+      const rawItemPhoto = typeof v.vehiclePhotoBase64 === 'string' ? v.vehiclePhotoBase64.trim() : '';
+      const cleanItemPhoto =
+        rawItemPhoto.startsWith('data:image/jpeg;base64,') && rawItemPhoto.length <= 350000
+          ? rawItemPhoto
+          : '';
+
+      const itemId = `VEH-${String(idx + 1).padStart(2, '0')}`;
+      orderItemsToCreate.push({
+        id: itemId,
+        orderId,
+        clientId: params.clientId,
+        orderIndex: idx + 1,
+        vehicleType: v.vehicleType || 'Berline',
+        washOption,
+        isUrgent: itemUrgent,
+        vehicleModel: String(v.vehicleModel || '').trim().slice(0, 120),
+        vehicleColor: String(v.vehicleColor || '').trim().slice(0, 60),
+        vehiclePlate: String(v.vehiclePlate || '').trim().toUpperCase().slice(0, 40),
+        ...(cleanItemPhoto ? { vehiclePhotoBase64: cleanItemPhoto } : {}),
+        ...(v.notes && String(v.notes).trim() ? { notes: String(v.notes).trim().slice(0, 240) } : {}),
+        unitPrice: entry.clientPrice,
+        providerShare: entry.providerShare,
+        commissionAmount: entry.commissionAmount,
+        estimatedMinutes: estMins,
+        status: 'en_attente',
+        startedAt: null,
+        completedAt: null,
+        cancelledAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      });
+    });
+  } else {
+    totalAmount = catalog.clientPrice;
+    totalProviderShare = catalog.providerShare;
+    totalCommissionAmount = catalog.commissionAmount;
+    estimatedDurationMinutes = 150;
+  }
+
+  const isGroupOrder = isCarWash && orderItemsToCreate.length >= 2;
+  const isUrgent = isCarWash
+    ? urgentCount > 0 && standardCount === 0
+    : false;
+  const washOption: 'standard' | 'urgent' = isUrgent ? 'urgent' : 'standard';
+  const effectiveServiceName = isCarWash
+    ? isGroupOrder
+      ? `Lavage Auto Groupé (${orderItemsToCreate.length} véhicules)`
+      : isUrgent
+        ? 'Lavage Auto Urgent ⚡'
+        : catalog.name
+    : catalog.name;
+
+  const firstItem = orderItemsToCreate[0];
+  const cleanVehiclePlate = isCarWash
+    ? (firstItem?.vehiclePlate || params.vehiclePlate || '').trim().toUpperCase().slice(0, 40)
+    : '';
+  const cleanVehicleModel = isCarWash
+    ? (firstItem?.vehicleModel || params.vehicleModel || params.serviceDetail || '').trim().slice(0, 120)
+    : '';
+  const cleanVehiclePhoto = isCarWash
+    ? firstItem?.vehiclePhotoBase64 || cleanPhotoFallback
+    : '';
+
+  const computedServiceDetail = isCarWash
+    ? isGroupOrder
+      ? `${orderItemsToCreate.length} véhicules (${[
+          standardCount > 0 ? `${standardCount} Standard` : '',
+          urgentCount > 0 ? `${urgentCount} Urgent` : ''
+        ]
+          .filter(Boolean)
+          .join(' · ')})`
+      : firstItem
+        ? [firstItem.vehicleType, firstItem.vehicleModel, firstItem.vehicleColor]
+            .filter(Boolean)
+            .join(' · ') || 'Véhicule standard'
+        : 'Véhicule standard'
+    : params.serviceDetail?.trim() || 'Logement standard';
 
   const orderRef = doc(db, 'service_orders', orderId);
   const txLedgerRef = doc(db, 'transactions', orderId);
@@ -692,19 +824,27 @@ export async function createPaidServiceOrder(params: {
     serviceName: effectiveServiceName,
     isUrgent,
     washOption,
-    serviceDetail:
-      params.serviceDetail?.trim() ||
-      cleanVehicleModel ||
-      (params.serviceType === 'car_wash' ? 'Véhicule standard' : 'Logement standard'),
+    serviceDetail: computedServiceDetail,
     ...(cleanVehiclePlate ? { vehiclePlate: cleanVehiclePlate } : {}),
     ...(cleanVehicleModel ? { vehicleModel: cleanVehicleModel } : {}),
     ...(cleanVehiclePhoto ? { vehiclePhotoBase64: cleanVehiclePhoto } : {}),
+    ...(isCarWash
+      ? {
+          isGroupOrder,
+          vehicleCount: orderItemsToCreate.length,
+          activeVehicleCount: orderItemsToCreate.length,
+          completedVehicleCount: 0,
+          standardCount,
+          urgentCount,
+          estimatedDurationMinutes
+        }
+      : {}),
     scheduledAt: params.scheduledAt?.trim() || 'Dès que possible',
     ...(params.scheduledDate?.trim() ? { scheduledDate: params.scheduledDate.trim() } : {}),
     ...(params.scheduledTime?.trim() ? { scheduledTime: params.scheduledTime.trim() } : {}),
-    totalAmount: effectivePricing.clientPrice,
-    providerShare: effectivePricing.providerShare,
-    commissionAmount: effectivePricing.commissionAmount,
+    totalAmount,
+    providerShare: totalProviderShare,
+    commissionAmount: totalCommissionAmount,
     status: paidOnline ? 'paid_pending_dispatch' : 'pending',
     hasPaidOnline: paidOnline,
     paymentStatus: paidOnline ? 'paid' : 'unpaid',
@@ -732,12 +872,12 @@ export async function createPaidServiceOrder(params: {
         serviceName: effectiveServiceName,
         isUrgent,
         washOption,
-        totalAmount: effectivePricing.clientPrice,
-        amount: effectivePricing.clientPrice,
-        providerShare: effectivePricing.providerShare,
-        operatorShare: effectivePricing.providerShare,
-        adminMargin: effectivePricing.commissionAmount,
-        commissionAmount: effectivePricing.commissionAmount,
+        totalAmount,
+        amount: totalAmount,
+        providerShare: totalProviderShare,
+        operatorShare: totalProviderShare,
+        adminMargin: totalCommissionAmount,
+        commissionAmount: totalCommissionAmount,
         providerId: null,
         providerName: null,
         clientId: params.clientId,
@@ -755,14 +895,43 @@ export async function createPaidServiceOrder(params: {
       await runTransaction(db, async (tx) => {
         tx.set(orderRef, orderDoc);
         tx.set(txLedgerRef, txDoc);
+        orderItemsToCreate.forEach((item) => {
+          tx.set(doc(db, 'service_orders', orderId, 'order_items', item.id), item);
+        });
       });
     } else {
-      await setDoc(orderRef, orderDoc);
+      const batch = writeBatch(db);
+      batch.set(orderRef, orderDoc);
+      orderItemsToCreate.forEach((item) => {
+        batch.set(doc(db, 'service_orders', orderId, 'order_items', item.id), item);
+      });
+      await batch.commit();
     }
     return { orderId };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `service_orders/${orderId}`);
   }
+}
+
+export function subscribeToOrderItems(
+  orderId: string,
+  onData: (items: ServiceOrderItem[]) => void
+): () => void {
+  if (!orderId) return () => {};
+  const q = query(
+    collection(db, 'service_orders', orderId, 'order_items'),
+    orderBy('orderIndex', 'asc')
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ServiceOrderItem[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<ServiceOrderItem, 'id'>) }));
+      list.sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+      onData(list);
+    },
+    (err) => console.warn(`[subscribeToOrderItems ${orderId} warn]:`, err)
+  );
 }
 
 export async function savePendingOrderCheckoutRef(
@@ -1120,12 +1289,17 @@ export async function markProviderArrived(orderId: string): Promise<void> {
   }
 }
 
-// ÉTAPE 2 : Démarrer le service + Chronomètre en direct
+// ÉTAPE 2 : Démarrer le service + Chronomètre en direct (+ activation véhicule #1 si commande multi-véhicules)
 export async function startProviderService(orderId: string): Promise<void> {
   requireAuthenticatedUser();
   const orderRef = doc(db, 'service_orders', orderId);
   const nowIso = new Date().toISOString();
   try {
+    const itemsSnap = await getDocs(
+      query(collection(db, 'service_orders', orderId, 'order_items'), orderBy('orderIndex', 'asc'))
+    );
+    const itemRefs = itemsSnap.docs.map((d) => d.ref);
+
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(orderRef);
       if (!snap.exists()) throw new Error('Commande introuvable.');
@@ -1133,11 +1307,30 @@ export async function startProviderService(orderId: string): Promise<void> {
       if (order.status !== 'arrived') {
         throw new Error('Confirmez d’abord votre arrivée sur place.');
       }
+
+      const itemSnaps = await Promise.all(itemRefs.map((ref) => tx.get(ref)));
+      const firstWaitingSnap = itemSnaps.find((s) => {
+        if (!s.exists()) return false;
+        const d = s.data() as ServiceOrderItem;
+        return d.status === 'en_attente';
+      });
+      const alreadyRunning = itemSnaps.some(
+        (s) => s.exists() && (s.data() as ServiceOrderItem).status === 'en_cours'
+      );
+
       tx.update(orderRef, {
         status: 'in_progress',
         startedAt: nowIso,
         updatedAt: nowIso
       });
+
+      if (!alreadyRunning && firstWaitingSnap) {
+        tx.update(firstWaitingSnap.ref, {
+          status: 'en_cours',
+          startedAt: nowIso,
+          updatedAt: nowIso
+        });
+      }
     });
   } catch (err: any) {
     if (err?.message?.includes('arrivée')) {
@@ -1147,7 +1340,7 @@ export async function startProviderService(orderId: string): Promise<void> {
   }
 }
 
-// ÉTAPE 3 : Clôture finale + arrêt du chronomètre + libération séquestre
+// ÉTAPE 3 : Clôture finale + arrêt du chronomètre + libération séquestre (commande simple ou fallback)
 export async function completeMissionAndReleaseEscrow(
   orderId: string,
   providerId: string
@@ -1283,6 +1476,532 @@ export async function completeMissionAndReleaseEscrow(
     if (
       err?.message?.includes('en cours') ||
       err?.message?.includes('assigné')
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+// ÉTAPE 3 SÉQUENTIELLE : Valider 1 véhicule (avance vers le suivant, ou clôture la commande s'il s'agit du dernier)
+export async function completeVehicleItemAndAdvance(params: {
+  orderId: string;
+  itemId: string;
+  providerId: string;
+}): Promise<{
+  orderCompleted: boolean;
+  nextItemId: string | null;
+  creditedAmount: number;
+  isPaidOnline: boolean;
+  durationSeconds: number;
+}> {
+  const { orderId, itemId, providerId } = params;
+  requireAuthenticatedUser(providerId);
+  const orderRef = doc(db, 'service_orders', orderId);
+  const providerRef = doc(db, 'users', providerId);
+  const revenueRef = doc(db, 'platform_revenues', orderId);
+  const txLedgerRef = doc(db, 'transactions', orderId);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  try {
+    const itemsSnap = await getDocs(
+      query(collection(db, 'service_orders', orderId, 'order_items'), orderBy('orderIndex', 'asc'))
+    );
+    const itemRefs = itemsSnap.docs.map((d) => d.ref);
+
+    return await runTransaction(db, async (tx) => {
+      const [orderSnap, ...itemSnaps] = await Promise.all([
+        tx.get(orderRef),
+        ...itemRefs.map((r) => tx.get(r))
+      ]);
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      const order = orderSnap.data() as ServiceOrder;
+      if (order.status !== 'in_progress') {
+        throw new Error('La mission doit être en cours pour valider ce véhicule.');
+      }
+      if (order.providerId !== providerId) {
+        throw new Error('Vous n’êtes pas le prestataire assigné à cette mission.');
+      }
+
+      const items = itemSnaps
+        .filter((s) => s.exists())
+        .map((s) => ({ ref: s.ref, data: { id: s.id, ...(s.data() as Omit<ServiceOrderItem, 'id'>) } }))
+        .sort((a, b) => (a.data.orderIndex || 0) - (b.data.orderIndex || 0));
+
+      const target = items.find((i) => i.data.id === itemId);
+      if (!target) throw new Error('Véhicule introuvable dans cette commande.');
+      if (target.data.status !== 'en_cours') {
+        throw new Error('Ce véhicule n’est pas actuellement en cours de traitement.');
+      }
+
+      const nextWaiting = items.find((i) => i.data.id !== itemId && i.data.status === 'en_attente');
+      const nextCompletedCount =
+        items.filter((i) => i.data.id !== itemId && i.data.status === 'termine').length + 1;
+
+      if (nextWaiting) {
+        tx.update(target.ref, {
+          status: 'termine',
+          completedAt: nowIso,
+          updatedAt: nowIso
+        });
+        tx.update(nextWaiting.ref, {
+          status: 'en_cours',
+          startedAt: nowIso,
+          updatedAt: nowIso
+        });
+        tx.update(orderRef, {
+          completedVehicleCount: nextCompletedCount,
+          updatedAt: nowIso
+        });
+        return {
+          orderCompleted: false,
+          nextItemId: nextWaiting.data.id,
+          creditedAmount: 0,
+          isPaidOnline: false,
+          durationSeconds: 0
+        };
+      }
+
+      // Dernier véhicule actif : clôture complète de la commande parente
+      const startedMs = order.startedAt ? new Date(order.startedAt).getTime() : NaN;
+      const durationSeconds = Number.isFinite(startedMs)
+        ? Math.max(0, Math.round((nowMs - startedMs) / 1000))
+        : 0;
+      const isPaidOnline =
+        order.paymentStatus === 'paid' ||
+        (order.hasPaidOnline === true &&
+          order.paymentStatus !== 'unpaid' &&
+          order.paymentStatus !== 'pending');
+
+      if (!isPaidOnline) {
+        tx.update(target.ref, {
+          status: 'termine',
+          completedAt: nowIso,
+          updatedAt: nowIso
+        });
+        tx.update(orderRef, {
+          status: 'completed',
+          paymentStatus: order.paymentStatus === 'pending' ? 'pending' : 'unpaid',
+          escrowStatus: 'pending',
+          payoutDone: false,
+          completedVehicleCount: nextCompletedCount,
+          durationSeconds,
+          completedAt: nowIso,
+          updatedAt: nowIso
+        });
+        return {
+          orderCompleted: true,
+          nextItemId: null,
+          creditedAmount: 0,
+          isPaidOnline: false,
+          durationSeconds
+        };
+      }
+
+      const [providerSnap, revenueSnap, txLedgerSnap] = await Promise.all([
+        tx.get(providerRef),
+        tx.get(revenueRef),
+        tx.get(txLedgerRef)
+      ]);
+      if (!providerSnap.exists()) throw new Error('Compte prestataire introuvable.');
+      const pData = providerSnap.data() as Partial<HomeUserAccount>;
+      const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
+      const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
+      const existingLedger = txLedgerSnap.exists() ? (txLedgerSnap.data() as Partial<HomeServiceTransaction>) : {};
+      const isUrgent = Boolean(order.isUrgent) || order.washOption === 'urgent';
+      const washOption: 'standard' | 'urgent' = isUrgent ? 'urgent' : 'standard';
+      const totalAmount = Math.round(Number(order.totalAmount) || 0);
+      const shareAmount = Math.round(Number(order.providerShare) || 0);
+      const commissionAmount = Math.round(Number(order.commissionAmount) || 0);
+      const ledgerTotal = typeof existingLedger.totalAmount === 'number' ? existingLedger.totalAmount : totalAmount;
+      const ledgerShare = typeof existingLedger.providerShare === 'number' ? existingLedger.providerShare : shareAmount;
+      const ledgerMargin = typeof existingLedger.adminMargin === 'number' ? existingLedger.adminMargin : commissionAmount;
+
+      tx.update(target.ref, {
+        status: 'termine',
+        completedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      tx.update(orderRef, {
+        status: 'completed',
+        paymentStatus: 'paid',
+        escrowStatus: 'released',
+        payoutDone: true,
+        completedVehicleCount: nextCompletedCount,
+        durationSeconds,
+        completedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      if (pData.lastCreditedOrderId !== orderId) {
+        tx.update(providerRef, {
+          walletBalance: prevBal + shareAmount,
+          totalEarned: prevEarned + shareAmount,
+          lastCreditedOrderId: orderId,
+          updatedAt: nowIso
+        });
+      }
+
+      if (!revenueSnap.exists()) {
+        const revenueDoc: PlatformRevenue = {
+          id: orderId,
+          orderId,
+          serviceType: order.serviceType,
+          amount: commissionAmount,
+          providerId,
+          createdAt: nowIso
+        };
+        tx.set(revenueRef, revenueDoc);
+      }
+
+      tx.set(txLedgerRef, {
+        id: orderId,
+        transactionId: orderId,
+        orderId: existingLedger.orderId || orderId,
+        type: 'home_service_payout',
+        serviceType: order.serviceType,
+        serviceName: order.serviceName,
+        isUrgent,
+        washOption,
+        totalAmount: ledgerTotal,
+        amount: ledgerTotal,
+        providerShare: ledgerShare,
+        operatorShare: ledgerShare,
+        adminMargin: ledgerMargin,
+        commissionAmount: ledgerMargin,
+        providerId,
+        providerName: order.providerName || pData.displayName || 'Prestataire',
+        clientId: order.clientId,
+        clientName: order.clientName || 'Client Dokya',
+        paymentMethod: order.paymentMethod || 'Money Fusion',
+        paymentRef: order.paymentRef || orderId,
+        paymentGateway: 'Money Fusion',
+        status: 'SUCCESS',
+        escrowStatus: 'released',
+        isProcessed: true,
+        paidAt: order.paidAt || nowIso,
+        createdAt: existingLedger.createdAt || order.createdAt || nowIso,
+        updatedAt: nowIso
+      });
+
+      return {
+        orderCompleted: true,
+        nextItemId: null,
+        creditedAmount: shareAmount,
+        isPaidOnline: true,
+        durationSeconds
+      };
+    });
+  } catch (err: any) {
+    if (
+      err?.message?.includes('en cours') ||
+      err?.message?.includes('assigné') ||
+      err?.message?.includes('introuvable') ||
+      err?.message?.includes('actuellement')
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `service_orders/${orderId}`);
+  }
+}
+
+// ANNULATION PARTIELLE CLIENT : Annule un véhicule encore "en_attente" et recalcule la commande parente
+export async function cancelOrderVehicleItem(params: {
+  orderId: string;
+  itemId: string;
+  clientId: string;
+}): Promise<{
+  activeVehicleCount: number;
+  newTotal: number;
+  orderCancelled: boolean;
+  orderCompleted: boolean;
+}> {
+  const { orderId, itemId, clientId } = params;
+  requireAuthenticatedUser(clientId);
+  const orderRef = doc(db, 'service_orders', orderId);
+  const revenueRef = doc(db, 'platform_revenues', orderId);
+  const txLedgerRef = doc(db, 'transactions', orderId);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  try {
+    const [livePricing, itemsSnap] = await Promise.all([
+      getLivePricingConfig(),
+      getDocs(query(collection(db, 'service_orders', orderId, 'order_items'), orderBy('orderIndex', 'asc')))
+    ]);
+    const itemRefs = itemsSnap.docs.map((d) => d.ref);
+    const stdPricing = livePricing.car_wash || DEFAULT_PRICING_CONFIG.car_wash;
+    const urgPricing = livePricing.car_wash_urgent || URGENT_CAR_WASH_DEFAULT;
+
+    return await runTransaction(db, async (tx) => {
+      const [orderSnap, ...itemSnaps] = await Promise.all([
+        tx.get(orderRef),
+        ...itemRefs.map((r) => tx.get(r))
+      ]);
+      if (!orderSnap.exists()) throw new Error('Commande introuvable.');
+      const order = orderSnap.data() as ServiceOrder;
+      if (order.clientId !== clientId) {
+        throw new Error('Vous ne pouvez modifier que vos propres commandes.');
+      }
+      if (order.serviceType !== 'car_wash') {
+        throw new Error('L’annulation partielle concerne uniquement les commandes de lavage auto.');
+      }
+      if (!['pending', 'paid_pending_dispatch', 'accepted', 'arrived', 'in_progress'].includes(order.status)) {
+        throw new Error('Cette commande ne peut plus être modifiée.');
+      }
+
+      const items = itemSnaps
+        .filter((s) => s.exists())
+        .map((s) => ({ ref: s.ref, data: { id: s.id, ...(s.data() as Omit<ServiceOrderItem, 'id'>) } }))
+        .sort((a, b) => (a.data.orderIndex || 0) - (b.data.orderIndex || 0));
+
+      const target = items.find((i) => i.data.id === itemId);
+      if (!target) throw new Error('Véhicule introuvable.');
+      if (target.data.status !== 'en_attente') {
+        throw new Error('Ce véhicule est déjà en cours de lavage ou terminé et ne peut plus être annulé.');
+      }
+
+      const remaining = items.filter((i) => i.data.id !== itemId && i.data.status !== 'annule');
+      const nextStdCount = remaining.filter((i) => !i.data.isUrgent).length;
+      const nextUrgCount = remaining.filter((i) => i.data.isUrgent).length;
+      const activeVehicleCount = remaining.length;
+      const completedCount = remaining.filter((i) => i.data.status === 'termine').length;
+
+      const newTotal = nextStdCount * stdPricing.clientPrice + nextUrgCount * urgPricing.clientPrice;
+      const newShare = nextStdCount * stdPricing.providerShare + nextUrgCount * urgPricing.providerShare;
+      const newComm = nextStdCount * stdPricing.commissionAmount + nextUrgCount * urgPricing.commissionAmount;
+      const newEstMinutes = nextStdCount * STANDARD_WASH_MINUTES + nextUrgCount * URGENT_WASH_MINUTES;
+
+      const isPaidOnline =
+        order.paymentStatus === 'paid' ||
+        (order.hasPaidOnline === true &&
+          order.paymentStatus !== 'unpaid' &&
+          order.paymentStatus !== 'pending');
+
+      const nextIsUrgent = nextUrgCount > 0 && nextStdCount === 0;
+      const nextWashOption: 'standard' | 'urgent' = nextIsUrgent ? 'urgent' : 'standard';
+      const nextServiceName =
+        activeVehicleCount === 0
+          ? 'Lavage Auto (Annulé)'
+          : activeVehicleCount >= 2
+            ? `Lavage Auto Groupé (${activeVehicleCount} véhicules)`
+            : nextIsUrgent
+              ? 'Lavage Auto Urgent ⚡'
+              : SERVICE_CATALOG.car_wash.name;
+      const firstRemaining = remaining[0]?.data;
+      const nextServiceDetail =
+        activeVehicleCount === 0
+          ? 'Tous les véhicules annulés'
+          : activeVehicleCount >= 2
+            ? `${activeVehicleCount} véhicules (${[
+                nextStdCount > 0 ? `${nextStdCount} Standard` : '',
+                nextUrgCount > 0 ? `${nextUrgCount} Urgent` : ''
+              ]
+                .filter(Boolean)
+                .join(' · ')})`
+            : [firstRemaining?.vehicleType, firstRemaining?.vehicleModel, firstRemaining?.vehicleColor]
+                .filter(Boolean)
+                .join(' · ') || 'Véhicule standard';
+
+      // Subcase 2: Zero active vehicles remaining -> Cancel parent order
+      if (activeVehicleCount === 0) {
+        tx.update(target.ref, {
+          status: 'annule',
+          cancelledAt: nowIso,
+          updatedAt: nowIso
+        });
+        tx.update(orderRef, {
+          activeVehicleCount: 0,
+          standardCount: 0,
+          urgentCount: 0,
+          isGroupOrder: false,
+          totalAmount: 0,
+          providerShare: 0,
+          commissionAmount: 0,
+          estimatedDurationMinutes: 0,
+          serviceName: nextServiceName,
+          serviceDetail: nextServiceDetail,
+          isUrgent: false,
+          washOption: 'standard',
+          pendingPaymentToken: '',
+          pendingTxId: '',
+          pendingPaymentMethod: '',
+          status: 'cancelled_refunded',
+          paymentStatus: isPaidOnline ? 'refunded' : (order.paymentStatus || 'unpaid'),
+          escrowStatus: isPaidOnline ? 'refunded' : 'pending',
+          refundReason: 'Tous les véhicules annulés par le client',
+          refundedAt: nowIso,
+          updatedAt: nowIso
+        });
+        return {
+          activeVehicleCount: 0,
+          newTotal: 0,
+          orderCancelled: true,
+          orderCompleted: false
+        };
+      }
+
+      // Subcase 3: In-progress order where cancelling this unstarted item leaves all remaining vehicles completed
+      const shouldCompleteOrder =
+        order.status === 'in_progress' &&
+        activeVehicleCount === completedCount &&
+        completedCount > 0;
+
+      if (shouldCompleteOrder) {
+        const startedMs = order.startedAt ? new Date(order.startedAt).getTime() : NaN;
+        const durationSeconds = Number.isFinite(startedMs)
+          ? Math.max(0, Math.round((nowMs - startedMs) / 1000))
+          : 0;
+        const assignedProviderId =
+          typeof order.providerId === 'string' && order.providerId.trim() ? order.providerId.trim() : null;
+
+        let pData: Partial<HomeUserAccount> | null = null;
+        let revenueExists = false;
+        if (isPaidOnline) {
+          const [providerSnap, revenueSnap] = await Promise.all([
+            assignedProviderId ? tx.get(doc(db, 'users', assignedProviderId)) : Promise.resolve(null),
+            tx.get(revenueRef)
+          ]);
+          pData = providerSnap?.exists() ? (providerSnap.data() as Partial<HomeUserAccount>) : null;
+          revenueExists = revenueSnap.exists();
+        }
+
+        tx.update(target.ref, {
+          status: 'annule',
+          cancelledAt: nowIso,
+          updatedAt: nowIso
+        });
+        tx.update(orderRef, {
+          activeVehicleCount,
+          standardCount: nextStdCount,
+          urgentCount: nextUrgCount,
+          isGroupOrder: activeVehicleCount >= 2,
+          totalAmount: newTotal,
+          providerShare: newShare,
+          commissionAmount: newComm,
+          estimatedDurationMinutes: newEstMinutes,
+          serviceName: nextServiceName,
+          serviceDetail: nextServiceDetail,
+          isUrgent: nextIsUrgent,
+          washOption: nextWashOption,
+          pendingPaymentToken: '',
+          pendingTxId: '',
+          pendingPaymentMethod: '',
+          status: 'completed',
+          durationSeconds,
+          completedAt: nowIso,
+          ...(isPaidOnline
+            ? { paymentStatus: 'paid', escrowStatus: 'released', payoutDone: true }
+            : {
+                paymentStatus: order.paymentStatus === 'pending' ? 'pending' : 'unpaid',
+                escrowStatus: 'pending',
+                payoutDone: false
+              }),
+          updatedAt: nowIso
+        });
+
+        if (isPaidOnline) {
+          if (assignedProviderId && pData && pData.lastCreditedOrderId !== orderId) {
+            const prevBal = typeof pData.walletBalance === 'number' ? pData.walletBalance : 0;
+            const prevEarned = typeof pData.totalEarned === 'number' ? pData.totalEarned : 0;
+            tx.update(doc(db, 'users', assignedProviderId), {
+              walletBalance: prevBal + newShare,
+              totalEarned: prevEarned + newShare,
+              lastCreditedOrderId: orderId,
+              updatedAt: nowIso
+            });
+          }
+          if (!revenueExists) {
+            tx.set(revenueRef, {
+              id: orderId,
+              orderId,
+              serviceType: order.serviceType,
+              amount: newComm,
+              providerId: assignedProviderId,
+              createdAt: nowIso
+            });
+          }
+          tx.set(txLedgerRef, {
+            id: orderId,
+            transactionId: orderId,
+            orderId,
+            type: 'home_service_payout',
+            serviceType: order.serviceType,
+            serviceName: nextServiceName,
+            isUrgent: nextIsUrgent,
+            washOption: nextWashOption,
+            totalAmount: newTotal,
+            amount: newTotal,
+            providerShare: newShare,
+            operatorShare: newShare,
+            adminMargin: newComm,
+            commissionAmount: newComm,
+            providerId: assignedProviderId,
+            providerName: order.providerName || pData?.displayName || null,
+            clientId: order.clientId,
+            clientName: order.clientName || 'Client Dokya',
+            paymentMethod: order.paymentMethod || 'Money Fusion',
+            paymentRef: order.paymentRef || orderId,
+            paymentGateway: 'Money Fusion',
+            status: 'SUCCESS',
+            escrowStatus: 'released',
+            isProcessed: true,
+            paidAt: order.paidAt || nowIso,
+            createdAt: order.createdAt || nowIso,
+            updatedAt: nowIso
+          });
+        }
+
+        return {
+          activeVehicleCount,
+          newTotal,
+          orderCancelled: false,
+          orderCompleted: true
+        };
+      }
+
+      // Subcase 1: Parent stays active with updated counts & exact summed total
+      tx.update(target.ref, {
+        status: 'annule',
+        cancelledAt: nowIso,
+        updatedAt: nowIso
+      });
+      tx.update(orderRef, {
+        activeVehicleCount,
+        standardCount: nextStdCount,
+        urgentCount: nextUrgCount,
+        isGroupOrder: activeVehicleCount >= 2,
+        totalAmount: newTotal,
+        providerShare: newShare,
+        commissionAmount: newComm,
+        estimatedDurationMinutes: newEstMinutes,
+        serviceName: nextServiceName,
+        serviceDetail: nextServiceDetail,
+        isUrgent: nextIsUrgent,
+        washOption: nextWashOption,
+        pendingPaymentToken: '',
+        pendingTxId: '',
+        pendingPaymentMethod: '',
+        updatedAt: nowIso
+      });
+
+      return {
+        activeVehicleCount,
+        newTotal,
+        orderCancelled: false,
+        orderCompleted: false
+      };
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (
+      msg.includes('introuvable') ||
+      msg.includes('propres commandes') ||
+      msg.includes('déjà en cours') ||
+      msg.includes('modifiée') ||
+      msg.includes('lavage auto')
     ) {
       throw err;
     }
@@ -2411,24 +3130,50 @@ export async function adminUpdatePricingConfig(
         const isUrgent =
           order.serviceType === 'car_wash' &&
           (Boolean(order.isUrgent) || order.washOption === 'urgent');
-        const targetPricing =
-          order.serviceType === 'home_cleaning'
-            ? payload.home_cleaning
-            : isUrgent
-              ? payload.car_wash_urgent
-              : payload.car_wash;
 
-        const priceChanged = Number(order.totalAmount) !== targetPricing.clientPrice;
-        const shareChanged = Number(order.providerShare) !== targetPricing.providerShare;
-        const marginChanged = Number(order.commissionAmount) !== targetPricing.commissionAmount;
+        let targetTotal = 0;
+        let targetShare = 0;
+        let targetCommission = 0;
+
+        if (order.serviceType === 'car_wash') {
+          const stdCount =
+            typeof order.standardCount === 'number'
+              ? order.standardCount
+              : isUrgent
+                ? 0
+                : 1;
+          const urgCount =
+            typeof order.urgentCount === 'number'
+              ? order.urgentCount
+              : isUrgent
+                ? 1
+                : 0;
+          targetTotal =
+            stdCount * payload.car_wash.clientPrice +
+            urgCount * payload.car_wash_urgent.clientPrice;
+          targetShare =
+            stdCount * payload.car_wash.providerShare +
+            urgCount * payload.car_wash_urgent.providerShare;
+          targetCommission =
+            stdCount * payload.car_wash.commissionAmount +
+            urgCount * payload.car_wash_urgent.commissionAmount;
+        } else {
+          targetTotal = payload.home_cleaning.clientPrice;
+          targetShare = payload.home_cleaning.providerShare;
+          targetCommission = payload.home_cleaning.commissionAmount;
+        }
+
+        const priceChanged = Number(order.totalAmount) !== targetTotal;
+        const shareChanged = Number(order.providerShare) !== targetShare;
+        const marginChanged = Number(order.commissionAmount) !== targetCommission;
 
         if (priceChanged || shareChanged || marginChanged) {
           pendingUpdates.push({
             ref: docSnap.ref,
             data: {
-              totalAmount: targetPricing.clientPrice,
-              providerShare: targetPricing.providerShare,
-              commissionAmount: targetPricing.commissionAmount,
+              totalAmount: targetTotal,
+              providerShare: targetShare,
+              commissionAmount: targetCommission,
               ...(priceChanged
                 ? {
                     pendingPaymentToken: deleteField(),

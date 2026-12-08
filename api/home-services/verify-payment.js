@@ -186,6 +186,8 @@ export default async function handler(req, res) {
       serviceType,
       isUrgent = false,
       washOption = '',
+      standardCount,
+      urgentCount,
       userId,
       amount
     } = body || {};
@@ -194,17 +196,40 @@ export default async function handler(req, res) {
     const cleanIsUrgent =
       cleanServiceType === 'car_wash' &&
       (Boolean(isUrgent) || String(washOption || '').trim().toLowerCase() === 'urgent');
+    const hasExplicitCounts =
+      cleanServiceType === 'car_wash' &&
+      (standardCount !== undefined || urgentCount !== undefined);
+    const resolvedStdCount =
+      cleanServiceType === 'car_wash'
+        ? hasExplicitCounts
+          ? Math.max(0, Math.min(20, Math.floor(Number(standardCount) || 0)))
+          : cleanIsUrgent
+            ? 0
+            : 1
+        : 0;
+    const resolvedUrgCount =
+      cleanServiceType === 'car_wash'
+        ? hasExplicitCounts
+          ? Math.max(0, Math.min(20, Math.floor(Number(urgentCount) || 0)))
+          : cleanIsUrgent
+            ? 1
+            : 0
+        : 0;
     const { live: hasLiveCatalog, catalog: liveCatalog } = await fetchLiveHomeServiceCatalog();
+    const stdCatalogItem = liveCatalog.car_wash;
+    const urgCatalogItem = liveCatalog.car_wash_urgent;
     const catalogItem = liveCatalog[cleanIsUrgent ? 'car_wash_urgent' : cleanServiceType];
     const passedAmount = Math.round(Number(amount) || 0);
     const resolvedAmount =
-      hasLiveCatalog && catalogItem
-        ? catalogItem.clientPrice
-        : passedAmount >= 100
-          ? passedAmount
-          : catalogItem
-            ? catalogItem.clientPrice
-            : passedAmount;
+      cleanServiceType === 'car_wash' && stdCatalogItem && urgCatalogItem && resolvedStdCount + resolvedUrgCount >= 1
+        ? resolvedStdCount * stdCatalogItem.clientPrice + resolvedUrgCount * urgCatalogItem.clientPrice
+        : hasLiveCatalog && catalogItem
+          ? catalogItem.clientPrice
+          : passedAmount >= 100
+            ? passedAmount
+            : catalogItem
+              ? catalogItem.clientPrice
+              : passedAmount;
 
     if ((!catalogItem && resolvedAmount <= 0) || (!transactionId && !token) || !userId) {
       return sendJson(res, 400, {

@@ -158,6 +158,21 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
     .map((p) => p[0]?.toUpperCase())
     .join('');
 
+  const getGroupVehicleSummary = (order: ServiceOrder) => {
+    if (order.serviceType !== 'car_wash') return null;
+    const count = order.activeVehicleCount ?? order.vehicleCount ?? 1;
+    if (count < 2 && !order.isGroupOrder) return null;
+    const std = order.standardCount ?? 0;
+    const urg = order.urgentCount ?? 0;
+    const completed = order.completedVehicleCount ?? 0;
+    const mins = order.estimatedDurationMinutes ?? 0;
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    const durationLabel =
+      mins > 0 ? (hrs > 0 ? `${hrs}h${rem > 0 ? ` ${rem} min` : ''}` : `${mins} min`) : '';
+    return { count, std, urg, completed, durationLabel };
+  };
+
   const [activeTab, setActiveTab] = useState<ProviderTab>('home');
   const [missionsSubTab, setMissionsSubTab] = useState<MissionsSubTab>('pending');
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
@@ -1073,18 +1088,35 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                   primaryActiveMission.location?.landmark || primaryActiveMission.landmark || '';
                 const bannerNeighborhood =
                   primaryActiveMission.location?.neighborhood || primaryActiveMission.neighborhood;
+                const bannerGroup = getGroupVehicleSummary(primaryActiveMission);
 
                 return (
                   <div className="rounded-2xl bg-orange-50/90 border border-orange-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
                     <div className="space-y-1 min-w-0">
-                      <p className="text-xs font-bold text-orange-700 font-mono">
-                        Mission en cours · {primaryActiveMission.id}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-xs font-bold text-orange-700 font-mono">
+                          Mission en cours · {primaryActiveMission.id}
+                        </p>
+                        {bannerGroup && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#0052D4] text-white text-[11px] font-extrabold">
+                            <Car className="w-3 h-3" />
+                            <span>
+                              {bannerGroup.count} véhicules
+                              {primaryActiveMission.status === 'in_progress'
+                                ? ` · ${bannerGroup.completed}/${bannerGroup.count} terminés`
+                                : ''}
+                            </span>
+                          </span>
+                        )}
+                      </div>
                       <p className="text-base font-extrabold text-slate-900 truncate">
                         {roleLabels.activeBannerPrefix} - {primaryActiveMission.clientName}
                       </p>
                       <p className="text-xs text-slate-600 truncate">
-                        {bannerNeighborhood} · {primaryActiveMission.serviceDetail || catalog.name}
+                        {bannerNeighborhood} ·{' '}
+                        {bannerGroup
+                          ? `Commande groupée : ${bannerGroup.count} véhicules au total • Même adresse`
+                          : primaryActiveMission.serviceDetail || catalog.name}
                       </p>
                       {bannerLandmark && (
                         <p className="text-xs font-semibold text-orange-800 truncate">
@@ -1322,6 +1354,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                         (typeof orderLat === 'number' && typeof orderLng === 'number'
                           ? buildGoogleMapsSearchLink(orderLat, orderLng)
                           : '');
+                      const orderGroup = getGroupVehicleSummary(order);
 
                       return (
                         <div
@@ -1353,6 +1386,12 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                   <h3 className="text-base font-extrabold text-slate-900">
                                     {orderNeighborhood}
                                   </h3>
+                                  {orderGroup && (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#0052D4] text-white text-[11px] font-extrabold">
+                                      <Car className="w-3 h-3" />
+                                      <span>{orderGroup.count} véhicules</span>
+                                    </span>
+                                  )}
                                   {order.isUrgent && (
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-extrabold border border-amber-200">
                                       <Zap className="w-3 h-3 fill-amber-500 text-amber-600" />
@@ -1376,11 +1415,27 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                             </div>
                           </div>
 
+                          {orderGroup && (
+                            <div className="rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-extrabold text-[#0052D4]">
+                                Commande groupée : {orderGroup.count} véhicules au total • Même adresse
+                              </span>
+                              <span className="font-semibold text-slate-700">
+                                {orderGroup.std > 0 ? `${orderGroup.std} Standard` : ''}
+                                {orderGroup.std > 0 && orderGroup.urg > 0 ? ' · ' : ''}
+                                {orderGroup.urg > 0 ? `${orderGroup.urg} Urgent` : ''}
+                                {orderGroup.durationLabel ? ` · ~${orderGroup.durationLabel}` : ''}
+                              </span>
+                            </div>
+                          )}
+
                           <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-100 text-xs text-slate-600">
                             <div>
                               <span className="text-slate-400 block">{roleLabels.detailLabel}</span>
                               <span className="font-semibold text-slate-900">
-                                {order.serviceDetail || catalog.name}
+                                {orderGroup
+                                  ? `${orderGroup.count} véhicules (${orderGroup.std} Std / ${orderGroup.urg} Urg)`
+                                  : order.serviceDetail || catalog.name}
                               </span>
                             </div>
                             <div>
@@ -1468,6 +1523,7 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                           mission.status === 'cancelled_refunded' ||
                           isPayoutDone;
                         const displayDate = mission.completedAt || mission.createdAt;
+                        const missionGroup = getGroupVehicleSummary(mission);
                         return (
                           <div
                             key={mission.id}
@@ -1509,6 +1565,17 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                     <h3 className="text-base font-extrabold text-slate-900">
                                       {mission.clientName}
                                     </h3>
+                                    {missionGroup && (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#0052D4] text-white text-[11px] font-extrabold">
+                                        <Car className="w-3 h-3" />
+                                        <span>
+                                          {missionGroup.count} véhicules
+                                          {mission.status === 'in_progress'
+                                            ? ` (${missionGroup.completed}/${missionGroup.count})`
+                                            : ''}
+                                        </span>
+                                      </span>
+                                    )}
                                     {mission.isUrgent && (
                                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-extrabold border border-amber-200">
                                         <Zap className="w-3 h-3 fill-amber-500 text-amber-600" />
@@ -1538,7 +1605,11 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                                 </span>
                                 <span className="font-bold text-slate-900 text-right">
                                   {mission.serviceName}
-                                  {!isFinished && mission.serviceDetail ? ` · ${mission.serviceDetail}` : ''}
+                                  {missionGroup
+                                    ? ` · ${missionGroup.count} véhicules`
+                                    : !isFinished && mission.serviceDetail
+                                      ? ` · ${mission.serviceDetail}`
+                                      : ''}
                                 </span>
                               </div>
 
@@ -1606,41 +1677,59 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
                               )}
                             </div>
 
-                            {/* Client Vehicle Identification Card for Car Wash Operators (Hidden once finished/paid for privacy) */}
+                            {/* Client Vehicle Identification Card (Single vehicle or sequential grouped summary while active) */}
                             {isOperator && !isFinished && mission.serviceType === 'car_wash' && (
-                              <div className="rounded-2xl bg-sky-50/75 border border-sky-200 p-3.5 flex flex-col sm:flex-row sm:items-center gap-3.5">
-                                {mission.vehiclePhotoBase64 ? (
-                                  <img
-                                    src={mission.vehiclePhotoBase64}
-                                    alt={mission.vehicleModel || mission.serviceDetail || 'Véhicule client'}
-                                    className="w-full sm:w-32 h-24 rounded-xl object-cover border border-sky-200 bg-white shrink-0"
-                                  />
-                                ) : (
-                                  <div className="w-16 h-16 rounded-xl bg-white border border-sky-200 text-[#0052D4] flex items-center justify-center shrink-0">
-                                    <Car className="w-7 h-7" />
+                              missionGroup ? (
+                                <div className="rounded-2xl bg-sky-50/75 border border-sky-200 p-3.5 flex items-center gap-3.5 text-xs">
+                                  <div className="w-12 h-12 rounded-xl bg-[#0052D4] text-white flex items-center justify-center font-mono font-extrabold text-sm shrink-0">
+                                    {missionGroup.count}x
                                   </div>
-                                )}
-                                <div className="min-w-0 flex-1 space-y-1 text-xs">
-                                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0052D4]">
-                                    Véhicule du client à laver
-                                  </p>
-                                  <p className="font-bold text-slate-900">
-                                    Client : {mission.clientName}
-                                  </p>
-                                  <p className="text-slate-700">
-                                    Modèle :{' '}
-                                    <span className="font-semibold text-slate-900">
-                                      {mission.vehicleModel || mission.serviceDetail || 'Standard'}
-                                    </span>
-                                  </p>
-                                  <p className="text-slate-700">
-                                    Matricule :{' '}
-                                    <span className="font-mono font-extrabold text-slate-900">
-                                      {mission.vehiclePlate || 'Non renseigné'}
-                                    </span>
-                                  </p>
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <p className="font-extrabold text-[#0052D4]">
+                                      Commande groupée : {missionGroup.count} véhicules au total • Même adresse
+                                    </p>
+                                    <p className="text-slate-700">
+                                      {mission.status === 'in_progress'
+                                        ? `Progression : ${missionGroup.completed}/${missionGroup.count} terminés · Gérez le véhicule actif dans Navigation.`
+                                        : 'Les fiches véhicules s’affichent une par une dès le démarrage du service.'}
+                                    </p>
+                                  </div>
                                 </div>
-                              </div>
+                              ) : (
+                                <div className="rounded-2xl bg-sky-50/75 border border-sky-200 p-3.5 flex flex-col sm:flex-row sm:items-center gap-3.5">
+                                  {mission.vehiclePhotoBase64 ? (
+                                    <img
+                                      src={mission.vehiclePhotoBase64}
+                                      alt={mission.vehicleModel || mission.serviceDetail || 'Véhicule client'}
+                                      className="w-full sm:w-32 h-24 rounded-xl object-cover border border-sky-200 bg-white shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-16 h-16 rounded-xl bg-white border border-sky-200 text-[#0052D4] flex items-center justify-center shrink-0">
+                                      <Car className="w-7 h-7" />
+                                    </div>
+                                  )}
+                                  <div className="min-w-0 flex-1 space-y-1 text-xs">
+                                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0052D4]">
+                                      Véhicule du client à laver
+                                    </p>
+                                    <p className="font-bold text-slate-900">
+                                      Client : {mission.clientName}
+                                    </p>
+                                    <p className="text-slate-700">
+                                      Modèle :{' '}
+                                      <span className="font-semibold text-slate-900">
+                                        {mission.vehicleModel || mission.serviceDetail || 'Standard'}
+                                      </span>
+                                    </p>
+                                    <p className="text-slate-700">
+                                      Matricule :{' '}
+                                      <span className="font-mono font-extrabold text-slate-900">
+                                        {mission.vehiclePlate || 'Non renseigné'}
+                                      </span>
+                                    </p>
+                                  </div>
+                                </div>
+                              )
                             )}
 
                             {/* Live Payment Status Banner */}
@@ -2558,83 +2647,111 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
       )}
 
       {/* FULL-SCREEN YANGO-STYLE LIVE INCOMING MISSION ALERT */}
-      {incomingAlertOrder && !navigatingMission && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/92 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
-          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden animate-sheetUp">
-            <div
-              className={`bg-gradient-to-br ${providerTheme.brandGradient} text-white p-6 text-center space-y-3`}
-            >
-              <div className="w-16 h-16 rounded-full bg-white/20 border-2 border-white/50 flex items-center justify-center mx-auto animate-pulse">
-                <BellRing className="w-8 h-8 text-white" />
-              </div>
-              <div>
-                {incomingAlertOrder.isUrgent && (
-                  <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-extrabold mb-2 shadow-xs">
-                    <Zap className="w-3.5 h-3.5 fill-slate-950" />
-                    <span>LAVAGE URGENT PRIORITAIRE</span>
-                  </span>
-                )}
-                <p className="text-[11px] font-extrabold uppercase tracking-widest text-white/85">
-                  Nouvelle commande en direct · {incomingAlertOrder.id}
-                </p>
-                <h2 className="mt-1 text-2xl font-extrabold tracking-tight">
-                  {incomingAlertOrder.serviceName}
-                </h2>
-                <p className="mt-1 font-mono text-3xl font-extrabold text-emerald-300 tabular-nums">
-                  +{formatFCFA(incomingAlertOrder.providerShare)}
-                </p>
-              </div>
-            </div>
-
-            <div className="p-6 space-y-4">
-              {alertAudioBlocked && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void startLoopingMissionAlert().then(({ audioBlocked }) =>
-                      setAlertAudioBlocked(audioBlocked)
-                    );
-                  }}
-                  className="w-full min-h-[42px] rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Volume2 className="w-4 h-4 text-amber-600" />
-                  <span>Sonnerie bloquée par le navigateur · Toucher pour activer le son</span>
-                </button>
-              )}
-
-              <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200 p-4 space-y-3 text-sm">
-                <div className="flex items-start gap-2.5">
-                  <MapPin className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-500">Secteur & Adresse</p>
-                    <p className="font-extrabold text-slate-900">
-                      {incomingAlertOrder.location?.neighborhood || incomingAlertOrder.neighborhood}
-                    </p>
-                    <p className="text-xs text-slate-600">
-                      {incomingAlertOrder.location?.address || incomingAlertOrder.address}
-                    </p>
-                    {(incomingAlertOrder.location?.landmark || incomingAlertOrder.landmark) && (
-                      <p className="text-xs font-semibold text-slate-800 mt-1">
-                        Repère : {incomingAlertOrder.location?.landmark || incomingAlertOrder.landmark}
-                      </p>
+      {incomingAlertOrder && !navigatingMission && (() => {
+        const alertGroup = getGroupVehicleSummary(incomingAlertOrder);
+        return (
+          <div className="fixed inset-0 z-[60] bg-slate-950/92 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
+            <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden animate-sheetUp">
+              <div
+                className={`bg-gradient-to-br ${providerTheme.brandGradient} text-white p-6 text-center space-y-3`}
+              >
+                <div className="w-16 h-16 rounded-full bg-white/20 border-2 border-white/50 flex items-center justify-center mx-auto animate-pulse">
+                  <BellRing className="w-8 h-8 text-white" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 mb-2">
+                    {alertGroup && (
+                      <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white text-[#0052D4] text-xs font-extrabold shadow-xs">
+                        <Car className="w-3.5 h-3.5" />
+                        <span>COMMANDE GROUPÉE · {alertGroup.count} VÉHICULES</span>
+                      </span>
+                    )}
+                    {incomingAlertOrder.isUrgent && (
+                      <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-extrabold shadow-xs">
+                        <Zap className="w-3.5 h-3.5 fill-slate-950" />
+                        <span>LAVAGE URGENT PRIORITAIRE</span>
+                      </span>
                     )}
                   </div>
+                  <p className="text-[11px] font-extrabold uppercase tracking-widest text-white/85">
+                    Nouvelle commande en direct · {incomingAlertOrder.id}
+                  </p>
+                  <h2 className="mt-1 text-2xl font-extrabold tracking-tight">
+                    {alertGroup
+                      ? `${incomingAlertOrder.serviceName} (${alertGroup.count} véhicules)`
+                      : incomingAlertOrder.serviceName}
+                  </h2>
+                  <p className="mt-1 font-mono text-3xl font-extrabold text-emerald-300 tabular-nums">
+                    +{formatFCFA(incomingAlertOrder.providerShare)}
+                  </p>
                 </div>
+              </div>
 
-                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200/80 text-xs">
-                  <div>
-                    <p className="text-slate-500">{roleLabels.detailLabel}</p>
-                    <p className="font-bold text-slate-900">
-                      {incomingAlertOrder.serviceDetail || catalog.name}
+              <div className="p-6 space-y-4">
+                {alertAudioBlocked && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void startLoopingMissionAlert().then(({ audioBlocked }) =>
+                        setAlertAudioBlocked(audioBlocked)
+                      );
+                    }}
+                    className="w-full min-h-[42px] rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Volume2 className="w-4 h-4 text-amber-600" />
+                    <span>Sonnerie bloquée par le navigateur · Toucher pour activer le son</span>
+                  </button>
+                )}
+
+                {alertGroup && (
+                  <div className="rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 text-xs text-center space-y-0.5">
+                    <p className="font-extrabold text-[#0052D4]">
+                      Commande groupée : {alertGroup.count} véhicules au total • Même adresse
+                    </p>
+                    <p className="font-semibold text-slate-700">
+                      {alertGroup.std > 0 ? `${alertGroup.std} Standard` : ''}
+                      {alertGroup.std > 0 && alertGroup.urg > 0 ? ' · ' : ''}
+                      {alertGroup.urg > 0 ? `${alertGroup.urg} Urgent` : ''}
+                      {alertGroup.durationLabel ? ` · Durée estimée : ~${alertGroup.durationLabel}` : ''}
                     </p>
                   </div>
-                  <div>
-                    <p className="text-slate-500">Intervention prévue</p>
-                    <p className="font-bold text-[#0052D4]">
-                      {incomingAlertOrder.scheduledAt || 'Dès que possible'}
-                    </p>
+                )}
+
+                <div className="rounded-2xl bg-[#F5F7FA] border border-slate-200 p-4 space-y-3 text-sm">
+                  <div className="flex items-start gap-2.5">
+                    <MapPin className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-500">Secteur & Adresse</p>
+                      <p className="font-extrabold text-slate-900">
+                        {incomingAlertOrder.location?.neighborhood || incomingAlertOrder.neighborhood}
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        {incomingAlertOrder.location?.address || incomingAlertOrder.address}
+                      </p>
+                      {(incomingAlertOrder.location?.landmark || incomingAlertOrder.landmark) && (
+                        <p className="text-xs font-semibold text-slate-800 mt-1">
+                          Repère : {incomingAlertOrder.location?.landmark || incomingAlertOrder.landmark}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </div>
+
+                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200/80 text-xs">
+                    <div>
+                      <p className="text-slate-500">{roleLabels.detailLabel}</p>
+                      <p className="font-bold text-slate-900">
+                        {alertGroup
+                          ? `${alertGroup.count} véhicules sur place`
+                          : incomingAlertOrder.serviceDetail || catalog.name}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Intervention prévue</p>
+                      <p className="font-bold text-[#0052D4]">
+                        {incomingAlertOrder.scheduledAt || 'Dès que possible'}
+                      </p>
+                    </div>
+                  </div>
 
                 <div className="pt-2 border-t border-slate-200/80 text-xs flex items-center justify-between">
                   <span className="text-slate-500">Statut paiement</span>
@@ -2681,8 +2798,9 @@ export const ProviderSpaceView: React.FC<ProviderSpaceViewProps> = ({
               </div>
             </div>
           </div>
-        </div>
-      )}
+          </div>
+        );
+      })()}
     </div>
   );
 };
